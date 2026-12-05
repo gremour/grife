@@ -1,0 +1,392 @@
+# features.grife — a tour of the Grife language.
+#
+# This file explains each major feature with a short comment followed by code.
+# Its purpose is didactic: every feature is shown with the simplest possible
+# construct. It is also a valid program — the whole file parses successfully.
+# Full details live in architecture.md.
+#
+# Two big ideas up front:
+#   1. There is a data layer (objects and fields) and a code layer (snippets
+#      { ... } and functions =>). They are the same dictionaries.
+#   2. The type of a value is not declared: it is inferred from the literal.
+
+# TODO: this is AI generated. Rewrite by hand later.
+
+# ---------------------------------------------------------------------------
+# 1. Comments.
+# ---------------------------------------------------------------------------
+# A '#' starts a comment. It runs to the end of the line.
+
+# ---------------------------------------------------------------------------
+# 2. Creating an object and its fields.
+# ---------------------------------------------------------------------------
+# 'room:' declares an object. An empty parent list means it inherits from no one
+# (the root object). The fields of an object are dot-entries beneath it.
+# A newline ends the object declaration.
+room:
+.name: Room
+.desc: A bare room.
+.level: 3
+
+# ':' declares the binding and infers its type from the literal.
+#    3        -> int     (Go int)
+#    3.14     -> float   (Go float64)     -- note the decimal point
+#    true     -> bool
+#    "text"   -> string
+#    ["hello", "world]    -> homogenic array
+#    none     -> special "no value yet" value (see 11)
+kitchen: room
+.name: Kitchen
+.knives: 3
+.forks: 10
+.ratio: 0.5
+.visited: false
+.tags: ["quiet", "dark"]
+.description: "It has many utensils."   # quotes force a string
+.floatString: "3.14"                     # still a string, not a float
+.prices: [2, 4, 6, 8]
+
+# An object can also name its object explicitly when declaring a field:
+# this is the same as the dot-entry above.
+kitchen.count: 13
+
+# ---------------------------------------------------------------------------
+# 3. Inheritance.
+# ---------------------------------------------------------------------------
+# 'kitchen: room' makes kitchen inherit room. Inheritance is a REFERENCE, not a
+# copy: fields kitchen does not override are read live from room.
+# Only the root declares with no parents; everything else names its parents.
+item:
+.movable: true
+
+container:
+.takeable: false
+
+# Multiple inheritance: a comma-separated list of parents. If two parents define
+# the same field, the LEFTMOST one wins. Diamond inheritance (two parents sharing
+# any ancestor) is rejected at parse time.
+box: item, container
+.movable: false        # overrides item.movable; takeable still comes from container
+
+# '@' may also precede a parent's name; it is ignored, so the two forms are equal:
+#   shelf: item            shelf: @item
+# The '@' is a hint that the name is an object reference; it is optional.
+# The main reason for '@' is to tell object reference from text value in
+# object fields (does not apply to inheritance).
+shelf: @item    # Same as 'shelf: item'.
+.holds: [@book] # Different from '.holds: [book]' => '.holds: ["book"]'
+
+# ---------------------------------------------------------------------------
+# 4. Strings with embedded snippets.
+# ---------------------------------------------------------------------------
+# A field value may contain '{ ... }' — a snippet of code. It is evaluated LAZILY,
+# when the field is read (not at load time), and its result is rendered as a part
+# of the string. Note the string is UNQUOTED here: quotes are optional in the
+# declarative layer. Inside code, every string literal must be quoted (see below).
+kitchen.report: There are { .knives + .forks } utensils.
+# Reads as: "There are 13 utensils."
+
+# A string that spans several lines MUST be quoted (an unquoted EOL would end the
+# field). Inside the quotes, a single newline folds into a space; a blank line
+# becomes one newline:
+kitchen.para: "Line one.
+                    Line two of the same paragraph.
+
+                    A new paragraph."
+# Reads as: "Line one. Line two of the same paragraph.\nA new paragraph."
+
+# The backslash escapes a brace, so '\{' renders a literal '{' instead of
+# starting a snippet:
+kitchen.braces: "Use \{ these \} literally."
+# Reads as: "Use { these } literally."
+
+# ---------------------------------------------------------------------------
+# 5. Local variables: ':' creates, '=' mutates.
+# ---------------------------------------------------------------------------
+# A bare name is a LOCAL variable; a dotted name is an OBJECT FIELD. The dot
+# discriminates the two namespaces. Redeclaring a local in the same scope is a
+# parse error (in the spirit of Go).
+kitchen.compute: {
+    a: 1
+    b: 2
+    a + b                  # returns 3
+}
+
+# 'return' is optional: a snippet returns its LAST CALCULATED value, so the
+# expression 'a + b' above is the implicit result. No trailing 'a' is needed.
+#
+# If the last statement is an ASSIGNMENT, the assigned value is returned instead
+# — that only matters when the assignment target is an object FIELD (which
+# outlives the snippet). Assigning then discarding a local variable is pointless,
+# so 'a = a + b' followed by a bare 'a' is just written 'a + b' (see above).
+
+# ---------------------------------------------------------------------------
+# 6. Branching: if / else.
+# ---------------------------------------------------------------------------
+# A condition must be a BOOL. There is no truthiness: an empty/non-empty string
+# or a zero/non-zero number is not automatically true or false — compare it.
+kitchen.verdict: {
+    if .knives > 0 and .forks > 0 {
+        "stocked"
+    } else {
+        "empty"
+    }
+}
+
+# The same choice can be written as a single TERNARY expression 'cond ? a : b'
+# (the loosest operator, see section 9):
+kitchen.verdictShort: { .knives > 0 and .forks > 0 ? "stocked" : "empty" }
+# kitchen.verdict and kitchen.verdictShort both evaluate to "stocked".
+
+# ---------------------------------------------------------------------------
+# 7. Loops: for x in y.
+# ---------------------------------------------------------------------------
+# One loop variable only. 'y' can be an array (each element), a dictionary (each
+# key), or an integer (0 .. y-1). There is no two-variable 'for i, x' form.
+# Loop control: 'break' stops the loop, 'continue' skips to the next iteration.
+kitchen.average: {
+    sum: 0
+    count: 0
+    for p in .prices {          # .prices is an array -> p is each element
+        sum = sum + p
+        count = count + 1
+    }
+    if count == 0 { 0 } else { sum / count }
+}
+
+kitchen.uptoThree: {
+    s: ""
+    for x in 10 {               # integer -> x runs 0..9
+        if x == 3 { break }     # stop at 3
+        s = s + str(x)
+    }
+    s                           # "012"
+}
+
+# ---------------------------------------------------------------------------
+# 8. Functions: name: a, b => body.
+# ---------------------------------------------------------------------------
+# '=>' separates the arguments from the body. A function is a lazy value, parsed
+# at load time and evaluated when called. The body may be a single expression or
+# a '{ ... }' block. 'return' is optional; an explicit early 'return' anywhere
+# also works.
+sum2: a, b => a + b
+describe: count => {
+    if count == 1 {
+        return "one item"       # early exit
+    }
+    str(count) + " items"
+}
+
+kitchen.some: { describe(.knives) }     # "3 items"
+
+# A function, like a snippet, returns its LAST CALCULATED value — or the value of
+# a trailing ASSIGNMENT. Assigning to an object field is meaningful here, because
+# the field outlives the call (a trailing bare local variable would be pointless):
+kitchen.lastMark: 0                     # an existing field; a trailing '=' reuses it
+mark: () => {
+    .lastMark = .knives + .forks         # no 'return': the assigned value is the result
+}
+# mark() returns the number it just stored in the 'lastMark' field.
+
+# ---------------------------------------------------------------------------
+# 9. Operators and precedence.
+# ---------------------------------------------------------------------------
+# Arithmetic: + - * / %   (no type mix: 'int' and 'float' do NOT mix implicitly)
+# Comparisons: == != < > <= >=
+# Logic: and or not
+# Ternary:  cond ? a : b   (the loosest operator)
+# Precedence (tightest..loosest): arithmetic, comparisons, not, and, or, ternary.
+kitchen.arithmetic: { 2 + 3 * 4 }                 # 14
+kitchen.intDiv: { 7 / 2 }                         # 3  (int/int truncates)
+kitchen.floatDiv: { float(7) / float(2) }         # 3.5
+kitchen.rem: { 7 % 2 }                            # 1
+kitchen.mood: { .knives + .forks > 5 ? "crowded" : "quiet" }
+
+# ---------------------------------------------------------------------------
+# 10. Arrays.
+# ---------------------------------------------------------------------------
+# Arrays are HOMOGENEOUS: their element type is inferred from the first element
+# and then fixed. '[]' has element type 'none' until a typed element is added.
+#   a[i]        indexing (out-of-range is a runtime error)
+#   a[i:j]      slicing (a[:j], a[i:], a[i:j])
+#   len(a)      element count
+#   a.append(x) MUTATES a and returns it (so chains work: a.append(1).append(2))
+#   a + b       NEVER mutates: makes a NEW array
+kitchen.firstTag: { .tags[0] }
+kitchen.tagList: { .tags }
+kitchen.tagCount: { len(.tags) }
+kitchen.copyTags: { .tags.append("warm") }        # .tags now ['quiet','dark','warm']
+kitchen.bright: { .tags + ["bright"] }            # new array; .tags unchanged
+
+# ---------------------------------------------------------------------------
+# 11. Strings and their methods.
+# ---------------------------------------------------------------------------
+# String operations are methods (like arrays):
+#   s.startsWith(pre)  s.endsWith(suf)  s.contains(sub)
+#   s.split(sep)       arr.join(sep)
+# Concatenation is '+'.
+kitchen.startsWithK: { .name.startsWith("K") }
+kitchen.hasKit: { .name.contains("Kit") }
+kitchen.words: { "a b c".split(" ") }
+kitchen.joined: { ["a", "b"].join("|") }
+
+# ---------------------------------------------------------------------------
+# 12. Type tools: typeOf, isArray, conversions, deepEquals.
+# ---------------------------------------------------------------------------
+#   typeOf(x)   the element type of x (an array reports its element type)
+#   isArray(x)  whether x is an array
+#   int(x) float(x) str(x) bool(x)   conversions
+#   deepEquals(a, b)  deep equality (not reference)
+kitchen.levelType: { typeOf(.level) }     # "int"
+kitchen.tagsType: { typeOf(.tags) }       # "string" (element type)
+kitchen.tagsIsArr: { isArray(.tags) }     # true
+kitchen.truncated: { int(3.14) }          # 3
+kitchen.asFloat: { float(2) }             # 2.0
+kitchen.asText: { str(5) }                # "5"
+kitchen.deepSame: { deepEquals([1, 2], [1, 2]) }   # true (deep, not reference)
+
+# 'none' is a value assignable to any variable; it does not change the type of
+# the binding. It is useful as a placeholder.
+kitchen.optional: none
+
+# ---------------------------------------------------------------------------
+# 13. Nested string rendering (a snippet inside a string inside a snippet).
+# ---------------------------------------------------------------------------
+# A string literal inside a snippet may itself contain a '{ ... }' snippet. The
+# outer snippet's result is the rendered string, so no local variable is needed.
+kitchen.announce: {
+    "Stock values: { .knives } knives, { .forks } forks."
+}
+
+# ---------------------------------------------------------------------------
+# 14. Object dictionaries and reflection.
+# ---------------------------------------------------------------------------
+# There is no separate 'map' type: an object IS a dictionary. 'object' makes a
+# fresh empty dictionary as a value.
+#   obj["key"]   index syntax == get(obj, "key")
+#   get(obj, k)  read a field by string name
+#   set(obj,k,v) write a field by string name
+#   keys(obj)    the field names
+#   contains(obj, k) whether the object has the field
+kitchen.stock: object
+kitchen.stock.knives: 5
+kitchen.stock.forks: 2
+
+kitchen.stockKeys: { keys(kitchen.stock) }
+kitchen.hasKnife: { contains(kitchen.stock, "knives") }
+kitchen.byName: { get(kitchen.stock, "forks") }
+kitchen.byIndex: { kitchen.stock["forks"] }      # same as get
+
+# 'for' over a dictionary yields each KEY; read the value with dict[key].
+kitchen.stockTotal: {
+    sum: 0
+    for k in kitchen.stock {
+        sum = sum + kitchen.stock[k]
+    }
+    sum
+}
+
+# ---------------------------------------------------------------------------
+# 15. Cloning: clone(obj) — a deep copy.
+# ---------------------------------------------------------------------------
+# Inheritance is a reference; clone(obj) makes an independent deep snapshot that
+# does NOT follow later changes to the original.
+kitchen.snapshot: { clone(room) }
+
+# ---------------------------------------------------------------------------
+# 16. Read-only snippets vs mutating functions.
+# ---------------------------------------------------------------------------
+# Lazily-evaluated snippets are READ-ONLY: they must not change the state.
+# Explicit '=>' functions MAY mutate the state (via set(), obj[k] = v, ...).
+# This separation is what lets actions change the world on demand.
+player: room
+.inventory: object
+
+take: thing => {
+    if contains(kitchen.stock, thing) {
+        set(kitchen.stock, thing, false)
+        set(player.inventory, thing, true)
+        "You take the " + thing + "."
+    } else {
+        "There is no " + thing + " here."
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 17. The built-in namespace and shadowing.
+# ---------------------------------------------------------------------------
+# Built-ins (len, clone, deepEquals, debug, ...) may be shadowed by a user name.
+# Shadowing works even inside a single snippet: a local named 'len' hides the
+# built-in within that scope, and 'builtin.len' still reaches the real one.
+kitchen.realLen: { builtin.len("abc") }    # 3  (no shadow here, built-in works)
+kitchen.shadowDemo: {
+    len: "abc"               # this local 'len' shadows the built-in within this scope
+    builtin.len(len)         # escape: the real built-in reads the local string -> 3
+}
+
+# 'debug(...)' emits a message (to stdout by default) for diagnostics.
+kitchen.note: {
+    debug("evaluating kitchen.note")
+    "noted"
+}
+
+# 'findByAncestor(proto)' returns all objects whose ancestors include 'proto'.
+# (Implemented as a Go function; no visibility filter.)
+kitchen.verbsInGame: { findByAncestor(verb) }
+
+# ---------------------------------------------------------------------------
+# 18. Verbs and the command loop.
+# ---------------------------------------------------------------------------
+# The EXECUTOR (Go library component) reads input and finds verbs; grife only
+# provides the verb objects and their 'action' functions. 'verb' is an object
+# like any other; the executor finds inheritors of it to build the command table.
+# A verb must have an 'action' function; the executor returns whatever action
+# returns, and the PLAYER (the executable) prints it.
+verb:
+.names: []
+.action: cmd => "unimplemented"
+
+go: verb
+.names: ["n", "north", "с", "север", "go"]
+.action: direction => {
+    "You go " + direction + "."
+}
+
+# Directional fields link rooms to their neighbours (a leading '@' marks a
+# reference to another object, so it is not confused with a string). The executor
+# maps a bare direction word like "north" onto the 'go' verb.
+attic: room
+.n: @room
+
+# ---------------------------------------------------------------------------
+# 19. Location and room links.
+# ---------------------------------------------------------------------------
+# 'player.location' is just an ordinary field linking the player object to a
+# room; the executor does not interpret it. Movement logic lives in grife.
+nav: () => {
+    # (illustrative) move the player to the room to the north
+    if player.location != none and player.location.n != none {
+        player.location = player.location.n
+    }
+    "moved"
+}
+
+# The 'name' and its case forms let the player address objects grammatically.
+# Missing case forms are generated in Go, not in grife.
+knife:
+.name: "knife"
+.name_vin: "knife"
+
+# ---------------------------------------------------------------------------
+# 20. A complete little verb using the conventions above.
+# ---------------------------------------------------------------------------
+look: verb
+.names: ["look", "осмотреться"]
+.action: target => {
+    if target != none {
+        target.desc
+    } else {
+        "You look around."
+    }
+}

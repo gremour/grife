@@ -1,0 +1,23 @@
+# this is a comment
+
+# this declares new object "room" with no parents (the root object).
+# An empty parent list means "does not inherit from anything".
+room:
+# since there's no newline after room, "name" is a field in room,
+# equal to "room.name". Also string values are detected automatically, like in YAML
+.name: Default room
+.desc: Default desc
+# numbers are also detected automatically. If we need a string value, we'd write: .level: "3" 
+.level: 3
+
+# newline ends object declaration
+
+# kitchen inherits room. this means it can refer or override room fields (if explicitly declared) 
+kitchen: room
+# string properties can include code snippets that are executed when value is evaluated.
+# this can reference fields of this object and their nested fields too.
+# snipped evaluates into 13, is silently returned as a last calculated value from
+# the code snippet, and is rendered as string representation of "13"
+.desc: A cosy room. There are {.knives + .forks} utensils here.
+.knives: 3
+.forks: 10

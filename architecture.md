@@ -1,0 +1,662 @@
+# Grife — architecture of the language
+
+This document records the chosen decisions for a specialized declarative language
+for an Interactive Fiction engine in Go. Decisions only, no code.
+
+---
+
+## 1. Scope and purpose
+
+The language consists of two layers:
+
+1. **Declarative data layer** — describes the world: objects, fields, inheritance.
+   It is a key/value dictionary; values are numbers, strings, arrays, nested dictionaries.
+2. **Imperative code layer** — `{ ... }` snippets and `=>` functions, evaluated
+   lazily when a field is read, not at load time.
+
+Data and code are separate but bound: code addresses the same object dictionaries.
+
+---
+
+## 2. Data model
+
+- All data is a tree of dictionaries.
+- Values may be: numbers, strings, booleans, arrays (in the spirit of Go
+  slices), nested dictionaries, functions, lazy snippets, and `none`.
+- The type is not declared explicitly — it is **inferred from the value** at
+  declaration time. There are no explicit type identifiers in the language.
+  Inferences at parse time:
+  - an unquoted numeric literal → a number: `4` is **int**, `4.0` is **float**;
+  - an unquoted `true` / `false` → boolean;
+  - a quoted literal → string (quotes force a string even from a numeric
+    literal, `"3"`);
+  - anything else → string.
+- **Quotes are optional in the declarative data layer, mandatory in the code
+  layer (snippets and expressions).** Declaring a field value `kitchen.desc:
+  A bare room.` is a convenient YAML-like shorthand, so the unquoted "anything
+  else → string" rule exists. But inside `{ ... }` snippets and `=>` function
+  bodies a string literal **must** be quoted: `desc: "A bare room."` is never
+  valid as an unquoted expression, because the parser would read `bare` and `room`
+  as identifiers (variables/fields), not text. This keeps the two layers' grammars
+  distinct and avoids ambiguity.
+
+### Type system (static typing)
+
+- The language is **statically typed**. A binding's type is fixed when it is
+  declared (by value inference) and cannot change afterwards.
+- **Boolean type** `bool` holds `true` / `false` (as in Go).
+- **Arrays are homogeneous (static element type).** An array's element type is
+  inferred from its first element; storing a value of another type in it is an
+  error. Heterogeneous arrays are rejected.
+  - **Empty array `[]` has element type `none`** — it is polymorphic until the
+    first typed element is added. Once a typed element is added, the element type
+    is fixed and **remembered** even if the element is later removed. A list of
+    only `none` (`[none, none, ...]`) is not useful and is not encouraged.
+  - A sparsely-mixed `[1, 2, none, 4]` is allowed only insofar as elements fit
+    the array's element type; in practice this is rarely needed.
+- **`none`** is a special value assignable to any variable of any type. The
+  variable's type is preserved when `none` is assigned — `none` is simply
+  compatible with every type and does not reset the binding's type.
+- **Hybrid strictness**: static checks apply where the name is statically known
+  (`x: v`, `.f: v` — type is fixed at declaration, checks at parse time).
+  Dynamic access by string (`get`, `set`, `obj[expr]`) is checked at runtime,
+  since the name/type is not known statically. This preserves the flexibility of
+  reflection.
+
+### Type introspection and conversion
+
+- `typeOf(x)` — returns the type of `x`. For an array it returns the **element
+  type** (not `array`).
+- `isArray(x)` — returns `true`/`false` whether `x` is an array (a separate
+  helper, since `typeOf` reports the element type).
+- Conversion functions: `int(x)`, `float(x)`, `str(x)`, `bool(x)` convert between
+  types. Numeric conversions truncate/parse as expected: `int("123")` → `123`,
+  `float("123")` → `123.0`, `int(3.14)` → `3`.
+
+### Numeric types and arithmetic
+
+- Two distinct numeric types: **`int`** (Go `int`) and **`float`** (Go
+  `float64`), chosen by the literal's shape (`4` int, `4.0` float).
+- Arithmetic is **strictly typed in any binary operation**: both operands must be
+  the same numeric type, otherwise it is a **static/runtime error** (`4 / 5.0` is
+  an error). There is no implicit promotion of `int` to `float`.
+- `+ - *` on matching types stay in that type (int+int → int, float+float →
+  float).
+- `/` on **int/int is integer division**, truncating the remainder (Go-like):
+  `5 / 2` → `2`. `/` on float/float is real division: `2.0 / 4` is an error
+  (mixed), so write `float(4)/float(2)` to get a fractional result.
+- `%` (modulo) is defined for **int only**.
+- Comparisons (`== != < > <= >=`) compare numbers of the **same type**.
+  Comparing `int` and `float` (e.g. `4 == 4.0`, `4 < 4.5`) is an **error**; an
+  explicit conversion is required (`float(4) == 4.0` or `int(4.5) < 4`), matching
+  the strict-no-promotion rule of arithmetic.
+
+### Array operations
+
+- **Indexing**: `arr[0]` — element access (out-of-range is a runtime error).
+- **Slicing** (as in Go): `a[n:m]`, `a[:m]`, `a[n:]` — a sub-array.
+- **Length**: `len(arr)`.
+- **Append** — `a.append(x)` **mutates** `a` in place and **returns the array**
+  `a` (so chains work: `a.append(1).append(2)`).
+- **`+` never mutates.** For arrays, `a + b` (at least one operand an array)
+  **creates a new array** with all elements of `a` and `b`, leaving `a` and `b`
+  untouched: `[1,2] + [3,4]` → `[1,2,3,4]`; `[1,2] + 3` → `[1,2,3]`. `+` is
+  overloaded by the operand types: number/string → arithmetic or string
+  concatenation; array involvement → new array. This matches `+` semantics for
+  numbers/strings, which also do not mutate their operands.
+- **Remove by value**: `t.remove("hello")` removes the first matching element.
+- **Remove by index**: `t.removeAt(0)`.
+- **Insert at index**: `t.insertAt(1, "world")`.
+- Element-type checks apply to all mutations: appending/inserting a value of a
+  type that does not match the array's element type is an error (static where
+  known, runtime otherwise).
+
+### String operations
+
+- String operations are **methods on the string** (as with arrays), used for
+  authoring output and general logic (no character-level analysis):
+  - `s.startsWith(prefix)` — whether `s` starts with `prefix`;
+  - `s.endsWith(suffix)` — whether `s` ends with `suffix`;
+  - `s.contains(sub)` — whether `s` contains `sub`;
+  - `s.split(sep)` — an array of substrings;
+  - `arr.join(sep)` — a string from an array joined by `sep` (a method on the
+    array, not the string).
+- String concatenation via `+`.
+
+---
+
+## 3. Objects, fields, inheritance
+
+- `room:` — declares object `room` inheriting from **no one** (the root/base
+  object; the empty parent list means "does not inherit from anything").
+
+  Note: an earlier form `room: *` is replaced by bare `room:`.
+- `kitchen: room` — object `kitchen` inherits `room`: it can refer to parent
+  fields or override them (if explicitly declared).
+- **Multiple inheritance**: a comma-separated list of parents, e.g.
+  `box: item, container`. Fields are resolved **left-to-right** through the full
+  parent list (walking each parent's own ancestors). If several parents define the
+  same field, the **leftmost** one wins.
+- **Diamond inheritance is forbidden**: any two parents in the list must not share
+  **any common ancestor** (transitively, at any depth). `vase: glass, fragile`
+  is rejected when both `glass` and `fragile` inherit a common root (e.g. both
+  inherit `thing`), because they share `thing`. This check runs at parse time,
+  keeping field resolution unambiguous.
+- **Inheritance is a reference, not a copy.** The child references the parent
+  object. Non-overridden parent fields are read live: changing `room.foo` after
+  `kitchen` is declared is visible at `kitchen.foo`.
+- Resolution walks up the parent chain(s); inheritance cycles are disallowed and
+  detected (for example `A: B`, `B: A`).
+- Fields are declared with relative dot-notation `.name`, `.desc`. A new object
+  ends with a line break.
+- Explicit qualification of the object in the key is possible: `kitchen.desc: ...`
+  — then `.name` beneath it is interpreted relative to `kitchen`.
+- **References to other objects in the data layer are written with a leading
+  `@`.** A bare `cellar` would be ambiguous — it could be the string `"cellar"` or
+  a reference to the object `cellar`. Prefixing the name with `@` makes the
+  reference explicit and unambiguous: `kitchen.n: @cellar`. `@name` is only
+  meaningful in the declarative data layer (a field value referring to an object);
+  snippets and expressions continue to use plain names.
+- **`@` is also accepted, and ignored, in a parent list.** `attic: room` and
+  `attic: @room` are equivalent: the `@` signals that `room` is an object
+  reference even where there is no ambiguity. This is a convenience for
+  consistency with the `@`-reference syntax in field values.
+
+---
+
+## 4. Snippets (the block code layer)
+
+- A snippet is embedded code inside a field's string value:
+  `A cosy room. There are { .knives + .forks } utensils here.`
+- A snippet is evaluated **lazily** — when the field is read, not at
+  parse/load time.
+- A snippet's result is the value of the last evaluated expression, returned as
+  its string representation.
+- A snippet may be **multiline** — then its body is wrapped in `{ ... }`.
+- A semicolon `;` separates commands within one line; a newline also separates
+  commands. `;` is optional when a newline is present (in the spirit of Go).
+
+### Multiline strings and escaping
+
+- If a string spans more than one line, it **must** be quoted — in both layers.
+  An unquoted multiline value in the declarative layer cannot be parsed reliably,
+  because an EOL would otherwise terminate the field. So any string containing an
+  EOL forces the quoted form.
+- A quoted string is read **up to the closing quote**; it may contain EOLs. A
+  single EOL inside a string is folded into a **space**; a blank line (two
+  consecutive EOLs) becomes a **single EOL**. This keeps soft-wrapped prose
+  readable as a flowing paragraph, while allowing explicit paragraph breaks.
+- The backslash `\` provides C-style escaping inside strings. An escaped
+  `\{` is a literal brace, **not** the start of a snippet, so you can write text
+  that contains a real `{`. For example `"Hello \{ not \}"` renders as
+  `Hello { not }`. Unrecognized escapes are preserved verbatim.
+
+### Nested strings within snippets
+
+- A string literal inside a snippet may itself contain code: a snippet can
+  contain strings, and those strings can contain further `{ ... }` snippets,
+  e.g. `kitchen.desc: The kitchen description { a:="hello{1}"; b:="world{2}"}`.
+- This nesting is supported recursively (it falls out naturally of a stack-based
+  parser that treats `{` inside string literals recursively).
+- No artificial shallow limit is imposed, but a **nesting depth guard** is kept
+  to protect against stack overflow from malformed or malicious files. One or two
+  levels of nesting is the practical need; the guard is just a safety ceiling.
+
+---
+
+## 5. Object access inside a snippet
+
+- A snippet has access to:
+  - object dictionaries (`kitchen.items`, `table.items`);
+  - functions (built-in and user-defined);
+  - all fields of the object in whose field the snippet appears.
+- A bare `.` means **the object itself** in whose field the snippet is declared
+  (for example `kitchen`, if the snippet lives in `kitchen.desc`).
+- A snippet is bound to a base object (`BaseObj`) so that `.` resolves correctly.
+- Arrays support indexing `arr[0]`.
+
+---
+
+## 6. Scopes
+
+- `{ }` is the base scope. Nested scopes may appear inside it:
+  - `if (condition) { ... } else { ... }`;
+  - `for x in y { ... }`;
+  - groups of commands.
+- `for x in y` iterates with a single loop variable `x`:
+  - `y` an **array** — `x` takes each element;
+  - `y` a **dictionary** — `x` takes each key; read the value with the index
+    syntax `y[x]` inside the loop;
+  - `y` an **integer** — `x` runs from `0` to `y - 1` (e.g. `for x in 10 { ... }`
+    repeats the body ten times with `x` = 0..9).
+- If an index is needed, declare a local counter manually and increment it in the
+  loop body. There is deliberately no two-variable `for i, x in y` form: for
+  dictionaries the value type would vary between iterations, complicating the
+  implementation for little benefit.
+- Loop control: `break` stops the loop; `continue` jumps to the next iteration.
+- There is **no `switch`** statement — in the rare cases it would help, fall back
+  to chained `if`/`else`.
+- Local variables live only within the current scope.
+- Executing a block creates a child environment (a chain of environments).
+- `return` is available in functions and snippets. It is **not required at the
+  end**: if execution falls off the end without an explicit `return`, the result
+  is the value of the **last evaluated expression** — or, if the last statement
+  is an assignment, the **last assigned value**. Returning an assigned value is
+  only meaningful when the assignment target is an **object field**, which
+  outlives the scope; assigning then discarding a local variable is pointless, so
+  `a = a + b` followed by a trailing `a` is just written `a + b`. An explicit
+  `return` may appear anywhere, e.g. as an early exit mid-function.
+
+### Booleans, comparisons, and logical operators
+
+- A condition (`if`, `while`) accepts **only `bool`** — there is no truthiness.
+  A non-empty string or a non-zero number is not "truthy" by itself; use explicit
+  comparisons.
+- Comparison operators: `<`, `>`, `<=`, `>=`, `==`, `!=`. They compare numbers,
+  strings, and booleans by value.
+- `==`/`!=` on dictionaries and arrays is **by reference**: two values are equal
+  only if they are the same object/array (e.g. `clone(a) == a` is false). For deep
+  comparison use the built-in `deepEquals(a, b)`.
+- Logical operators: `and`, `or`, `not`.
+- **Operator precedence**, from tightest to loosest:
+  1. arithmetic / unary minus (`+ - * / %`, `-x`);
+  2. comparisons (`< > <= >= == !=`);
+  3. `not`;
+  4. `and`;
+  5. `or`;
+  6. the **ternary** `cond ? a : b` (loosest). So `len(actors) > 5 ? "crowded" : "walkable"`
+     reads as `(len(actors) > 5) ? "crowded" : "walkable"`. `not a == b` reads as
+     `not (a == b)` (not binds looser than comparisons).
+
+### Local variables and the `:` / `=` distinction
+
+The colon works the same way in both layers, for consistency: it **creates a new
+binding**, while `=` **mutates an existing one**. The dot is the sole discriminator
+between the two namespaces: a bare name is a local variable, a dotted name is an
+object-dictionary field.
+
+| Form | Meaning |
+|------|---------|
+| `total: value` | declares a *new* local variable in the current scope |
+| `total = value` | mutates an *existing* local variable |
+| `.total: value` | creates a *new* field on the current object-dictionary — identical to `set(obj, "total", value)` (object-relative) |
+| `.total = value` | mutates an *existing* field of the current object-dictionary |
+
+- **Redeclaration is forbidden**: declaring the same local variable twice in the
+  same scope (`total: 1` then `total: 2`) is a **parse error**, in the spirit of Go.
+- Creating an already-existing **object field** via `.field: value` (or `set`)
+  is a **runtime error**: because object dictionaries are dynamic and a field may
+  exist conditionally (accessible via string keys), the collision is found at
+  runtime, not at parse time. Updating an existing field uses `.field = value`.
+- `:` creates in the context it finds: bare name → local variable; dotted name →
+  object field. `.field: value` obeys the same rules as `set(obj, "field", value)`.
+
+---
+
+## 7. Functions
+
+- Syntax: `name: arg1, arg2 => expression`.
+- `=>` is purely a syntactic **separator** between the function's arguments and
+  its body, with no closure semantics.
+- The body may be short (`=> a + b`) or block-style (`{ ... }` for multiline).
+- A function is a lazy value: parsed at load time, evaluated on call.
+- Calling a function creates an environment containing only its parameters.
+- **Closures are not implemented for now.** The decision is deferred: when needed
+  they are added as a small local change (the call environment gets a reference to
+  the declaration environment), without breaking the rest of the design.
+
+---
+
+## 8. Built-in functions and the namespace
+
+- Built-in functions (`len`, `sum`, `clone`, future `pow`, etc.) follow a
+  resolution-priority rule and **may be shadowed** by user objects/functions.
+- `clone(obj)` — a built-in that creates a **deep copy** of an object (including
+  an inherited one) at the moment of its execution. This is the explicit way to
+  snapshot an object's state, as opposed to implicit reference-inheritance.
+
+### Visibility of built-ins across layers
+
+- **Built-ins are only callable inside snippets (code layer).** They cannot be
+  called in the declarative data layer — there, fields describe data and code runs
+  lazily on read.
+- A built-in name cannot be declared as an object in the data layer; however the
+  user may **introduce their own name** (e.g. an object or function `copy`) that
+  resolves to the user entity and shadows `clone` — but only if the user named
+  their entity `clone`; then a targeted escape hatch gives `builtin.clone(...)`.
+- A typical use inside a snippet: `room.copy: clone(room)` — the field `copy` in
+  `room` holds a deep copy made at the moment the snippet is evaluated; later
+  changes to `room` do not affect the copy.
+- A user function-copy without built-in shadowing is possible, e.g.
+  `snapshot: obj => clone(obj)` — a wrapper over the built-in.
+- Name resolution priority rule:
+  1. code-local variable (parameter, in-scope assignment);
+  2. user object / function (shadows the built-in);
+  3. built-in function by name;
+  4. explicit access through the `builtin.*` namespace (shadow escape).
+- **Decision: do not introduce a `_`-prefix** for built-ins. A prefix harms the
+  readability of all standard calls for the sake of a rare name-collision edge case.
+- A collision (e.g. object `pow` vs a new built-in `pow`) is resolved surgically
+  with the explicit qualification `builtin.pow(...)` only where needed.
+
+---
+
+## 8.5 Object dictionaries, reflection, and state mutation
+
+### One type: object = dictionary
+
+- There is **no separate `map` type**. Objects are dictionaries, and the same
+  type is used for world data, nested data, and dynamic containers. A dynamic
+  access way is **in addition to** the static `.field` syntax, not a replacement.
+
+### Reflection built-ins (dynamic access)
+
+- Reflection is useful for cases beyond simple features like string rendering.
+  These are used only where needed; ordinary `.field` access remains the norm:
+  - `get(obj, "field")` — read a field by its string name;
+  - `set(obj, "field", value)` — write a field by its string name;
+  - `keys(obj)` — the full list of fields of an object;
+  - `contains(obj, "field")` — whether the object has a field;
+  - `object` — keyword producing a fresh empty object-dictionary (as a value).
+- **Index-access syntax is supported**: `obj["key"]` is sugar over
+  `get(obj, "key")`. This lets nested/repeated store lookups read naturally.
+- String-named access is **not checked at parse time** — an unknown key surfaces
+  only at runtime, so the runtime error trace (snippet path) matters all the more.
+
+### Where state mutation is allowed
+
+- **Lazy snippets (`{ ... }`) are read-only.** A snippet evaluated while reading
+  a field **must not modify the state** — including via `set()`, `obj["k"] = v`,
+  or `.field: value` / `.field = value`. This avoids cascading surprises during
+  lazy recomputation. Writing to an object from a lazy context (through any form)
+  is a **static parse error**.
+- **Explicit `=>` functions may modify the state.** A verb/action is an explicit
+  function that the executor applies to an object, running author-defined code from
+  a field. That code is **not lazy** (an explicit function), so it is allowed to
+  mutate the state — e.g. moving a knife from the table into the player's
+  inventory. `.field: value` creating a new field is legal here.
+- Reading in a lazy snippet and mutating in an explicit function is the intended
+  split: the rendered world is read-only on demand; actions change it on demand.
+
+---
+
+## 9. Snippet storage in the state
+
+- Snippets are not evaluated at load time and are not stored as raw text.
+- They are stored as **snippet objects** (parsed AST + base-object binding +
+  position for diagnostics).
+- A single string field may contain several snippets — addressed by index
+  (for example, in the service key `__code.kitchen.desc[0]`).
+- A service field of the root object/state is used to keep unevaluated code
+  separate from the data.
+
+---
+
+## 10. Parser and AST (no third-party generator)
+
+- For this scale the parser is written by hand (recursive descent + Pratt for
+  operator precedence), without generators (ANTLR, goyacc, PEG). The grammar is
+  C-like and needs fine precedence control, which generators handle worse.
+- **The AST is custom** — tailored to dictionary + block-scope + lazy-snippet
+  semantics. Off-the-shelf AST libraries do not fit.
+- The only place with real precedence logic is snippet expressions:
+  arithmetic `+ - * / %`, indexing `[]`, calls `()`, binary comparisons, and
+  logic `&& ||`.
+- The interpreter is tree-walking, with an environment stack and lazy evaluation.
+- Error diagnostics carry a position (source line) and the snippet path
+  (`kitchen.desc`) to point at the source within a large grife file.
+
+---
+
+## 11. Project structure
+
+The engine is split into distinct components along a pipeline:
+
+1. **Parser** — reads one or more grife files (passed explicitly to the binary;
+   no complex import system for now) and builds in-memory structures: the initial
+   game state. The resulting state must be printable in a human-readable form.
+2. **State (runtime)** — the game memory: object dictionaries plus pre-parsed
+   snippets (kept alongside the data via `__code`). Exposes a public API for
+   reading and inspecting objects.
+3. **Interpreter** — takes the whole state and a code fragment, returns the
+   execution result plus all side effects (state modifications). Code is
+   pre-parsed and kept in memory as AST structures.
+4. **Debug and diagnostics tooling** — a cross-cutting concern covering stages
+   1–3: parse diagnostics (file : line : position : source line : reason),
+   readable state dump, and the `debug()` built-in.
+5. **Executor** — analyses a user's command (see 11.5): tokenizes and splits it,
+   finds the verb and objects, and invokes the verb's `action` (written in grife),
+   returning the result, debug output, and an error. Game mechanics beyond `action`
+   (verbs, world model) live in grife on top of the interpreter.
+6. **Player** — an executable (its own `main`, under `cmd/`) that plays the game.
+   It drives the loop: reads a state file, calls the executor each turn, renders
+   the result for the user, and handles special meta-commands (quit, help).
+   The initial one is `cmd/terminal-player`; a web player would be another `cmd/`.
+7. **Serializer** — converts a `State` to/from GOB bytes in memory. It does **no**
+   file I/O; where the bytes are stored (file, database, network) is the player's
+   decision.
+8. **Builtin** — implementations of the built-in functions exported to grife.
+
+### State API
+
+- The state exposes a public API for reading and inspection, shared by both
+  debugging output and the executor's object inspection:
+  - `Lookup(path []string) (Value, error)` — resolve a dictionary path;
+  - `Describe(obj)` — human-readable dump of an object for inspection.
+
+### Interpreter: two kinds of errors, and side effects
+
+- **Parse errors (AST construction)** — static; report `file:line:col`, the raw
+  source line, and the cause. The state is still being built at this stage.
+- **Runtime errors** (index out of range, unknown name, non-numeric arithmetic,
+  etc.) — dynamic; arise during lazy evaluation at field-read time. Because of
+  laziness, a snippet may parse correctly yet fail at runtime, so a runtime error
+  must carry a **trace**: which snippet (`kitchen.desc`) and through which path
+  (`table.items[3]`) the failure was reached.
+- **Side effects** need an explicit target: a mutating assignment must decide
+  whether it writes to the active object context (a dictionary field) or to a
+  code-local variable. Reading uses the same context that `.` resolves to.
+
+### Debug built-in
+
+- `debug(string)` — a built-in that emits a message to wherever its concrete
+  implementation decides (by default `stdout`). The engine core stays abstract:
+  it only knows there is a `debug` built-in. This is a cross-cutting debugging
+  facility, alongside diagnostics and the readable state dump.
+
+---
+
+## 11.5 Commands, verbs, and the command loop
+
+> **Terminology: "executor", "player", "parser".** The **parser** is the component
+> that reads the `.grife` files and builds the in-memory state; it is not needed
+> afterwards. The **executor** (the renamed former "player" analysis component)
+> analyses a user's command and runs it: it tokenizes input, finds the verb and
+> objects, invokes the verb's `action`, and returns the result. The **player** is an
+> executable (its own `main`, under `cmd/`) that drives a game: it reads a state
+> file, calls the executor each turn, and renders the result. So "analysing the
+> user's input" is the executor's job; running the loop and rendering is the
+> player's. They are easy to confuse because the casual word "parsing" covers both
+> reading files and analysing input.
+
+A text game is driven by user commands. The **executor** owns the analysis of each
+command — the cycle of tokenizing a command, finding its verb, and invoking the
+verb's `action`. grife provides the action logic and the world model; it never sees
+the raw command string.
+
+### The executor's command handling
+
+The executor is responsible for:
+
+1. **Receiving the initial state** — from the parser (which reads `.grife` files)
+   or from a loaded saved game.
+2. **A single command:** tokenize it → when needed split it into independent
+   commands (e.g. joined by the conjunction "and"/"и") → find the verb and the
+   objects it acts on → **invoke the verb's `action`, passing it the objects**.
+3. **Return the result** (the string from `action`), debug output, and an error if
+   the command could not be executed.
+4. **Special commands are handled by the executor itself**, without calling grife:
+   quit, help, and similar meta-commands.
+
+So `action` is the **single point where a command reaches grife**. There is no
+separate `output()` built-in: the string returned by `action` is what the executor
+returns for the player to print. There is no `input()` built-in in grife either:
+the executor handles text input and hands `action` ready-made arguments.
+
+### Tokenization and command parsing live in the executor
+
+- Tokenization (splitting raw input, ignoring excess whitespace and punctuation,
+  splitting several commands joined by "and"/"и") is done **in the executor**,
+  not by grife.
+- The executor uses the verb object's hint fields to validate syntax and find
+  objects in the state by the tokens: determining the verb, prepositions, and
+  objects (including adjectives, e.g. "silver key" vs "carved key").
+- The executor resolves ambiguity: no match → "there is no key here"; several
+  matches → "please specify: …" and the command is cancelled; a single match →
+  proceed and, when needed, echo the clarification in parentheses before the
+  action text.
+- So grife does **not** need tokenization/string-splitting facilities for command
+  parsing; strings are still used for composing output ("You take the " + x + ".").
+
+### Verbs
+
+- A **verb is an object** that must provide an `action` function and may carry any
+  additional fields describing how it works, e.g. which kinds of world subjects it
+  applies to and with which prepositions.
+- `action` is written in grife so authors add their own verbs and modify the
+  standard ones. It receives the world objects as arguments.
+- Syntax hints come from the verb object's fields (expected prepositions, kind and
+  number of objects). Example: "войти в дверь" uses the preposition "в"; "войти
+  дверь" is invalid but may be corrected by the executor, reporting how the command
+  was understood.
+
+### Morphology (Russian cases)
+
+- An object has a `name` by which the user addresses it. To support grammatical
+  cases, the object may also provide the fields `name_im`, `name_rod`, `name_dat`,
+  `name_vin`, `name_tv`, `name_pr` — the word's forms for nominative, genitive,
+  dative, accusative, instrumental, and prepositional cases.
+- The **grife script chooses** which case form of an object to render depending on
+  the sentence it appears in.
+- The **executor** looks up an object mentioned by the user not only via `name` but
+  also via the `name_*` forms, so the user can address an object in any case.
+- Auto-generation of missing case forms (per Russian grammar) is handled in Go,
+  not grife (the rules are too complex for the mini language) — as a built-in
+  morphology helper (e.g. `decline_ru`) or by the executor itself.
+
+### Conventions between the executor and the grife script
+
+- The script must define a `player` object (the eyes through which the world is
+  seen and the actor of actions).
+- The script must define a `verb` object (as a template/prototype for verb-objects).
+- `room`, `item`, `container`, `verb`, etc. are **ordinary grife objects** that
+  the author writes in grife and inherits as needed — nothing is predefined.
+  `verb` is "magic" only in one narrow sense: the executor knows that name and
+  scans the state to find **every object inheriting from `verb`**, building its
+  command table from them. With many verbs, an index over those objects may be
+  built as an optimization.
+- Finding objects by ancestor is done by a **separate Go function exported to
+  grife**: `findByAncestor(proto)` returns the list of objects whose ancestor chain
+  includes `proto`, considering all parents under multiple inheritance. The
+  executor uses the same function (e.g. `findByAncestor(verb)`). It does **not**
+  restrict results to visible/reachable objects; that filtering is applied
+  separately against `__visible` / `__reachable` when needed.
+
+### Visibility, reachability, and turn hooks
+
+- **The `__` prefix is a convention on service identifiers** (state: `__hooks`,
+  `__visible`, `__reachable`). It is stylistic and also resolves name collisions:
+  a game might well contain an ordinary item called `hooks`, so the executor-owned
+  service uses `__hooks`. The double underscore signals the author "the executor
+  uses this"; authors should not declare `__`-prefixed identifiers themselves,
+  except when redefining the standard library (e.g. a `__verb`). The executor does
+  not reserve `__` mechanically — it is sugar, not enforced magic.
+
+- **Visibility and reachability are distinct concepts.** An object may be visible
+  but unreachable (e.g. the sky) or reachable but invisible (e.g. inside an opaque
+  container). They must be computed — typically after every user command — and
+  stored in service arrays of the state, conventionally named `__visible` and
+  `__reachable`.
+- The executor does **not** hard-code what is visible/reachable. A grife
+  function performs the computation: picking all things in the room, things inside
+  transparent containers, the user's inventory, other characters' inventories,
+  "omnipresent" things (the sky, etc.) — whatever the game's standard-library model
+  dictates.
+- To run that computation at the right moments, the state exposes **turn hooks**:
+  arrays of grife functions registered to run at the start and finish of a turn.
+  This is itself just state, written in grife:
+
+  ```
+  __hooks:
+  .onTurnStart: []
+  .onTurnFinish: [ buildVisibleItems, buildReachableItems ]
+  ```
+
+- So the service objects `__hooks`, `__visible`, `__reachable` are ordinary state,
+  described in grife; the executor merely invokes the registered functions at the
+  appropriate points of the turn.
+
+### Location and moving between rooms
+
+- `location` is **not** a magic property that the executor knows about. It is just a
+  link between the `player` object and a room (an ordinary field named
+  `player.location`). The executor does not interpret it. Everything is done in
+  grife: showing the new room's `name`/`desc` on entering it, and changing
+  `player.location` to the destination.
+- A room links to neighbouring rooms through its fields, conventionally named by a
+  direction: `.n`, `.s`, `.e`, `.w` (or `.north`, etc.). Example:
+
+  ```
+  kitchen: room
+  .n: @cellar
+  .w: @parlor
+  ```
+
+- The script provides a **built-in list of the directions of the compass**
+  (north/south/east/west, ...). When the executor sees a bare direction word
+  (`n`, `north`, `с`, `север`) it maps it to the standard **`go` verb and invokes
+  that verb's `action`. The author does write the `go` verb — it is an ordinary
+  verb — and the executor just short-circuits direction words straight to it. This
+  auto-substitution is a minor convenience on the executor's side and causes little
+  confusion. Direction names and their aliases (`n`/`north`, `с`/`север`) live in
+  the verb / dictionary data.
+
+### Serializing the state
+
+- grife knows nothing about saving. A save is a **serialization of the state to
+  bytes**, best in the standard Go **GOB** format, which tolerates new fields
+  added to Go structs. Publishing the game can also use GOB — the initial state
+  is functionally no different from a saved mid-game state.
+- Serialization is handled by the **serializer** component, which converts a
+  `State` to/from GOB bytes in memory and does **no** file I/O. Deciding where the
+  bytes go (a file, a database, over the network) is the player executable's job,
+  not grife's.
+
+---
+
+## 12. Summary of chosen decisions
+
+| Topic | Decision |
+|-------|----------|
+| Types | static, inferred from value at declaration; `int` (`4`) and `float` (`4.0`) as separate Go-backed types; `bool` (`true`/`false`); `none` compatible with any type (type preserved); homogeneous arrays (rejected otherwise); string quotes optional in the declarative layer (YAML-like), mandatory in the code layer |
+| Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
+| Logic | only `bool` in conditions (no truthiness); comparisons `== != < > <= >=`; logical `and`/`or`/`not`; ternary `cond ? a : b` (lowest precedence); `==`/`!=` by reference for arrays/dicts |
+| Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
+| Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
+| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; backslash escaping (`\{` = literal brace) |
+| Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy |
+| Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multiline string folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
+| Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
+| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1; index via a manual counter, no two-var form), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
+| Functions | `=>` is a separator; no closures (deferred); short or block body; `return` optional — result is the last evaluated expression, or the last assigned value if the trailing statement is an assignment (meaningful for object fields, pointless for locals) |
+| Object dictionaries | one type (no separate map); reflection via `get`/`set`/`keys`/`contains` + index syntax `obj["k"]`; empty dictionary value via the `object` keyword |
+| State mutation | lazy snippets are read-only; explicit `=>` functions (verbs) may mutate the state |
+| Built-in namespace | shadowing + surgical escape via `builtin.*`; no `_`-prefix |
+| Cross-layer visibility | built-ins callable only inside snippets; data layer holds only data; `clone`/`len`/`sum` available in the code layer |
+| Parser/AST | hand-written recursive descent + Pratt; custom AST |
+| Snippet storage | snippet objects next to data (via `__code`) |
+| Errors | parse (static, `file:line:col + source line + cause`) and runtime (dynamic, with snippet path trace) |
+| State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
+| Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump |
+| Command loop | executor (library) analyses each command; `action` is the single point grife is reached; it returns the result + debug lines + error (no `input`/`output` built-ins); verbs carry `action` + hint fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); rooms link via direction fields `.n`/`.s`/...; the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*` case fields; state serialized via the serializer (Go GOB ↔ `[]byte`); the player executable decides the storage and drives the game loop |
+| Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion |
