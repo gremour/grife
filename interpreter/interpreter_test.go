@@ -1,0 +1,625 @@
+package interpreter
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gremour/grife/model"
+	"github.com/gremour/grife/parser"
+)
+
+// parseProg parses a snippet body (without outer braces) into a Program.
+func parseProg(t *testing.T, src string) *model.Program {
+	t.Helper()
+	prog, err := parser.ParseProgram(src, model.Pos{File: "test.grife", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram(%q) error: %v", src, err)
+	}
+	return prog
+}
+
+// evalString parses and evaluates src against an empty base, returning the
+// value stored in f (the snippet result) as the interpreter reports it, plus
+// the debug list.
+func evalString(t *testing.T, src string) (string, []string, error) {
+	t.Helper()
+	st := model.NewState()
+	prog := parseProg(t, src)
+	v, dbg, err := Evaluate(st, nil, prog, true)
+	if err != nil {
+		return "", dbg, err
+	}
+	return fmtValue(v), dbg, nil
+}
+
+func fmtValue(v *model.Value) string {
+	rt := &runtime{st: model.NewState(), dbg: nil}
+	s, err := rt.toString(v)
+	if err != nil {
+		return "<err:" + err.Error() + ">"
+	}
+	return s
+}
+
+// evalState rounds up a grife source file into a State and evaluates the given
+// snippet body in the context of the named object.
+func evalState(t *testing.T, grife string, obj string, snippet string, lazy bool) (string, []string, error) {
+	t.Helper()
+	p := parser.New()
+	if err := p.AddFile("game.grife", []byte(grife)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	var base *model.Object
+	if obj != "" {
+		base = st.Get(obj)
+	}
+	prog := parseProg(t, snippet)
+	v, dbg, err := Evaluate(st, base, prog, lazy)
+	if err != nil {
+		return "", dbg, err
+	}
+	return fmtValue(v), dbg, nil
+}
+
+func expect(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestEvalLiteralsAndArithmetic(t *testing.T) {
+	for src, want := range map[string]string{
+		`2 + 3 * 4`:         "14",
+		`7 / 2`:             "3",
+		`7 % 2`:             "1",
+		`float(7)/float(2)`: "3.5",
+		`2 - 5`:             "-3",
+		`-3 + 2`:            "-1",
+		`"a" + "b"`:         "ab",
+		`1`:                 "1",
+		`3.5`:               "3.5",
+		`true`:              "true",
+		`none`:              "none",
+		`"abc"`:             "abc",
+	} {
+		got, _, err := evalString(t, src)
+		if err != nil {
+			t.Errorf("eval %q: %v", src, err)
+			continue
+		}
+		expect(t, got, want)
+	}
+}
+
+func TestEvalComparisonsAndLogic(t *testing.T) {
+	for src, r := range map[string]bool{
+		`4 < 5`:           true,
+		`5 <= 5`:          true,
+		`4 > 5`:           false,
+		`"a" < "b"`:       true,
+		`2 == 2`:          true,
+		`2 != 3`:          true,
+		`true and false`:  false,
+		`true or false`:   true,
+		`not false`:       true,
+		`1 < 2 and 3 > 2`: true,
+	} {
+		got, _, err := evalString(t, src)
+		if err != nil {
+			t.Errorf("eval %q: %v", src, err)
+			continue
+		}
+		rw := "true"
+		if !r {
+			rw = "false"
+		}
+		expect(t, got, rw)
+	}
+}
+
+func TestEvalConditionals(t *testing.T) {
+	got, _, err := evalString(t, `if 1 < 2 { "yes" } else { "no" }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "yes")
+}
+
+func TestEvalTernary(t *testing.T) {
+	got, _, err := evalString(t, `3 > 2 ? "big" : "small"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "big")
+}
+
+func TestEvalForIn(t *testing.T) {
+	// Sum of an array via for-in.
+	got, _, err := evalString(t, `s: 0
+for x in [1,2,3] {
+    s = s + x
+}
+s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "6")
+
+	// For-in over an integer 0..9 with break at 3.
+	got, _, err = evalString(t, `s: ""
+for x in 10 {
+    if x == 3 { break }
+    s = s + str(x)
+}
+s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "012")
+}
+
+func TestEvalForCond(t *testing.T) {
+	got, _, err := evalString(t, `i: 3
+out: ""
+for i > 0 {
+    out = out + str(i)
+    i = i - 1
+}
+out`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "321")
+}
+
+func TestEvalArrays(t *testing.T) {
+	for src, want := range map[string]string{
+		`[1,2,3][1]`:          "2",
+		`[1,2,3] + [4]`:       "[1, 2, 3, 4]",
+		`[1,2] + 3`:           "[1, 2, 3]",
+		`[1,2,3][0:2]`:        "[1, 2]",
+		`len([1,2,3])`:        "3",
+		`["a","b"].join("|")`: "a|b",
+	} {
+		got, _, err := evalString(t, src)
+		if err != nil {
+			t.Errorf("eval %q: %v", src, err)
+			continue
+		}
+		expect(t, got, want)
+	}
+}
+
+func TestEvalAppendMutates(t *testing.T) {
+	// append mutates and returns the array; the field value changes.
+	got, _, err := evalString(t, `a: [1,2]
+b: a.append(3)
+str(b)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "[1, 2, 3]")
+}
+
+func TestEvalStringsMethods(t *testing.T) {
+	for src, want := range map[string]string{
+		`"Kitchen".startsWith("Kit")`: "true",
+		`"Kitchen".contains("en")`:    "true",
+		`"Kitchen".endsWith("en")`:    "true",
+		`"a b c".split(" ")[1]`:       "b",
+	} {
+		got, _, err := evalString(t, src)
+		if err != nil {
+			t.Errorf("eval %q: %v", src, err)
+			continue
+		}
+		expect(t, got, want)
+	}
+}
+
+func TestEvalFunctions(t *testing.T) {
+	// A function read from a field and called with an argument.
+	grife := "obj:\n.f: a => a + 1\n"
+	got, _, err := evalState(t, grife, "obj", `.f(41)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "42")
+}
+
+func TestEvalTopLevelFunction(t *testing.T) {
+	grife := "double: x => x * 2\n"
+	got, _, err := evalState(t, grife, "", `double(21)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "42")
+}
+
+func TestEvalMutatingFunction(t *testing.T) {
+	// An explicit function may mutate the state via `.field =`.
+	grife := "kitchen:\n.last: 0\n.inc: () => { .last = .last + 1 }\n"
+	got, _, err := evalState(t, grife, "kitchen", `.inc()
+.last`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "1")
+}
+
+func TestEvalLazyCannotMutateThroughCalledFunction(t *testing.T) {
+	// The read-only guard is transitive: a lazy template snippet must not mutate
+	// the state even by calling a mutating `=>` function. The explicit function
+	// itself may mutate when invoked from a mutable context (covered by
+	// TestEvalMutatingFunction); here it is invoked lazily and must be rejected.
+	grife := "kitchen:\n.last: 0\n.inc: () => { .last = .last + 1 }\n"
+	_, _, err := evalState(t, grife, "kitchen", `.inc()`, true)
+	if err == nil {
+		t.Fatal("expected a lazy-mutation error", err)
+	}
+	if !strings.Contains(err.Error(), "lazy") {
+		t.Fatalf("error %q does not mention the lazy guard", err.Error())
+	}
+}
+
+func TestEvalIndexSet(t *testing.T) {
+	// `obj["k"] = v` writes to an object/dict/array and returns the value; a
+	// subsequent read sees the new value. Runs in a mutable (non-lazy) context.
+	grife := "stock:\n.a: 1\n.b: 2\narr:\n"
+	got, _, err := evalState(t, grife, "", `stock["lib"] = 5
+stock["lib"]`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "5")
+}
+
+func TestEvalIndexSetArray(t *testing.T) {
+	// Array element mutation via index: updates in place and returns the value.
+	got, _, err := evalString(t, `x: [1, 2, 3]
+x[1] = 9
+x[1]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "9")
+}
+
+func TestEvalIndexSetArrayTypeMismatch(t *testing.T) {
+	// Storing the wrong element type into a typed array is a runtime error.
+	_, _, err := evalString(t, `x: [1, 2, 3]
+x[1] = "boom"`)
+	if err == nil {
+		t.Fatal("expected a type error")
+	}
+	if !strings.Contains(err.Error(), "cannot store") {
+		t.Fatalf("error %q does not mention the type mismatch", err.Error())
+	}
+}
+
+func TestEvalIndexSetOutOfRange(t *testing.T) {
+	_, _, err := evalString(t, `x: [1, 2, 3]
+x[9] = 1`)
+	if err == nil {
+		t.Fatal("expected an out-of-range error")
+	}
+	if !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("error %q does not mention out of range", err.Error())
+	}
+}
+
+func TestEvalIndexSetLazyForbidden(t *testing.T) {
+	// Writing an index in a lazy template snippet is rejected statically; via a
+	// direct runtime call (no static pass here) it must still be blocked by the
+	// interpreter backstop.
+	grife := "stock:\n.a: 1\n"
+	_, _, err := evalState(t, grife, "stock", `stock["b"] = 2`, true)
+	if err == nil {
+		t.Fatal("expected a lazy-write error")
+	}
+	if !strings.Contains(err.Error(), "lazy") {
+		t.Fatalf("error %q does not mention the lazy guard", err.Error())
+	}
+}
+
+func TestEvalReflectionAndClone(t *testing.T) {
+	grife := "stock:\n.a: 5\n.b: 2\nroom:\n.name: \"x\"\n"
+	// get/set/keys/contains over a dictionary object.
+	got, _, err := evalState(t, grife, "stock", `get(stock, "a")`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "5")
+	got, _, err = evalState(t, grife, "stock", `contains(stock, "b")`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true")
+	got, _, err = evalState(t, grife, "stock", `set(stock, "c", 9)
+get(stock, "c")`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "9")
+}
+
+func TestEvalDebugAndBuiltin(t *testing.T) {
+	got, dbg, err := evalString(t, `debug("hello")
+"done"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "done")
+	if len(dbg) != 1 || dbg[0] != "hello" {
+		t.Fatalf("debug buffer = %v, want [hello]", dbg)
+	}
+	// builtin.len escape reaches the real built-in.
+	got, _, err = evalString(t, `len: "abc"
+builtin.len(len)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "3")
+}
+
+func TestEvalClone(t *testing.T) {
+	grife := "room:\n.name: \"before\"\n"
+	got, _, err := evalState(t, grife, "", `s: clone(room)
+set(s, "name", "after")
+get(s, "name")`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "after")
+	// The original is unaffected.
+	got2, _, err := evalState(t, grife, "", `get(room, "name")`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got2, "before")
+}
+
+func TestEvalDeepEquals(t *testing.T) {
+	got, _, err := evalString(t, `deepEquals([1,2], [1,2])`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true")
+	got, _, err = evalString(t, `[1,2] == [1,2]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false") // reference equality for arrays
+}
+
+func TestEvalTypeTools(t *testing.T) {
+	for src, want := range map[string]string{
+		`typeOf(3)`:      "int",
+		`typeOf(3.0)`:    "float",
+		`typeOf("x")`:    "string",
+		`typeOf([1,2])`:  "int",
+		`isArray([1,2])`: "true",
+		`isArray("x")`:   "false",
+		`int(3.9)`:       "3",
+		`int("42")`:      "42",
+		`float(2)`:       "2",
+		`str(5)`:         "5",
+		`bool(1)`:        "true",
+		`bool(0)`:        "false",
+		`bool("")`:       "false",
+		`sum([1,2,3])`:   "6",
+	} {
+		got, _, err := evalString(t, src)
+		if err != nil {
+			t.Errorf("eval %q: %v", src, err)
+			continue
+		}
+		expect(t, got, want)
+	}
+}
+
+func TestEvalFindByAncestor(t *testing.T) {
+	grife := "verb:\n.names: []\ngo: verb\nlook: verb\nroom:\n"
+	got, _, err := evalState(t, grife, "", `findByAncestor(verb)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "go") || !strings.Contains(got, "look") {
+		t.Fatalf("findByAncestor result = %q, want it to contain go and look", got)
+	}
+}
+
+func TestEvalStringifyErrors(t *testing.T) {
+	// Mixed arithmetic is a runtime error (static check not applied here).
+	_, _, err := evalString(t, `4 / 5.0`)
+	if err == nil {
+		t.Fatal("expected error for mixed arithmetic at runtime")
+	}
+}
+
+func TestEvalReturnInLoop(t *testing.T) {
+	// A `return` inside a `for` aborts the loop and the function.
+	got, _, err := evalString(t, `for x in [1,2,3] {
+    if x == 2 { return "hit" }
+}
+"miss"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "hit")
+}
+
+func TestEvalContinueInLoop(t *testing.T) {
+	// `continue` skips to the next iteration.
+	got, _, err := evalString(t, `s: ""
+for x in [1,2,3,4] {
+    if x % 2 == 0 { continue }
+    s = s + str(x)
+}
+s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "13")
+}
+
+func TestEvalForInDict(t *testing.T) {
+	grife := "stock:\n.a: 1\n.b: 2\n.c: 3\n"
+	got, _, err := evalState(t, grife, "stock", `sum: 0
+for k in stock {
+    sum = sum + stock[k]
+}
+sum`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "6")
+}
+
+func TestEvalArrayRemoveMethods(t *testing.T) {
+	got, _, err := evalString(t, `a: [1,2,3]
+a.removeAt(0)
+a.insertAt(1, 9)
+a.remove(9)
+str(a)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "[2, 3]")
+}
+
+func TestEvalBaseFieldRead(t *testing.T) {
+	grife := "kitchen:\n.knives: 3\n.forks: 10\n"
+	got, _, err := evalState(t, grife, "kitchen", `.knives + .forks`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "13")
+}
+
+func TestEvalSemicolonSeparator(t *testing.T) {
+	// `;` separates commands on one line, exactly like a newline.
+	got, _, err := evalString(t, `s: 0; s = s + 1; s = s + 2; s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "3")
+}
+
+func TestEvalSemicolonInsideBraces(t *testing.T) {
+	got, _, err := evalString(t, `s: 0
+for x in [1,2,3] { s = s + x; }
+s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "6")
+}
+
+func TestEvalReturnBareWithSemicolon(t *testing.T) {
+	got, _, err := evalString(t, `for x in [1,2,3] {
+    if x == 1 { return; }
+}
+"after"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "none")
+}
+
+func TestEvalTemplateField(t *testing.T) {
+	// A field whose value is an interpolated (unquoted) string is folded into a
+	// finished string when read: `A cosy room with {.knives + .forks} utensils.`
+	grife := "kitchen:\n.knives: 3\n.forks: 10\n.report: A cosy room with {.knives + .forks} utensils.\n"
+	got, _, err := evalState(t, grife, "kitchen", `.report`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "A cosy room with 13 utensils.")
+}
+
+func TestEvalTemplateViaSelect(t *testing.T) {
+	// The same template read through an object-qualified path also renders.
+	grife := "kitchen:\n.knives: 3\n.report: There are {.knives} knives.\n"
+	got, _, err := evalState(t, grife, "kitchen", `kitchen.report`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "There are 3 knives.")
+}
+
+func TestEvalTemplateViaIndex(t *testing.T) {
+	grife := "kitchen:\n.note: Value is {2 + 3}.\n"
+	got, _, err := evalState(t, grife, "kitchen", `kitchen["note"]`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "Value is 5.")
+}
+
+func TestEvalTemplateUsesObjectBase(t *testing.T) {
+	// `{ .name }` inside a template resolves against the object the field lives
+	// on (here, kitchen), not the snippet's base.
+	grife := "kitchen:\n.name: \"The Den\"\n.desc: You are in {.name}.\n"
+	got, _, err := evalState(t, grife, "kitchen", `.desc`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "You are in The Den.")
+}
+
+func TestEvalTemplateViaObjectFieldUsesOwner(t *testing.T) {
+	// Read of a template via `obj.field` binds the template's `.x` to the owner
+	// object (`kitchen`), even though it is referenced from room's base.
+	grife := "kitchen:\n.name: \"The Den\"\n.desc: You are in {.name}.\nroom:\n"
+	got, _, err := evalState(t, grife, "room", `kitchen.desc`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "You are in The Den.")
+}
+
+func TestEvalErrorCarriesOwnerPath(t *testing.T) {
+	// A runtime error inside a snippet whose compiling produced a path is
+	// labelled with that path, in addition to the source position.
+	st := model.NewState()
+	prog := parseProg(t, `undefined_thing + 1`)
+	prog.Path = "kitchen.desc"
+	_, _, err := Evaluate(st, nil, prog, true)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "kitchen.desc") {
+		t.Fatalf("error %q does not carry the owner path", err.Error())
+	}
+}
+
+func TestEvalObjectKeyword(t *testing.T) {
+	// `object` is a keyword yielding a fresh, empty dictionary value that can be
+	// populated directly.
+	got, _, err := evalString(t, `d: object
+d["a"] = 1
+get(d, "a")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "1")
+}
+
+func TestEvalTemplateErrorCarriesOwnerPath(t *testing.T) {
+	// A template block that fails at runtime is labelled with the owning field
+	// (kitchen.desc), which the parser fills into the block AST's Path.
+	grife := "kitchen:\n.desc: You are in {missing_thing}.\n"
+	_, _, err := evalState(t, grife, "room", `kitchen.desc`, true)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "kitchen.desc") {
+		t.Fatalf("error %q does not carry the owner path", err.Error())
+	}
+}

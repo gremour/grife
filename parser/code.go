@@ -39,6 +39,7 @@ const (
 	tokRBracket
 	tokComma
 	tokColon // `:` declaration
+	tokSemi  // `;` statement separator (equivalent to a newline)
 	tokAssign
 	tokPlus
 	tokMinus
@@ -65,6 +66,7 @@ const (
 	tokBreak
 	tokContinue
 	tokReturn
+	tokObject // object: a keyword producing a fresh empty dictionary
 )
 
 // token is one lexed element of a code fragment.
@@ -258,6 +260,9 @@ func (lx *codeLexer) scanOne() error {
 	case ':':
 		lx.advance()
 		lx.emit(tokColon, ":")
+	case ';':
+		lx.advance()
+		lx.emit(tokSemi, ";")
 	default:
 		if isDigit(c) {
 			return lx.scanNumber()
@@ -402,6 +407,8 @@ func (lx *codeLexer) scanIdent() error {
 		lx.emit(tokContinue, text)
 	case "return":
 		lx.emit(tokReturn, text)
+	case "object":
+		lx.emit(tokObject, text)
 	default:
 		lx.emit(tokIdent, text)
 	}
@@ -496,6 +503,29 @@ func (p *codeParser) expect(k tokenKind, what string) (token, error) {
 	return p.advance(), nil
 }
 
+// isStmtBoundary reports whether the current token ends a statement. Both a
+// newline and a semicolon separate commands in the code layer.
+func (p *codeParser) isStmtBoundary() bool {
+	k := p.cur().kind
+	return k == tokNewline || k == tokSemi
+}
+
+// skipBoundaries consumes any run of statement separators (newlines and
+// semicolons) so the next token is the start of (or end of) a statement.
+func (p *codeParser) skipBoundaries() {
+	for p.isStmtBoundary() {
+		p.advance()
+	}
+}
+
+// skipNewlines consumes leading blank lines; used where only line breaks
+// matter (never a semicolon, e.g. inside block bodies already handled).
+func (p *codeParser) skipNewlines() {
+	for p.cur().kind == tokNewline {
+		p.advance()
+	}
+}
+
 // sentinel for parseBlock "run to end" when there is no closing token.
 const endTokNone tokenKind = 255
 
@@ -504,10 +534,8 @@ const endTokNone tokenKind = 255
 func (p *codeParser) parseBlock(close tokenKind, _ bool) ([]model.Stmt, error) {
 	var stmts []model.Stmt
 	for {
-		// Skip blank lines between statements.
-		for p.cur().kind == tokNewline {
-			p.advance()
-		}
+		// Skip statement separators (blank lines and semicolons).
+		p.skipBoundaries()
 		k := p.cur().kind
 		if k == tokEOF {
 			break
@@ -564,6 +592,23 @@ func (p *codeParser) parseStmt() (model.Stmt, error) {
 	case *model.Ident, *model.FieldRef, *model.Select:
 		switch p.cur().kind {
 		case tokAssign, tokColon:
+			op := p.advance()
+			value, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			return &model.Assign{
+				Pos:     pos,
+				Target:  x,
+				Declare: op.kind == tokColon,
+				Value:   value,
+			}, nil
+		}
+	case *model.Index:
+		// `obj["k"] = v` / `arr[i] = v`: an index target only supports mutation,
+		// never `:`-declaration.
+		switch p.cur().kind {
+		case tokAssign:
 			op := p.advance()
 			value, err := p.parseExpr()
 			if err != nil {
@@ -675,7 +720,7 @@ func (p *codeParser) parseReturn() (model.Stmt, error) {
 	pos := p.advance().pos // consume 'return'
 	// A bare `return` (next token is a block closer, newline or EOF).
 	switch p.cur().kind {
-	case tokRBrace, tokNewline, tokEOF:
+	case tokRBrace, tokNewline, tokSemi, tokEOF:
 		return &model.Return{Pos: pos}, nil
 	}
 	val, err := p.parseExpr()
@@ -892,7 +937,7 @@ func (p *codeParser) parsePostfix() (model.Expr, error) {
 func (p *codeParser) parsePostfixTail(x model.Expr) (model.Expr, error) {
 	for {
 		switch p.cur().kind {
-		case tokNewline: // a newline (depth 0) terminates an expression
+		case tokNewline, tokSemi: // a separator terminates an expression
 			return x, nil
 		case tokLParen: // call
 			pos := p.advance().pos
@@ -1031,6 +1076,9 @@ func (p *codeParser) parsePrimary() (model.Expr, error) {
 	case tokNone:
 		p.advance()
 		return &model.NoneLit{Pos: t.pos}, nil
+	case tokObject:
+		p.advance()
+		return &model.ObjectLit{Pos: t.pos}, nil
 	case tokIdent:
 		p.advance()
 		return &model.Ident{Pos: t.pos, Name: t.text}, nil
@@ -1060,7 +1108,7 @@ func (p *codeParser) parsePrimary() (model.Expr, error) {
 // ternaryTail applies the `cond ? a : b` operator, which binds loosest, when a
 // `?` follows the current expression.
 func (p *codeParser) ternaryTail(cond model.Expr) (model.Expr, error) {
-	if p.cur().kind == tokNewline {
+	if p.isStmtBoundary() {
 		return cond, nil
 	}
 	if p.cur().kind != tokQuestion {

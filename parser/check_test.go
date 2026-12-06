@@ -95,6 +95,20 @@ func TestStaticForInVariable(t *testing.T) {
 	checkErr(t, "for i in 10 {\n    i = \"s\"\n}", false, "cannot assign")
 }
 
+func TestStaticBreakContinueLoopContext(t *testing.T) {
+	// break/continue are only valid inside a loop.
+	checkErr(t, `break`, false, "break outside a loop")
+	checkErr(t, `continue`, false, "continue outside a loop")
+	// They are fine inside a for body.
+	checkOk(t, "for x in [1,2,3] {\n    if x == 2 { break }\n    continue\n}", false)
+	checkOk(t, "for x in [1,2,3] {\n    break\n}", false)
+	checkErr(t, "for x in [1,2,3] {\n    if x == 2 { break }\n}\nbreak", false, "break outside a loop")
+	// Nested loops and a loop containing a grouping block still count (a
+	// grouping block does not leave the loop).
+	checkOk(t, "for i in 3 {\n    for j in 3 {\n        if i == j { continue }\n        break\n    }\n}", false)
+	checkOk(t, "for i in 3 {\n    { continue }\n}", false)
+}
+
 func TestStaticValidSnippets(t *testing.T) {
 	for _, src := range []string{
 		`.knives + .forks`,

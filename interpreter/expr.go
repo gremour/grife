@@ -1,0 +1,140 @@
+package interpreter
+
+import (
+	"github.com/gremour/grife/model"
+)
+
+// evalExpr evaluates an expression to a *model.Value. Object names resolve to a
+// KindRef value (targeting the object by ID); `.` resolves against rt.base.
+func (rt *runtime) evalExpr(e model.Expr, env *env) (*model.Value, error) {
+	switch n := e.(type) {
+	case *model.IntLit:
+		return model.NewInt(n.Val), nil
+	case *model.FloatLit:
+		return model.NewFloat(n.Val), nil
+	case *model.StrLit:
+		return model.NewString(n.Val), nil
+	case *model.BoolLit:
+		return model.NewBool(n.Val), nil
+	case *model.NoneLit:
+		return model.NewValueNone(), nil
+	case *model.ObjectLit:
+		return &model.Value{Kind: model.KindDict, Dict: map[string]*model.Value{}}, nil
+	case *model.ArrayLit:
+		return rt.evalArray(n, env)
+	case *model.Ident:
+		return rt.evalIdent(n, env)
+	case *model.FieldRef:
+		return rt.evalFieldRef(n, env)
+	case *model.Select:
+		return rt.evalSelect(n, env)
+	case *model.Unary:
+		return rt.evalUnary(n, env)
+	case *model.Binary:
+		return rt.evalBinary(n, env)
+	case *model.Ternary:
+		return rt.evalTernary(n, env)
+	case *model.Call:
+		return rt.evalCall(n, env)
+	case *model.Index:
+		return rt.evalIndex(n, env)
+	default:
+		return nil, rt.errorf(e.PosOf(), "unknown expression %T", e)
+	}
+}
+
+func (rt *runtime) evalArray(n *model.ArrayLit, env *env) (*model.Value, error) {
+	elems := make([]*model.Value, len(n.Elems))
+	elemKind := model.KindNone
+	for i, el := range n.Elems {
+		v, err := rt.evalExpr(el, env)
+		if err != nil {
+			return nil, err
+		}
+		elems[i] = v
+		if elemKind == model.KindNone && v.Kind != model.KindNone {
+			elemKind = v.Kind
+		}
+	}
+	return model.NewArray(elems, elemKind), nil
+}
+
+// evalIdent resolves a bare name: a code-local variable first, then a global
+// object or top-level function, then a built-in name.
+func (rt *runtime) evalIdent(n *model.Ident, env *env) (*model.Value, error) {
+	if v, ok := env.lookup(n.Name); ok {
+		return v, nil
+	}
+	if obj := rt.st.Get(n.Name); obj != nil {
+		return model.NewRef(n.Name), nil
+	}
+	if fn, ok := rt.st.Functions()[n.Name]; ok {
+		return fn, nil
+	}
+	if IsBuiltin(n.Name) {
+		// Leave built-ins to evalCall; a bare built-in name has no value.
+	}
+	return nil, rt.errorf(n.Pos, "undefined name %q", n.Name)
+}
+
+// evalFieldRef is `.name`: a field of the current object.
+func (rt *runtime) evalFieldRef(n *model.FieldRef, env *env) (*model.Value, error) {
+	if rt.base == nil {
+		return nil, rt.errorf(n.Pos, "no base object to read field %q from", n.Name)
+	}
+	v, ok := rt.st.Lookup(rt.base, n.Name)
+	if !ok {
+		return nil, rt.errorf(n.Pos, "object has no field %q", n.Name)
+	}
+	// A field whose value is a template (an interpolated string) is folded into
+	// a finished string here, at read time, resolved against this object.
+	return rt.resolveTemplate(v, rt.base)
+}
+
+// evalSelect is `obj.field`: field access on a base expression.
+func (rt *runtime) evalSelect(n *model.Select, env *env) (*model.Value, error) {
+	recv, err := rt.evalExpr(n.X, env)
+	if err != nil {
+		return nil, err
+	}
+	return rt.readField(recv, n.Name)
+}
+
+func (rt *runtime) evalUnary(n *model.Unary, env *env) (*model.Value, error) {
+	x, err := rt.evalExpr(n.X, env)
+	if err != nil {
+		return nil, err
+	}
+	switch n.Op {
+	case "-":
+		switch x.Kind {
+		case model.KindInt:
+			return model.NewInt(-x.Int), nil
+		case model.KindFloat:
+			return model.NewFloat(-x.Float), nil
+		default:
+			return nil, rt.errorf(n.Pos, "unary '-' requires a number, got %s", x.Kind)
+		}
+	case "not":
+		if x.Kind != model.KindBool {
+			return nil, rt.errorf(n.Pos, "'not' requires a bool, got %s", x.Kind)
+		}
+		return model.NewBool(!x.Bool), nil
+	default:
+		return nil, rt.errorf(n.Pos, "unknown unary operator %q", n.Op)
+	}
+}
+
+func (rt *runtime) evalTernary(n *model.Ternary, env *env) (*model.Value, error) {
+	cond, err := rt.evalExpr(n.Cond, env)
+	if err != nil {
+		return nil, err
+	}
+	if cond.Kind != model.KindBool {
+		return nil, rt.errorf(n.Pos, "ternary condition must be a bool, got %s", cond.Kind)
+	}
+	if cond.Bool {
+		return rt.evalExpr(n.A, env)
+	}
+	return rt.evalExpr(n.B, env)
+}
