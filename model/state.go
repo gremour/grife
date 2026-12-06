@@ -1,0 +1,261 @@
+package model
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Object is one object in the world. Its ID is the name written in grife
+// (`room`, `kitchen`). IDs are unique across a state; a repeated declaration is
+// an error at parse time.
+//
+// An Object stores only its own (directly declared) fields. Inherited fields
+// are not flattened here: they live in the ancestor objects, and a lookup walks
+// the parent chain left-to-right (inheritance is a reference, not a copy).
+type Object struct {
+	ID      string
+	Parents []string // parent object IDs, in declaration order.
+	Fields  map[string]*Value
+}
+
+// NewObject creates an object with an empty field map.
+func NewObject(id string, parents []string) *Object {
+	return &Object{ID: id, Parents: parents, Fields: make(map[string]*Value)}
+}
+
+// State is the parsed game state: a set of uniquely-id'd objects, plus the
+// explicitly-declared `=>` functions. Functions live in their own namespace and
+// may share a name with an object (a user function may shadow a builtin).
+type State struct {
+	objects   map[string]*Object
+	functions map[string]*Value
+}
+
+// NewState returns an empty state.
+func NewState() *State {
+	return &State{objects: make(map[string]*Object), functions: make(map[string]*Value)}
+}
+
+// AddFunction registers a top-level `=>` function under the given name.
+func (s *State) AddFunction(name string, v *Value) { s.functions[name] = v }
+
+// Functions returns the state's declared functions, sorted by name.
+func (s *State) Functions() map[string]*Value { return s.functions }
+
+// Objects returns all objects in the state, sorted by ID so iteration and
+// presentation are deterministic.
+func (s *State) Objects() []*Object {
+	objs := make([]*Object, 0, len(s.objects))
+	for _, o := range s.objects {
+		objs = append(objs, o)
+	}
+	sort.Slice(objs, func(i, j int) bool { return objs[i].ID < objs[j].ID })
+	return objs
+}
+
+// Get returns the object with the given ID, or nil if it does not exist.
+func (s *State) Get(id string) *Object { return s.objects[id] }
+
+// Add stores an object in the state. The parser uses this as it builds the
+// intermediate state; Finalize then validates it.
+func (s *State) Add(o *Object) { s.objects[o.ID] = o }
+
+// lookupOwn returns the field value if defined on o itself, else explores the
+// parent chain left-to-right. It returns nil if the field is not found. A nil
+// parent (referencing a missing object) terminates the search.
+func (s *State) lookup(o *Object, field string) *Value {
+	if v, ok := o.Fields[field]; ok {
+		return v
+	}
+	for _, p := range o.Parents {
+		parent := s.objects[p]
+		if parent == nil {
+			return nil
+		}
+		if v := s.lookup(parent, field); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+// Lookup returns the value of `field` on `o`, searching the object itself and
+// then its ancestors left-to-right (leftmost wins). It returns (nil, false) if
+// the field is not defined anywhere in the chain.
+func (s *State) Lookup(o *Object, field string) (*Value, bool) {
+	v := s.lookup(o, field)
+	return v, v != nil
+}
+
+// String renders the state in a deterministic, human-readable form. Objects are
+// printed in ID order; each object's parents and own fields are shown, with the
+// fields sorted by name. This presentation is intended for debugging and for
+// example tests, hence its stable shape.
+func (s *State) String() string {
+	var sb strings.Builder
+	objs := s.Objects()
+	for i, o := range objs {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(o.ID)
+		if len(o.Parents) > 0 {
+			sb.WriteString(" (parents: ")
+			sb.WriteString(strings.Join(o.Parents, ", "))
+			sb.WriteString(")")
+		} else {
+			sb.WriteString(" (parents: none)")
+		}
+		sb.WriteString("\n")
+
+		names := make([]string, 0, len(o.Fields))
+		for name := range o.Fields {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+
+		if len(names) == 0 {
+			sb.WriteString("  (no fields)\n")
+			continue
+		}
+		for _, name := range names {
+			writeValue(&sb, o.Fields[name], name)
+		}
+	}
+
+	// Top-level `=>` functions, in name order. They form their own namespace and
+	// are shown after the objects so the dump is complete.
+	fnNames := make([]string, 0, len(s.functions))
+	for name := range s.functions {
+		fnNames = append(fnNames, name)
+	}
+	sort.Strings(fnNames)
+	for _, name := range fnNames {
+		fn := s.functions[name]
+		sb.WriteString("\nfunction ")
+		sb.WriteString(name)
+		sb.WriteString(": ")
+		sb.WriteString(fn.Fn.Params)
+		sb.WriteString(" => ")
+		sb.WriteString(cleanMultiline(fn.Fn.Body))
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// writeValue prints a single field line `.name: <value>` (or a decomposed form
+// for complex values).
+func writeValue(sb *strings.Builder, v *Value, name string) {
+	switch v.Kind {
+	case KindNone:
+		fmt.Fprintf(sb, "  .%s: none\n", name)
+	case KindInt:
+		fmt.Fprintf(sb, "  .%s: %d\n", name, v.Int)
+	case KindFloat:
+		fmt.Fprintf(sb, "  .%s: %g\n", name, v.Float)
+	case KindBool:
+		fmt.Fprintf(sb, "  .%s: %v\n", name, v.Bool)
+	case KindString:
+		// Strings are quoted so the presentation is unambiguous and re-parseable.
+		fmt.Fprintf(sb, "  .%s: %q\n", name, v.Str)
+	case KindRef:
+		fmt.Fprintf(sb, "  .%s: @%s\n", name, v.Ref)
+	case KindTemplate:
+		// Show the reassembled source text (literal parts + {blocks}).
+		fmt.Fprintf(sb, "  .%s: template\n    %q\n", name, cleanMultiline(v.TemplateString()))
+	case KindFunction:
+		fmt.Fprintf(sb, "  .%s: %s => %s\n", name, v.Fn.Params, cleanMultiline(v.Fn.Body))
+	case KindArray:
+		sb.WriteString("  .")
+		sb.WriteString(name)
+		sb.WriteString(": [")
+		for i, e := range v.Array {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			writeInline(sb, e)
+		}
+		sb.WriteString("]\n")
+	case KindDict:
+		sb.WriteString("  .")
+		sb.WriteString(name)
+		sb.WriteString(": {")
+		keys := make([]string, 0, len(v.Dict))
+		for k := range v.Dict {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for i, k := range keys {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			fmt.Fprintf(sb, "%s: ", k)
+			writeInline(sb, v.Dict[k])
+		}
+		sb.WriteString("}\n")
+	default:
+		fmt.Fprintf(sb, "  .%s: <kind %v>\n", name, v.Kind)
+	}
+}
+
+// cleanMultiline trims trailing whitespace from each physical line of a
+// multi-line block body, so the rendered state (and example-test output) is
+// stable and free of editor-trailing-whitespace noise. Lines are otherwise
+// preserved verbatim.
+func cleanMultiline(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// writeInline prints a scalar value without a leading field name or trailing
+// newline; used for array/dict elements.
+func writeInline(sb *strings.Builder, v *Value) {
+	switch v.Kind {
+	case KindNone:
+		sb.WriteString("none")
+	case KindInt:
+		fmt.Fprintf(sb, "%d", v.Int)
+	case KindFloat:
+		fmt.Fprintf(sb, "%g", v.Float)
+	case KindBool:
+		fmt.Fprintf(sb, "%v", v.Bool)
+	case KindString:
+		fmt.Fprintf(sb, "%q", v.Str)
+	case KindRef:
+		fmt.Fprintf(sb, "@%s", v.Ref)
+	case KindTemplate:
+		fmt.Fprintf(sb, "%q", v.TemplateString())
+	case KindFunction:
+		fmt.Fprintf(sb, "%s => %s", v.Fn.Params, v.Fn.Body)
+	case KindArray:
+		sb.WriteString("[")
+		for i, e := range v.Array {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			writeInline(sb, e)
+		}
+		sb.WriteString("]")
+	case KindDict:
+		sb.WriteString("{")
+		keys := make([]string, 0, len(v.Dict))
+		for k := range v.Dict {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for i, k := range keys {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			fmt.Fprintf(sb, "%s: ", k)
+			writeInline(sb, v.Dict[k])
+		}
+		sb.WriteString("}")
+	default:
+		fmt.Fprintf(sb, "<kind %v>", v.Kind)
+	}
+}

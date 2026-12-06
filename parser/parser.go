@@ -1,0 +1,960 @@
+// Package parser reads one or more .grife files and produces a model.State.
+//
+// The parse happens in two phases:
+//   - AddFile reads each file line by line and records, in an intermediate
+//     working state, the declared objects, their parent IDs and their own fields.
+//     Because objects may be referenced before they are declared (Go-style),
+//     parents and @-references are kept by ID at this stage and not resolved yet.
+//   - Finalize resolves references and inheritance once every file has been
+//     added: it rejects duplicate object IDs is not done here (done in AddFile),
+//     verifies parents exist, and detects inheritance cycles and diamonds.
+//
+// Code blocks `{ ... }` inside field values are not parsed or executed at this
+// stage: each block is stored as a model.Snippet (raw text + file + line).
+// Interpretation is a later step.
+package parser
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/gremour/grife/model"
+)
+
+// Parser accumulates source files and, on Finalize, builds the game State.
+type Parser struct {
+	state   *model.State
+	current *model.Object // object being filled by .field declarations.
+	fns     map[string]*model.Value
+	// pos maps an object ID to the source position where it was declared, and
+	// doubling as the duplicate-declaration registry (a present key = declared).
+	pos map[string]Pos
+	// sources keeps the original lines of every added file (keyed by the file
+	// name passed to AddFile), so diagnostics rendered after parsing — in
+	// Finalize — can still show the offending source line.
+	sources map[string][]string
+}
+
+// New returns an empty parser.
+func New() *Parser {
+	return &Parser{
+		state:   model.NewState(),
+		fns:     make(map[string]*model.Value),
+		pos:     make(map[string]Pos),
+		sources: make(map[string][]string),
+	}
+}
+
+// AddFile feeds one grife source file into the parser. name is used for
+// diagnostics (file : line). Files may be added in any order; objects declared
+// in different files share one flat namespace, so declaring the same object ID
+// twice (even in different files) is an error.
+func (p *Parser) AddFile(name string, data []byte) error {
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	p.sources[name] = lines
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		ln := i + 1
+		// A whole-line comment never starts a multi-line value: its quotes and
+		// braces are comment text, not syntax. Parse it as an ordinary line (the
+		// comment is stripped inside parseLine) and move on.
+		if isCommentLine(line) {
+			if err := p.parseLine(name, line, ln); err != nil {
+				return p.render(err)
+			}
+			continue
+		}
+		// A value may span several physical lines: a multi-line quoted string,
+		// or a multi-line `{ ... }` snippet block. Gather the continuation lines
+		// into a single logical line before parsing.
+		if needsContinuation(line) {
+			var sb strings.Builder
+			sb.WriteString(line)
+			j := i
+			for needsContinuation(sb.String()) {
+				if j+1 >= len(lines) {
+					// Reached end of file with the value still open.
+					pos := openPos(sb.String(), ln)
+					pos.File = name
+					return p.render(parseErrorf(pos, "%s", unterminatedReason(sb.String())))
+				}
+				next := lines[j+1]
+				// A comment line is not part of an unclosed STRING literal: if it
+				// is reached while a quoted string is still open, the literal was
+				// never terminated. Inside a `{ ... }` code block, however,
+				// comment lines are valid and just continue the block.
+				if isCommentLine(next) && quoteOpen(sb.String()) {
+					pos := openPos(sb.String(), ln)
+					pos.File = name
+					return p.render(parseErrorf(pos, "unterminated string literal"))
+				}
+				j++
+				sb.WriteString("\n")
+				sb.WriteString(next)
+			}
+			if err := p.parseLine(name, sb.String(), ln); err != nil {
+				return p.render(err)
+			}
+			i = j
+			continue
+		}
+		if err := p.parseLine(name, line, ln); err != nil {
+			return p.render(err)
+		}
+	}
+	return nil
+}
+
+// isCommentLine reports whether line is a whole-line comment (ignoring leading
+// whitespace). Braces and quotes in such a line are comment text.
+func isCommentLine(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), "#")
+}
+
+// needsContinuation reports whether line ends in the middle of a multi-line
+// value: either inside an unclosed double-quoted string or inside an open
+// `{ ... }` snippet block. Quotes and brace depth are tracked together, treating
+// braces inside a string as literal text and respecting the `\"` escape.
+func needsContinuation(line string) bool {
+	depth := 0
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			// Skip the escaped byte so a '\"' does not toggle the quote.
+			if i+1 < len(line) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '{':
+			if !inQuote {
+				depth++
+			}
+		case '}':
+			if !inQuote {
+				depth--
+			}
+		}
+	}
+	return inQuote || depth > 0
+}
+
+// unterminatedReason returns the diagnostic message for a multi-line value that
+// reaches the end of its file still open.
+func unterminatedReason(line string) string {
+	depth := 0
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			if i+1 < len(line) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '{':
+			if !inQuote {
+				depth++
+			}
+		case '}':
+			if !inQuote {
+				depth--
+			}
+		}
+	}
+	if inQuote {
+		return "unterminated string literal"
+	}
+	if depth > 0 {
+		return "unterminated { ... } block"
+	}
+	return "unterminated value"
+}
+
+// openPos returns the 1-based column of the first `"` or `{` that opens a
+// multi-line value, on the logical line starting at line ln.
+func openPos(line string, ln int) Pos {
+	// The logical line always lives in the same file as the key of the error;
+	// file name is filled in by the caller via addFile context. We only need the
+	// line/column here.
+	qi := strings.IndexByte(line, '"')
+	bi := strings.IndexByte(line, '{')
+	col := 0
+	switch {
+	case qi >= 0 && (bi < 0 || qi < bi):
+		col = qi + 1
+	case bi >= 0:
+		col = bi + 1
+	default:
+		col = len(line) - len(strings.TrimLeft(line, " \t")) + 1
+	}
+	return Pos{Line: ln, Col: col}
+}
+
+// hasFunction reports whether raw contains a top-level `=>` function separator
+// (not inside a quoted string or a `{ ... }` block).
+func hasFunction(raw string) bool {
+	_, _, ok := splitFunction(raw)
+	return ok
+}
+
+// quoteOpen reports whether line ends inside an unclosed double-quoted string,
+// ignoring braces. It respects the `\"` escape.
+func quoteOpen(line string) bool {
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			if i+1 < len(line) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		}
+	}
+	return inQuote
+}
+
+// splitFunction splits an explicit `=>` function value `params => body` at the
+// first top-level separator (outside quotes and braces). It returns ok=false if
+// there is no such separator.
+func splitFunction(raw string) (params, body string, ok bool) {
+	depth := 0
+	inQuote := false
+	for i := 0; i < len(raw)-1; i++ {
+		switch raw[i] {
+		case '\\':
+			if i+1 < len(raw) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '{':
+			if !inQuote {
+				depth++
+			}
+		case '}':
+			if !inQuote {
+				depth--
+			}
+		case '=':
+			if !inQuote && depth == 0 && raw[i+1] == '>' {
+				return strings.TrimSpace(raw[:i]), strings.TrimSpace(raw[i+2:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// render turns a *ParseError into a Rust-style diagnostic (with the offending
+// source line, looked up from the stored sources) and, for any other error,
+// returns it as-is. It is the single place parse errors are formatted.
+func (p *Parser) render(err error) error {
+	var pe *ParseError
+	if errors.As(err, &pe) {
+		var line string
+		if lines, ok := p.sources[pe.Pos.File]; ok && pe.Pos.Line-1 < len(lines) {
+			line = lines[pe.Pos.Line-1]
+		}
+		return fmt.Errorf("%s", renderError(err, line))
+	}
+	return err
+}
+
+// parseLine handles one non-empty, non-comment line of a source file.
+func (p *Parser) parseLine(file, line string, ln int) error {
+	line = stripComment(line)
+	col := len(line) - len(strings.TrimLeft(line, " \t")) + 1
+	pos := Pos{File: file, Line: ln, Col: col}
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return nil
+	}
+
+	if strings.HasPrefix(trimmed, ".") {
+		return p.parseField(pos, trimmed)
+	}
+	// A declaration whose leading id part contains a dot (`a.b.c: v`) is not a
+	// new object but a qualified field write, addressed via a path.
+	if left, _, found := cutOnColon(trimmed); found && strings.Contains(left, ".") {
+		return p.parseQualifiedField(pos, trimmed)
+	}
+	return p.parseObject(pos, trimmed)
+}
+
+// stripComment removes a trailing '#'-comment from line, leaving any '#'
+// that appears inside a double-quoted string literal untouched. A '#' starts a
+// comment and runs to the end of the PHYSICAL line (a multi-line value keeps its
+// following lines). A '\\"' inside a string does not close it, so it is not
+// treated as a quote boundary.
+func stripComment(line string) string {
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			// Skip the escaped character so a '\"' does not toggle the quote.
+			if inQuote && i+1 < len(line) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '#':
+			if !inQuote {
+				// Comment runs to the end of this physical line; any further
+				// lines (part of a multi-line value) are kept.
+				if nl := strings.IndexByte(line[i:], '\n'); nl < 0 {
+					return line[:i]
+				} else {
+					return line[:i] + line[i+nl:]
+				}
+			}
+		}
+	}
+	return line
+}
+
+// parseObject handles a declaration `id:` or `id: parent1, parent2`.
+func (p *Parser) parseObject(pos Pos, line string) error {
+	idPart, parentPart, found := cutOnColon(line)
+	if !found {
+		return parseErrorf(pos, "expected object declaration `name:` or `name: parents`")
+	}
+	id := strings.TrimSpace(idPart)
+	if id == "" {
+		return parseErrorf(pos, "object name is empty")
+	}
+	if !isIdentifier(id) {
+		return parseErrorf(pos, "invalid object name %q", id)
+	}
+	if _, exists := p.pos[id]; exists {
+		return parseErrorf(pos, "duplicate object %q (already declared in %s)", id, p.pos[id].File)
+	}
+
+	parentPart = strings.TrimSpace(parentPart)
+	parentPart = stripComment(parentPart)
+
+	// `id: a, b => body` is an explicit `=>` function declaration (syntax
+	// `name: arg1, arg2 => expression`), not an object inheritance list.
+	if splitFn := hasFunction(parentPart); splitFn {
+		if _, dup := p.fns[id]; dup {
+			return parseErrorf(pos, "duplicate function %q", id)
+		}
+		valuePos := pos
+		valuePos.Col = pos.Col + len(idPart) + 1 + (len(parentPart) - len(strings.TrimLeft(parentPart, " \t")))
+		fn, err := parseValue(parentPart, valuePos)
+		if err != nil {
+			return err
+		}
+		p.fns[id] = fn
+		return nil
+	}
+
+	var parents []string
+	if parentPart != "" {
+		for _, raw := range strings.Split(parentPart, ",") {
+			name := strings.TrimSpace(raw)
+			// A leading '@' in a parent list is accepted and ignored.
+			name = strings.TrimPrefix(name, "@")
+			if name == "" {
+				return parseErrorf(pos, "empty parent name in object %q", id)
+			}
+			if !isIdentifier(name) {
+				return parseErrorf(pos, "invalid parent name %q in object %q", name, id)
+			}
+			parents = append(parents, name)
+		}
+	}
+
+	p.current = model.NewObject(id, parents)
+	p.state.Add(p.current)
+	p.pos[id] = pos
+	return nil
+}
+
+// parseField handles a `.field: value` declaration on the current object.
+// A field without a current object is an error.
+func (p *Parser) parseField(pos Pos, line string) error {
+	if p.current == nil {
+		return parseErrorf(pos, "field declaration outside any object")
+	}
+	fieldPart, valuePart, found := cutOnColon(line)
+	if !found {
+		return parseErrorf(pos, "expected `.field: value`, got %q", line)
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(fieldPart), ".")
+	if name == "" {
+		return parseErrorf(pos, "field name is empty")
+	}
+	if !isIdentifier(name) {
+		return parseErrorf(pos, "invalid field name %q", name)
+	}
+
+	// The value starts after `.field:` and any leading whitespace; compute its
+	// column for nested diagnostics.
+	valuePos := pos
+	lead := len(valuePart) - len(strings.TrimLeft(valuePart, " \t"))
+	valuePos.Col = pos.Col + len(fieldPart) + 1 + lead
+
+	val, err := parseValue(strings.TrimSpace(valuePart), valuePos)
+	if err != nil {
+		return err
+	}
+	if _, exists := p.current.Fields[name]; exists {
+		return parseErrorf(pos, "duplicate field .%s on object %q", name, p.current.ID)
+	}
+	p.current.Fields[name] = val
+	return nil
+}
+
+// parseQualifiedField handles a qualified field write `owner.path: value`, for
+// example `kitchen.count: 13`. The dotted path addresses the field explicitly:
+// every segment but the last names an object or nested dictionary to descend
+// into, and the last segment is the field being assigned. This lets a field be
+// declared (or re-assigned) without a leading dot-entry beneath its object.
+func (p *Parser) parseQualifiedField(pos Pos, line string) error {
+	pathPart, valuePart, found := cutOnColon(line)
+	if !found {
+		return parseErrorf(pos, "expected `owner.path: value`, got %q", line)
+	}
+	segs := strings.Split(strings.TrimSpace(pathPart), ".")
+	for _, s := range segs {
+		if !isIdentifier(s) {
+			return parseErrorf(pos, "invalid field path segment %q", s)
+		}
+	}
+	if len(segs) == 1 {
+		return parseErrorf(pos, "qualified field path needs at least one dot: %q", pathPart)
+	}
+
+	// The first segment must be an existing object.
+	obj := p.state.Get(segs[0])
+	if obj == nil {
+		return parseErrorf(pos, "object %q not found in qualified field path", segs[0])
+	}
+
+	valuePos := pos
+	lead := len(valuePart) - len(strings.TrimLeft(valuePart, " \t"))
+	valuePos.Col = pos.Col + len(pathPart) + 1 + lead
+
+	val, err := parseValue(strings.TrimSpace(valuePart), valuePos)
+	if err != nil {
+		return err
+	}
+
+	// Descend through the intermediate segments. Each must already be a nested
+	// dictionary field on the value reached so far, so we can reach the innermost
+	// map. Then write the last segment into that map.
+	dict := obj.Fields // the map we eventually write into
+	for _, seg := range segs[1 : len(segs)-1] {
+		inner, exists := dict[seg]
+		if !exists {
+			return parseErrorf(pos, "field path segment %q on object %q does not exist", seg, segs[0])
+		}
+		if inner.Kind != model.KindDict {
+			return parseErrorf(pos, "field path segment %q on object %q is not a dictionary", seg, segs[0])
+		}
+		dict = inner.Dict
+	}
+
+	last := segs[len(segs)-1]
+	if _, dup := dict[last]; dup {
+		return parseErrorf(pos, "duplicate field %q on object %q", last, segs[0])
+	}
+	dict[last] = val
+	return nil
+}
+
+// Finalize resolves inheritance for the accumulated objects and returns the
+// ready state. It checks that every parent exists, that inheritance has no
+// cycles or diamonds, and that every @-reference in a field value points at an
+// existing object (no dangling references).
+func (p *Parser) Finalize() (*model.State, error) {
+	for _, o := range p.state.Objects() {
+		for _, parentID := range o.Parents {
+			if p.state.Get(parentID) == nil {
+				return nil, p.render(parseErrorf(p.pos[o.ID], "object %q references unknown parent %q", o.ID, parentID))
+			}
+		}
+	}
+	// Dangling @-references in field values.
+	for _, o := range p.state.Objects() {
+		for name, v := range o.Fields {
+			if err := p.checkRefs(o, name, v); err != nil {
+				return nil, p.render(err)
+			}
+		}
+	}
+	// Cycle detection: walk each object's chain; keep a seen set per chain.
+	for _, o := range p.state.Objects() {
+		if err := p.checkCycles(o.ID); err != nil {
+			return nil, p.render(err)
+		}
+	}
+	// Diamond detection: the ancestors of any parent must be disjoint from the
+	// ancestors of every later parent (no shared common ancestor).
+	for _, o := range p.state.Objects() {
+		if len(o.Parents) < 2 {
+			continue
+		}
+		for i := 0; i < len(o.Parents); i++ {
+			ancI := ancestorSet(p.state, o.Parents[i])
+			for j := i + 1; j < len(o.Parents); j++ {
+				ancJ := ancestorSet(p.state, o.Parents[j])
+				for has := range ancI {
+					if ancJ[has] {
+						return nil, p.render(parseErrorf(p.pos[o.ID],
+							"object %q has a diamond: parents %q and %q share ancestor %q",
+							o.ID, o.Parents[i], o.Parents[j], has))
+					}
+				}
+			}
+		}
+	}
+	for name, fn := range p.fns {
+		p.state.AddFunction(name, fn)
+	}
+	return p.state, nil
+}
+
+// checkRefs recursively validates every KindRef in v, reporting any reference
+// whose target object does not exist. It descends into arrays, dicts and
+// templates (for nested values), labelling errors with the field path.
+func (p *Parser) checkRefs(o *model.Object, field string, v *model.Value) error {
+	switch v.Kind {
+	case model.KindRef:
+		if p.state.Get(v.Ref) == nil {
+			return parseErrorf(p.pos[o.ID], "object %q field .%s has broken reference to unknown object %q",
+				o.ID, field, v.Ref)
+		}
+	case model.KindArray:
+		for i, e := range v.Array {
+			if err := p.checkRefs(o, fmt.Sprintf("%s[%d]", field, i), e); err != nil {
+				return err
+			}
+		}
+	case model.KindDict:
+		for k, e := range v.Dict {
+			if err := p.checkRefs(o, field+"."+k, e); err != nil {
+				return err
+			}
+		}
+	case model.KindTemplate:
+		// Blocks hold code, not @-references; nothing more to validate here.
+	}
+	return nil
+}
+
+// ancestorSet returns the set of ancestors of id including id itself.
+func ancestorSet(st *model.State, id string) map[string]bool {
+	out := make(map[string]bool)
+	var walk func(cur string)
+	walk = func(cur string) {
+		if out[cur] {
+			return
+		}
+		out[cur] = true
+		for _, par := range st.Get(cur).Parents {
+			walk(par)
+		}
+	}
+	walk(id)
+	return out
+}
+
+// checkCycles reports an error if a cycle is reachable from start.
+func (p *Parser) checkCycles(start string) error {
+	visiting := make(map[string]bool)
+	var visit func(id string) error
+	visit = func(id string) error {
+		if visiting[id] {
+			return parseErrorf(p.pos[id], "inheritance cycle detected at object %q", id)
+		}
+		visiting[id] = true
+		defer delete(visiting, id)
+		for _, par := range p.state.Get(id).Parents {
+			if err := visit(par); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return visit(start)
+}
+
+// parseValue converts the textual value of a field into a model.Value. base is
+// the position of the first byte of raw within the source line.
+func parseValue(raw string, base Pos) (*model.Value, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return model.NewString(""), nil
+	}
+
+	// Explicit `=>` function value: `a, b => body`.
+	if params, body, isFn := splitFunction(raw); isFn {
+		return model.NewFunction(params, body, base.File, base.Line), nil
+	}
+
+	// `object` is a fresh, empty dictionary value.
+	if raw == "object" {
+		return &model.Value{Kind: model.KindDict, Dict: make(map[string]*model.Value)}, nil
+	}
+
+	// `none` is the special empty value.
+	if raw == "none" {
+		return model.NewValueNone(), nil
+	}
+
+	// Array literal: `[a, b, c]`. Elements are parsed and checked for a
+	// homogeneous element type.
+	if strings.HasPrefix(raw, "[") {
+		return parseArray(raw, base)
+	}
+
+	// Reference to another object.
+	if strings.HasPrefix(raw, "@") {
+		target := strings.TrimSpace(raw[1:])
+		if target == "" {
+			return nil, parseErrorf(base, "empty object reference")
+		}
+		return model.NewRef(target), nil
+	}
+
+	// Boolean literal.
+	if raw == "true" {
+		return model.NewBool(true), nil
+	}
+	if raw == "false" {
+		return model.NewBool(false), nil
+	}
+
+	// Numeric literal.
+	if isInt(raw) {
+		n, _ := strconv.ParseInt(raw, 10, 64)
+		return model.NewInt(n), nil
+	}
+	if isFloat(raw) {
+		f, _ := strconv.ParseFloat(raw, 64)
+		return model.NewFloat(f), nil
+	}
+
+	// Quoted string.
+	if raw[0] == '"' {
+		return parseQuoted(raw, base)
+	}
+
+	// Otherwise: unquoted string, possibly containing { ... } code blocks.
+	return parseTemplate(raw, base)
+}
+
+// parseArray parses a `[ ... ]` array literal. Elements are separated by
+// top-level commas, and each is parsed by parseValue. Arrays are homogeneous:
+// the element type is inferred from the first non-none element and fixed; any
+// later element whose (non-none) type differs is a parse error. base is the
+// position of raw's first byte.
+func parseArray(raw string, base Pos) (*model.Value, error) {
+	closeIdx, err := matchingBracket(raw, 0, base)
+	if err != nil {
+		return nil, err
+	}
+	tail := strings.TrimSpace(raw[closeIdx+1:])
+	if tail != "" {
+		pos := base
+		pos.Col += closeIdx + 1
+		return nil, parseErrorf(pos, "unexpected characters after array literal")
+	}
+
+	inner := raw[1:closeIdx]
+	var elems []*model.Value
+	elemKind := model.KindNone
+	// `[]` (or `[ ]`) is an empty array whose element type is still `none`, not
+	// an array holding a single empty element.
+	if strings.TrimSpace(inner) == "" {
+		return model.NewArray(nil, model.KindNone), nil
+	}
+	for _, sp := range splitTopLevel(inner) {
+		if strings.TrimSpace(inner[sp.start:sp.end]) == "" {
+			pos := base
+			pos.Col += sp.start + 1
+			return nil, parseErrorf(pos, "empty element in array literal")
+		}
+		el, err := parseValue(inner[sp.start:sp.end], base)
+		if err != nil {
+			return nil, err
+		}
+		if el.Kind != model.KindNone {
+			switch {
+			case elemKind == model.KindNone:
+				elemKind = el.Kind
+			case el.Kind != elemKind:
+				pos := base
+				pos.Col += sp.start + 1 // +1 skips the opening '['
+				return nil, parseErrorf(pos, "array element type mismatch: expected %s, got %s", elemKind, el.Kind)
+			}
+		}
+		elems = append(elems, el)
+	}
+	return model.NewArray(elems, elemKind), nil
+}
+
+// matchingBracket returns the index of the bracket that closes raw[start]
+// (which must be '['). Nested brackets and double-quoted strings are respected,
+// so the closing of the outer '[' is not confused with a nested one. base is
+// raw's position for diagnostics.
+func matchingBracket(raw string, start int, base Pos) (int, error) {
+	depth := 0
+	inQuote := false
+	for i := start; i < len(raw); i++ {
+		switch raw[i] {
+		case '\\':
+			if inQuote && i+1 < len(raw) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '[':
+			if !inQuote {
+				depth++
+			}
+		case ']':
+			if !inQuote {
+				depth--
+				if depth == 0 {
+					return i, nil
+				}
+			}
+		}
+	}
+	pos := base
+	pos.Col += start
+	return 0, parseErrorf(pos, "unterminated array literal")
+}
+
+// elemSpan is a half-open [start,end) range into a string.
+type elemSpan struct{ start, end int }
+
+// splitTopLevel splits s on commas that sit at bracket/brace depth zero and
+// outside double-quoted strings, returning each element's byte range. Nested
+// arrays and `{ ... }` blocks are treated as single units, so a comma inside
+// them does not split.
+func splitTopLevel(s string) []elemSpan {
+	var spans []elemSpan
+	bracket, brace := 0, 0
+	inQuote := false
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if inQuote && i+1 < len(s) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '[':
+			if !inQuote {
+				bracket++
+			}
+		case ']':
+			if !inQuote {
+				bracket--
+			}
+		case '{':
+			if !inQuote {
+				brace++
+			}
+		case '}':
+			if !inQuote {
+				brace--
+			}
+		case ',':
+			if !inQuote && bracket == 0 && brace == 0 {
+				spans = append(spans, elemSpan{start, i})
+				start = i + 1
+			}
+		}
+	}
+	spans = append(spans, elemSpan{start, len(s)})
+	return spans
+}
+
+// parseQuoted parses a double-quoted string. Escapes follow the architecture:
+// `\\` -> `\`, `\"` -> `"`, `\n` -> newline, `\{`/`\}` or any `\x` drop the slash
+// and yield `x`. A `{` (not escaped) may open an embedded snippet; that is left
+// for the interpreter stage, so for now a quoted string with an unescaped `{`
+// is produced as a plain string. base is the position of raw's first byte.
+func parseQuoted(raw string, base Pos) (*model.Value, error) {
+	body := raw[1:]
+	end := strings.IndexByte(body, '"')
+	if end < 0 {
+		return nil, parseErrorf(base, "unterminated string literal")
+	}
+	if strings.TrimSpace(body[end+1:]) != "" {
+		pos := base
+		pos.Col += end + 1 // just after the closing quote
+		return nil, parseErrorf(pos, "unexpected characters after closing quote")
+	}
+	body = body[:end]
+	var sb strings.Builder
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if c == '\\' {
+			if i+1 >= len(body) {
+				break
+			}
+			next := body[i+1]
+			switch next {
+			case '\\':
+				sb.WriteByte('\\')
+			case '"':
+				sb.WriteByte('"')
+			case 'n':
+				sb.WriteByte('\n')
+			default:
+				// Unknown or `{`/`}`: drop the backslash.
+				sb.WriteByte(next)
+			}
+			i++
+			continue
+		}
+		sb.WriteByte(c)
+	}
+	return model.NewString(sb.String()), nil
+}
+
+// parseTemplate parses an unquoted value that may contain `{ ... }` blocks. If
+// there is no block the value is a plain string; otherwise it becomes a KindTemplate
+// with interleaved literal parts and snippets. base is the position of raw's
+// first byte.
+func parseTemplate(raw string, base Pos) (*model.Value, error) {
+	if !strings.ContainsRune(raw, '{') {
+		return model.NewString(raw), nil
+	}
+
+	var parts []model.Part
+	literal := strings.Builder{}
+	i := 0
+	for i < len(raw) {
+		c := raw[i]
+		if c == '{' {
+			// Flush pending literal text.
+			if literal.Len() > 0 {
+				parts = append(parts, model.Part{Text: literal.String()})
+				literal.Reset()
+			}
+			block, next, err := readBlock(raw, i, base)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, model.Part{Block: block})
+			i = next
+			continue
+		}
+		literal.WriteByte(c)
+		i++
+	}
+	if literal.Len() > 0 {
+		parts = append(parts, model.Part{Text: literal.String()})
+	}
+	return &model.Value{Kind: model.KindTemplate, Parts: parts}, nil
+}
+
+// readBlock reads a `{ ... }` block starting at raw[at] (the '{'), returning the
+// snippet and the index just past the closing '}'. Nested `{`/`}` are tracked so
+// a block containing another block stays intact. base is the position of raw's
+// first byte; the snippet inherits its file and line.
+func readBlock(raw string, at int, base Pos) (*model.Snippet, int, error) {
+	depth := 0
+	for i := at; i < len(raw); i++ {
+		switch raw[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				text := strings.TrimSpace(raw[at+1 : i])
+				return &model.Snippet{Text: text, File: base.File, Line: base.Line}, i + 1, nil
+			}
+		}
+	}
+	pos := base
+	pos.Col += at
+	return nil, 0, parseErrorf(pos, "unterminated { ... } block")
+}
+
+// cutOnColon splits a line at the first ':', returning the two halves.
+func cutOnColon(line string) (left, right string, found bool) {
+	idx := strings.IndexByte(line, ':')
+	if idx < 0 {
+		return "", "", false
+	}
+	return line[:idx], line[idx+1:], true
+}
+
+// isIdentifier reports whether s is a valid grife identifier: letters, digits
+// and underscores, not starting with a digit.
+func isIdentifier(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			continue
+		}
+		if i > 0 && r >= '0' && r <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// isInt reports whether s is a valid integer literal, optionally negative
+// (unary minus is supported on the declarative data layer).
+func isInt(s string) bool {
+	if s == "" {
+		return false
+	}
+	i := 0
+	if s[0] == '-' {
+		i = 1
+		if len(s) == 1 {
+			return false // a lone '-' is not a number
+		}
+	}
+	for ; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isFloat reports whether s is a valid float literal (digits with '.' /
+// exponent), optionally negative via a leading unary minus.
+func isFloat(s string) bool {
+	if s == "" {
+		return false
+	}
+	dot := false
+	exp := false
+	for i := 0; i < len(s); i++ {
+		r := s[i]
+		if r >= '0' && r <= '9' {
+			continue
+		}
+		switch {
+		case r == '.' && !dot && !exp:
+			dot = true
+		case (r == 'e' || r == 'E') && !exp && i > 0:
+			exp = true
+		case (r == '+' || r == '-') && (i == 0 || s[i-1] == 'e' || s[i-1] == 'E'):
+			// leading sign of the mantissa (i == 0) or sign of the exponent
+		default:
+			return false
+		}
+	}
+	return dot
+}

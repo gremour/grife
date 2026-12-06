@@ -1,0 +1,310 @@
+package parser
+
+import (
+	"testing"
+
+	"github.com/gremour/grife/model"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// mustParse parses one file and returns the finalized state, failing the test
+// on any error.
+func mustParse(t *testing.T, content string) *model.State {
+	t.Helper()
+	p := New()
+	require.NoError(t, p.AddFile("test.grife", []byte(content)))
+	s, err := p.Finalize()
+	require.NoError(t, err)
+	return s
+}
+
+func TestBasicValues(t *testing.T) {
+	s := mustParse(t, `
+room:
+.name: Hello world
+.level: 3
+.ratio: 3.5
+.flag: true
+`)
+	room := s.Get("room")
+	require.NotNil(t, room)
+
+	name := room.Fields["name"]
+	require.Equal(t, model.KindString, name.Kind)
+	assert.Equal(t, "Hello world", name.Str)
+
+	level := room.Fields["level"]
+	require.Equal(t, model.KindInt, level.Kind)
+	assert.Equal(t, int64(3), level.Int)
+
+	ratio := room.Fields["ratio"]
+	require.Equal(t, model.KindFloat, ratio.Kind)
+	assert.Equal(t, 3.5, ratio.Float)
+
+	flag := room.Fields["flag"]
+	require.Equal(t, model.KindBool, flag.Kind)
+	assert.True(t, flag.Bool)
+}
+
+// Unary minus is supported on the declarative data layer: a negative integer or
+// float literal is stored as a number, not a string.
+func TestNegativeNumberLiterals(t *testing.T) {
+	s := mustParse(t, `
+room:
+.below: -5
+.bal: -0.25
+`)
+	v := s.Get("room").Fields["below"]
+	require.Equal(t, model.KindInt, v.Kind)
+	assert.Equal(t, int64(-5), v.Int)
+
+	bal := s.Get("room").Fields["bal"]
+	require.Equal(t, model.KindFloat, bal.Kind)
+	assert.InDelta(t, -0.25, bal.Float, 1e-9)
+}
+
+func TestArrayValues(t *testing.T) {
+	s := mustParse(t, `
+room:
+kitchen: room
+.tags: ["quiet", "dark"]
+.prices: [2, 4, 6, 8]
+.ratio: [1.5, 2.5]
+.neg: [-5, -10]
+.flags: [true, false]
+.holds: [@room]
+.empty: []
+.mixed: [1, 2, none, 4]
+`)
+
+	tags := s.Get("kitchen").Fields["tags"]
+	require.Equal(t, model.KindArray, tags.Kind)
+	assert.Equal(t, model.KindString, tags.ElemKind)
+	require.Len(t, tags.Array, 2)
+	assert.Equal(t, "quiet", tags.Array[0].Str)
+	assert.Equal(t, "dark", tags.Array[1].Str)
+
+	prices := s.Get("kitchen").Fields["prices"]
+	require.Equal(t, model.KindArray, prices.Kind)
+	assert.Equal(t, model.KindInt, prices.ElemKind)
+	require.Len(t, prices.Array, 4)
+	assert.Equal(t, int64(2), prices.Array[0].Int)
+	assert.Equal(t, int64(8), prices.Array[3].Int)
+
+	ratio := s.Get("kitchen").Fields["ratio"]
+	assert.Equal(t, model.KindFloat, ratio.ElemKind)
+	assert.InDelta(t, 2.5, ratio.Array[1].Float, 1e-9)
+
+	neg := s.Get("kitchen").Fields["neg"]
+	require.Equal(t, model.KindArray, neg.Kind)
+	assert.Equal(t, model.KindInt, neg.ElemKind)
+	assert.Equal(t, int64(-5), neg.Array[0].Int)
+	assert.Equal(t, int64(-10), neg.Array[1].Int)
+
+	flags := s.Get("kitchen").Fields["flags"]
+	assert.Equal(t, model.KindBool, flags.ElemKind)
+	assert.False(t, flags.Array[1].Bool)
+
+	holds := s.Get("kitchen").Fields["holds"]
+	require.Equal(t, model.KindArray, holds.Kind)
+	assert.Equal(t, model.KindRef, holds.ElemKind)
+	assert.Equal(t, "room", holds.Array[0].Ref)
+
+	empty := s.Get("kitchen").Fields["empty"]
+	require.Equal(t, model.KindArray, empty.Kind)
+	assert.Equal(t, model.KindNone, empty.ElemKind)
+	assert.Len(t, empty.Array, 0)
+
+	// `none` is type-compatible and does not change the element type.
+	mixed := s.Get("kitchen").Fields["mixed"]
+	require.Len(t, mixed.Array, 4)
+	assert.Equal(t, model.KindInt, mixed.ElemKind)
+	assert.Equal(t, model.KindNone, mixed.Array[2].Kind)
+}
+
+// A reference inside an array to an object declared later resolves in Finalize.
+func TestArrayForwardRef(t *testing.T) {
+	s := mustParse(t, `
+shelf:
+.holds: [@book]
+book:
+`)
+	holds := s.Get("shelf").Fields["holds"]
+	require.Equal(t, model.KindArray, holds.Kind)
+	assert.Equal(t, "book", holds.Array[0].Ref)
+}
+
+func TestArrayHomogeneityError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("kitchen:\n.tags: [\"a\", 5]\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "array element type mismatch")
+	assert.Contains(t, err.Error(), "expected string, got int")
+	assert.Contains(t, err.Error(), "--> a.grife:2:")
+}
+
+func TestArrayEmptyElementError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("kitchen:\n.items: [1,,2]\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty element in array literal")
+}
+
+func TestArrayUnterminatedError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("kitchen:\n.items: [1, 2\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unterminated array literal")
+}
+
+func TestArrayUnhomogeneousNonePermitted(t *testing.T) {
+	// `none` in a typed array is allowed and preserves the element type.
+	s := mustParse(t, `
+kitchen:
+.items: ["a", none, "b"]
+`)
+	v := s.Get("kitchen").Fields["items"]
+	assert.Equal(t, model.KindString, v.ElemKind)
+	assert.Equal(t, model.KindNone, v.Array[1].Kind)
+}
+
+// Object referenced before declaration (Go-style forward reference).
+func TestForwardReference(t *testing.T) {
+	s := mustParse(t, `
+kitchen: room
+room:
+.name: Default room
+`)
+	kitchen := s.Get("kitchen")
+	require.NotNil(t, kitchen)
+	assert.Equal(t, []string{"room"}, kitchen.Parents)
+	require.NotNil(t, s.Get("room"))
+
+	// Lookup walks the parent chain.
+	name, ok := s.Lookup(kitchen, "name")
+	require.True(t, ok)
+	assert.Equal(t, "Default room", name.Str)
+}
+
+func TestParentWithAt(t *testing.T) {
+	s := mustParse(t, `
+attic: @room
+room:
+.name: x
+`)
+	attic := s.Get("attic")
+	require.NotNil(t, attic)
+	assert.Equal(t, []string{"room"}, attic.Parents)
+}
+
+func TestRefField(t *testing.T) {
+	s := mustParse(t, `
+kitchen:
+.n: @cellar
+cellar:
+`)
+	v, ok := s.Lookup(s.Get("kitchen"), "n")
+	require.True(t, ok)
+	require.Equal(t, model.KindRef, v.Kind)
+	assert.Equal(t, "cellar", v.Ref)
+	require.NotNil(t, s.Get("cellar"))
+}
+
+// A reference to an object declared later (or earlier) is fine — the check runs
+// after all files are parsed.
+func TestDanglingRef(t *testing.T) {
+	p := New()
+	require.NoError(t, p.AddFile("a.grife", []byte("kitchen:\n.n: @cellar\n")))
+	_, err := p.Finalize()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "cellar")
+}
+
+func TestTemplateField(t *testing.T) {
+	s := mustParse(t, `
+kitchen:
+.desc: A cosy room. There are {.knives + .forks} utensils here.
+.knives: 3
+.forks: 10
+`)
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindTemplate, v.Kind)
+	assert.Equal(t, "A cosy room. There are {.knives + .forks} utensils here.", v.TemplateString())
+	require.Len(t, v.Parts, 3)
+	require.NotNil(t, v.Parts[1].Block)
+	assert.Equal(t, ".knives + .forks", v.Parts[1].Block.Text)
+}
+
+func TestDuplicateObject(t *testing.T) {
+	p := New()
+	require.NoError(t, p.AddFile("a.grife", []byte("room:\n")))
+	err := p.AddFile("b.grife", []byte("room:\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "duplicate")
+}
+
+func TestUnknownParent(t *testing.T) {
+	p := New()
+	require.NoError(t, p.AddFile("a.grife", []byte("kitchen: room\n")))
+	_, err := p.Finalize()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown parent")
+}
+
+func TestInheritanceCycle(t *testing.T) {
+	p := New()
+	require.NoError(t, p.AddFile("a.grife", []byte("a: b\nb: a\n")))
+	_, err := p.Finalize()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "cycle")
+}
+
+func TestDiamond(t *testing.T) {
+	// glass and fragile both inherit thing -> vase is a diamond.
+	p := New()
+	require.NoError(t, p.AddFile("a.grife", []byte("thing:\nglass: thing\nfragile: thing\nvase: glass, fragile\n")))
+	_, err := p.Finalize()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "diamond")
+}
+
+func TestFieldOutsideObject(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte(".name: x\n"))
+	assert.Error(t, err)
+}
+
+// The parse error is rendered Rust-style with the file, line, column and a caret.
+func TestParseErrorRender(t *testing.T) {
+	p := New()
+	// Unterminated string literal: the `"` of `.desc: "abc` sits at col 8.
+	err := p.AddFile("a.grife", []byte("kitchen:\n.desc: \"abc\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "error: unterminated string literal")
+	assert.Contains(t, err.Error(), "--> a.grife:2:8")
+	assert.Contains(t, err.Error(), ".desc: \"abc")
+	assert.Contains(t, err.Error(), "^^^^")
+}
+
+func TestParseErrorUnterminatedBlock(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("kitchen:\n.desc: open { block\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unterminated { ... } block")
+	assert.Contains(t, err.Error(), "--> a.grife:2:")
+}
+
+func TestLeftToRightWins(t *testing.T) {
+	s := mustParse(t, `
+a:
+.x: from-a
+b:
+.x: from-b
+c: a, b
+`)
+	v, ok := s.Lookup(s.Get("c"), "x")
+	require.True(t, ok)
+	assert.Equal(t, "from-a", v.Str)
+}

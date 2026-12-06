@@ -33,7 +33,7 @@ room:
 #    3.14     -> float   (Go float64)     -- note the decimal point
 #    true     -> bool
 #    "text"   -> string
-#    ["hello", "world]    -> homogenic array
+#    ["hello", "world"]    -> homogenic array
 #    none     -> special "no value yet" value (see 11)
 kitchen: room
 .name: Kitchen
@@ -73,6 +73,7 @@ box: item, container
 # The '@' is a hint that the name is an object reference; it is optional.
 # The main reason for '@' is to tell object reference from text value in
 # object fields (does not apply to inheritance).
+book: item
 shelf: @item    # Same as 'shelf: item'.
 .holds: [@book] # Different from '.holds: [book]' => '.holds: ["book"]'
 
@@ -139,10 +140,11 @@ kitchen.verdictShort: { .knives > 0 and .forks > 0 ? "stocked" : "empty" }
 # kitchen.verdict and kitchen.verdictShort both evaluate to "stocked".
 
 # ---------------------------------------------------------------------------
-# 7. Loops: for x in y.
+# 7. Loops: for x in y, and for condition.
 # ---------------------------------------------------------------------------
-# One loop variable only. 'y' can be an array (each element), a dictionary (each
-# key), or an integer (0 .. y-1). There is no two-variable 'for i, x' form.
+# 'for x in y' has one loop variable. 'y' can be an array (each element), a
+# dictionary (each key), or an integer (0 .. y-1). There is no two-variable
+# 'for i, x' form.
 # Loop control: 'break' stops the loop, 'continue' skips to the next iteration.
 kitchen.average: {
     sum: 0
@@ -161,6 +163,18 @@ kitchen.uptoThree: {
         s = s + str(x)
     }
     s                           # "012"
+}
+
+# 'for condition { ... }' is the condition-controlled loop (there is no separate
+# 'while'): the condition is checked first, then the body runs, then it repeats.
+kitchen.countdown: {
+    i: 3
+    out: ""
+    for i > 0 {                 # while i is positive
+        out = out + str(i)
+        i = i - 1
+    }
+    out                         # "321"
 }
 
 # ---------------------------------------------------------------------------
@@ -350,7 +364,7 @@ verb:
 go: verb
 .names: ["n", "north", "с", "север", "go"]
 .action: direction => {
-    "You go " + direction + "."
+    "You go { direction }."
 }
 
 # Directional fields link rooms to their neighbours (a leading '@' marks a
@@ -373,10 +387,24 @@ nav: () => {
 }
 
 # The 'name' and its case forms let the player address objects grammatically.
-# Missing case forms are generated in Go, not in grife.
-knife:
-.name: "knife"
-.name_vin: "knife"
+# 'name' is the nominative case itself (there is no name_im). Case suffixes:
+# rod, dat, vin, tv, pr. Adjectives use 'adj' (+ numbered 'adj1', 'adj2', ...).
+# 'name_format' declares the word order as a plain list of field names: "adj name"
+# (deliberately not {..}, which would look like a snippet). Render with the
+# built-in render_name(obj, format, case); it substitutes each field's case form.
+# Missing forms are auto-filled by a post-parse hook using the Go 'decline_ru'.
+silverKey: item
+.name: "ключ"
+.name_rod: "ключа"
+.name_vin: "ключ"
+.name_dat: "ключу"
+.name_tv: "ключом"
+.name_pr: "ключе"
+.adj: "серебрянный"
+.adj_rod: "серебрянного"
+.name_format: "adj name"
+.full_rod: render_name(silverKey, silverKey.name_format, "rod")
+#   -> { .full_rod }  prints "серебрянного ключа"
 
 # ---------------------------------------------------------------------------
 # 20. A complete little verb using the conventions above.

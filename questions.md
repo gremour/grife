@@ -14,7 +14,7 @@ Each item is fixed by number. As a question is decided it is moved into
 - Generics, interfaces
 - Regular expressions (covered by string ops if added)
 - A separate map type (dictionaries already serve this)
-- Closures (already deferred)
+- Closures (not planned)
 
 ---
 

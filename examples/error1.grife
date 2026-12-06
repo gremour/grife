@@ -1,0 +1,3 @@
+room: room
+.name: Default room
+# Error: self-inheritance
