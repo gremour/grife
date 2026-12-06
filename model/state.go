@@ -100,12 +100,16 @@ func (s *State) String() string {
 			sb.WriteString("\n")
 		}
 		sb.WriteString(o.ID)
+		sb.WriteString(":")
 		if len(o.Parents) > 0 {
-			sb.WriteString(" (parents: ")
-			sb.WriteString(strings.Join(o.Parents, ", "))
-			sb.WriteString(")")
-		} else {
-			sb.WriteString(" (parents: none)")
+			sb.WriteString(" ")
+			for i, p := range o.Parents {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				sb.WriteString("@")
+				sb.WriteString(p)
+			}
 		}
 		sb.WriteString("\n")
 
@@ -116,7 +120,6 @@ func (s *State) String() string {
 		sort.Strings(names)
 
 		if len(names) == 0 {
-			sb.WriteString("  (no fields)\n")
 			continue
 		}
 		for _, name := range names {
@@ -162,8 +165,10 @@ func writeValue(sb *strings.Builder, v *Value, name string) {
 	case KindRef:
 		fmt.Fprintf(sb, "  .%s: @%s\n", name, v.Ref)
 	case KindTemplate:
-		// Show the reassembled source text (literal parts + {blocks}).
-		fmt.Fprintf(sb, "  .%s: template\n    %q\n", name, cleanMultiline(v.TemplateString()))
+		// Show the reassembled source text (literal parts + {blocks}). The
+		// `<template>` tag is a runtime-only construct (the raw file would show
+		// the template inline), so it is set apart in angle brackets.
+		fmt.Fprintf(sb, "  .%s: <template>\n    %q\n", name, cleanMultiline(v.TemplateString()))
 	case KindFunction:
 		fmt.Fprintf(sb, "  .%s: %s => %s\n", name, v.Fn.Params, cleanMultiline(v.Fn.Body))
 	case KindArray:

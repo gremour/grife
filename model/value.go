@@ -47,13 +47,19 @@ const (
 	KindFunction
 )
 
-// Snippet is a raw `{ ... }` code block as read from the source. At this stage
-// the block is not parsed or executed — only its text and location are kept, so
-// that a later pass (and diagnostics) can find it again.
+// Snippet is a raw `{ ... }` code block as read from the source. It keeps both
+// its raw text (used for faithful state rendering and source-level debug info)
+// and, once parsed by the code-layer parser, the ready-to-walk AST it compiles
+// to. Parse and evaluation of the body are a later step (see Ast).
 type Snippet struct {
 	Text string // the block's text, without the surrounding `{ }`.
 	File string // the source file the block came from.
 	Line int    // 1-based line of the block's opening `{`.
+
+	// Ast is the parsed body, filled in by the code-layer parse pass. It may be
+	// nil while only the raw text is available (e.g. before that pass runs or in
+	// a state that dropped non-essential parse output).
+	Ast *Program
 }
 
 // Part is one element of a KindTemplate value: either a run of literal text or
@@ -63,14 +69,19 @@ type Part struct {
 	Block *Snippet // nil when this part is literal text.
 }
 
-// Function is an explicit `=>` function value. At this stage only its raw
-// source is kept (the argument list and the body text, plus where it came from);
-// parsing and evaluation of the body are a later step.
+// Function is an explicit `=>` function value. It keeps its raw source (the
+// argument list and body text, plus where it came from) for faithful state
+// rendering, and the parsed body AST once the code-layer parse pass runs.
+// Parsing and evaluation of the body are a later step (see BodyAst).
 type Function struct {
 	Params string // the argument list text before `=>`.
 	Body   string // the body text after `=>`.
 	File   string // the source file the function was declared in.
 	Line   int    // 1-based line of the declaration.
+
+	// BodyAst is the parsed function body, filled in by the code-layer pass.
+	// It may be nil while only the raw body text is available.
+	BodyAst *Program
 }
 
 // Value is a single field value of a statically-inferred type.
