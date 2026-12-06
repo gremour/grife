@@ -71,3 +71,10 @@ that is the next step. `architecture.md` describes how it should be built.
 - Language example files use the `.grife` extension.
 - Examples live in `examples/` with meaningful names (`basic.grife`).
 - All documentation is written in English (see the language notice above).
+
+## Reminder: keep README.md's completed-features list in sync
+
+Before reporting a finished milestone, remind the user to update
+`README.md`'s list of completed project parts. The user updates it by hand and
+keeps forgetting to do so before committing. Do **not** edit `README.md`
+yourself; just bring the reminder up when a milestone is completed.

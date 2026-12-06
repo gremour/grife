@@ -1,0 +1,445 @@
+package interpreter
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/gremour/grife/model"
+)
+
+// stringsJoin / prefix helpers let call.go avoid importing strings twice.
+func stringsJoin(parts []string, sep string) string { return strings.Join(parts, sep) }
+func stringsHasPrefix(s, p string) bool             { return strings.HasPrefix(s, p) }
+func stringsHasSuffix(s, p string) bool             { return strings.HasSuffix(s, p) }
+func stringsContains(s, p string) bool              { return strings.Contains(s, p) }
+func stringsSplit(s, p string) []string             { return strings.Split(s, p) }
+
+// strq wraps a string in Go quotes for error/name formatting.
+func strq(s string) string { return fmt.Sprintf("%q", s) }
+
+// builtinNames is the set of names resolvable as built-in functions (priority
+// 3 in name resolution).
+var builtinNames = map[string]bool{
+	"len": true, "sum": true, "clone": true, "deepEquals": true,
+	"isArray": true, "typeOf": true, "int": true, "float": true,
+	"str": true, "bool": true, "keys": true, "get": true, "set": true,
+	"contains": true, "debug": true, "findByAncestor": true,
+}
+
+// IsBuiltin reports whether name is a built-in function.
+func IsBuiltin(name string) bool { return builtinNames[name] }
+
+// callBuiltin invokes a built-in function by name (also the `builtin.x`
+// escape). It does not resolve user names.
+func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) (*model.Value, error) {
+	switch name {
+	case "len":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "len expects 1 argument")
+		}
+		return rt.builtinLen(args[0])
+	case "sum":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "sum expects 1 argument")
+		}
+		return rt.builtinSum(pos, args[0])
+	case "clone":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "clone expects 1 argument")
+		}
+		return rt.builtinClone(args[0])
+	case "deepEquals":
+		if len(args) != 2 {
+			return nil, rt.errorf(pos, "deepEquals expects 2 arguments")
+		}
+		return model.NewBool(rt.deepEquals(args[0], args[1])), nil
+	case "isArray":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "isArray expects 1 argument")
+		}
+		return model.NewBool(args[0].Kind == model.KindArray), nil
+	case "typeOf":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "typeOf expects 1 argument")
+		}
+		return rt.builtinTypeOf(args[0])
+	case "int":
+		return rt.builtinInt(pos, args)
+	case "float":
+		return rt.builtinFloat(pos, args)
+	case "str":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "str expects 1 argument")
+		}
+		s, err := rt.toString(args[0])
+		if err != nil {
+			return nil, rt.errorf(pos, "%s", err.Error())
+		}
+		return model.NewString(s), nil
+	case "bool":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "bool expects 1 argument")
+		}
+		return rt.builtinBool(pos, args[0])
+	case "keys":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "keys expects 1 argument")
+		}
+		return rt.builtinKeys(pos, args[0])
+	case "get":
+		if len(args) != 2 {
+			return nil, rt.errorf(pos, "get expects (obj, key)")
+		}
+		return rt.builtinGet(pos, args[0], args[1])
+	case "set":
+		if len(args) != 3 {
+			return nil, rt.errorf(pos, "set expects (obj, key, value)")
+		}
+		if err := rt.builtinSet(args[0], args[1], args[2]); err != nil {
+			return nil, rt.errorf(pos, "%s", err.Error())
+		}
+		return model.NewValueNone(), nil
+	case "contains":
+		if len(args) != 2 {
+			return nil, rt.errorf(pos, "contains expects (obj, key)")
+		}
+		return model.NewBool(rt.builtinContains(pos, args[0], args[1])), nil
+	case "debug":
+		if len(args) == 0 {
+			return model.NewValueNone(), nil
+		}
+		s, err := rt.toString(args[0])
+		if err != nil {
+			return nil, rt.errorf(pos, "%s", err.Error())
+		}
+		rt.dbg = append(rt.dbg, s)
+		return model.NewValueNone(), nil
+	case "findByAncestor":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "findByAncestor expects 1 argument")
+		}
+		return rt.builtinFindByAncestor(pos, args[0])
+	default:
+		return nil, rt.errorf(pos, "unknown built-in %q", name)
+	}
+}
+
+func (rt *runtime) builtinLen(v *model.Value) (*model.Value, error) {
+	switch v.Kind {
+	case model.KindArray:
+		return model.NewInt(int64(len(v.Array))), nil
+	case model.KindString:
+		return model.NewInt(int64(len([]rune(v.Str)))), nil
+	case model.KindDict:
+		return model.NewInt(int64(len(v.Dict))), nil
+	case model.KindRef:
+		if obj := rt.st.Get(v.Ref); obj != nil {
+			return model.NewInt(int64(len(obj.Fields))), nil
+		}
+		return nil, &rtError{msg: "unknown object " + strq(v.Ref)}
+	default:
+		return nil, &rtError{msg: "len requires an array, string or dictionary"}
+	}
+}
+
+func (rt *runtime) builtinSum(pos model.Pos, v *model.Value) (*model.Value, error) {
+	if v.Kind != model.KindArray {
+		return nil, rt.errorf(pos, "sum requires an array")
+	}
+	if len(v.Array) == 0 {
+		return model.NewInt(0), nil
+	}
+	if v.Array[0].Kind == model.KindInt {
+		var total int64
+		for _, e := range v.Array {
+			if e.Kind != model.KindInt {
+				return nil, rt.errorf(pos, "sum of an int[] must contain only ints")
+			}
+			total += e.Int
+		}
+		return model.NewInt(total), nil
+	}
+	if v.Array[0].Kind == model.KindFloat {
+		var total float64
+		for _, e := range v.Array {
+			if e.Kind != model.KindFloat {
+				return nil, rt.errorf(pos, "sum of a float[] must contain only floats")
+			}
+			total += e.Float
+		}
+		return model.NewFloat(total), nil
+	}
+	return nil, rt.errorf(pos, "sum requires an array of numbers")
+}
+
+// builtinClone deep-copies an object (incl. inherited fields) or any value.
+func (rt *runtime) builtinClone(v *model.Value) (*model.Value, error) {
+	switch v.Kind {
+	case model.KindRef:
+		obj := rt.st.Get(v.Ref)
+		if obj == nil {
+			return nil, &rtError{msg: "unknown object " + strq(v.Ref)}
+		}
+		return rt.cloneObject(obj), nil
+	default:
+		return cloneValue(v), nil
+	}
+}
+
+// cloneObject snapshots an object's merged field map (own fields win over
+// inherited) into an independent KindDict.
+func (rt *runtime) cloneObject(obj *model.Object) *model.Value {
+	merged := make(map[string]*model.Value)
+	rt.collectFields(obj, merged)
+	out := &model.Value{Kind: model.KindDict, Dict: make(map[string]*model.Value, len(merged))}
+	for k, v := range merged {
+		out.Dict[k] = cloneValue(v)
+	}
+	return out
+}
+
+func (rt *runtime) collectFields(obj *model.Object, acc map[string]*model.Value) {
+	// Walk parents first so own fields override inherited ones.
+	for _, p := range obj.Parents {
+		if parent := rt.st.Get(p); parent != nil {
+			rt.collectFields(parent, acc)
+		}
+	}
+	for k, v := range obj.Fields {
+		acc[k] = v
+	}
+}
+
+func cloneValue(v *model.Value) *model.Value {
+	switch v.Kind {
+	case model.KindArray:
+		elems := make([]*model.Value, len(v.Array))
+		for i, e := range v.Array {
+			elems[i] = cloneValue(e)
+		}
+		return model.NewArray(elems, v.ElemKind)
+	case model.KindDict:
+		d := &model.Value{Kind: model.KindDict, Dict: make(map[string]*model.Value, len(v.Dict))}
+		for k, e := range v.Dict {
+			d.Dict[k] = cloneValue(e)
+		}
+		return d
+	default:
+		c := *v
+		return &c
+	}
+}
+
+func (rt *runtime) builtinTypeOf(v *model.Value) (*model.Value, error) {
+	// typeOf reports the ELEMENT type for arrays.
+	k := v.Kind
+	if k == model.KindArray {
+		k = v.ElemKind
+	}
+	if k == model.KindNone {
+		return model.NewString("none"), nil
+	}
+	return model.NewString(k.String()), nil
+}
+
+func (rt *runtime) builtinInt(pos model.Pos, args []*model.Value) (*model.Value, error) {
+	if len(args) != 1 {
+		return nil, rt.errorf(pos, "int expects 1 argument")
+	}
+	v := args[0]
+	switch v.Kind {
+	case model.KindInt:
+		return model.NewInt(v.Int), nil
+	case model.KindFloat:
+		return model.NewInt(int64(v.Float)), nil
+	case model.KindString:
+		var x int64
+		if _, err := fmt.Sscanf(strings.TrimSpace(v.Str), "%d", &x); err != nil {
+			return nil, rt.errorf(pos, "cannot parse %q as int", v.Str)
+		}
+		return model.NewInt(x), nil
+	default:
+		return nil, rt.errorf(pos, "cannot convert %s to int", v.Kind)
+	}
+}
+
+func (rt *runtime) builtinFloat(pos model.Pos, args []*model.Value) (*model.Value, error) {
+	if len(args) != 1 {
+		return nil, rt.errorf(pos, "float expects 1 argument")
+	}
+	v := args[0]
+	switch v.Kind {
+	case model.KindFloat:
+		return model.NewFloat(v.Float), nil
+	case model.KindInt:
+		return model.NewFloat(float64(v.Int)), nil
+	case model.KindString:
+		var x float64
+		if _, err := fmt.Sscanf(strings.TrimSpace(v.Str), "%g", &x); err != nil {
+			return nil, rt.errorf(pos, "cannot parse %q as float", v.Str)
+		}
+		return model.NewFloat(x), nil
+	default:
+		return nil, rt.errorf(pos, "cannot convert %s to float", v.Kind)
+	}
+}
+
+func (rt *runtime) builtinBool(pos model.Pos, v *model.Value) (*model.Value, error) {
+	switch v.Kind {
+	case model.KindBool:
+		return model.NewBool(v.Bool), nil
+	case model.KindInt:
+		return model.NewBool(v.Int != 0), nil
+	case model.KindFloat:
+		return model.NewBool(v.Float != 0), nil
+	case model.KindString:
+		return model.NewBool(v.Str != ""), nil
+	case model.KindNone:
+		return model.NewBool(false), nil
+	default:
+		return nil, rt.errorf(pos, "cannot convert %s to bool", v.Kind)
+	}
+}
+
+func (rt *runtime) builtinKeys(pos model.Pos, v *model.Value) (*model.Value, error) {
+	var keys []string
+	switch v.Kind {
+	case model.KindDict:
+		keys = make([]string, 0, len(v.Dict))
+		for k := range v.Dict {
+			keys = append(keys, k)
+		}
+	case model.KindRef:
+		obj := rt.st.Get(v.Ref)
+		if obj == nil {
+			return nil, rt.errorf(pos, "unknown object %q", v.Ref)
+		}
+		keys = make([]string, 0, len(obj.Fields))
+		for k := range obj.Fields {
+			keys = append(keys, k)
+		}
+	default:
+		return nil, rt.errorf(pos, "keys requires a dictionary or object")
+	}
+	sort.Strings(keys)
+	elems := make([]*model.Value, len(keys))
+	for i, k := range keys {
+		elems[i] = model.NewString(k)
+	}
+	return model.NewArray(elems, model.KindString), nil
+}
+
+func (rt *runtime) builtinGet(pos model.Pos, obj, key *model.Value) (*model.Value, error) {
+	if key.Kind != model.KindString {
+		return nil, rt.errorf(pos, "get key must be a string")
+	}
+	v, err := rt.indexGet(obj, key)
+	if err != nil {
+		// get returns an error for a missing key (runtime), like index access.
+		return nil, rt.errorf(pos, "%s", err.Error())
+	}
+	return v, nil
+}
+
+func (rt *runtime) builtinSet(obj, key, val *model.Value) error {
+	if key.Kind != model.KindString {
+		return &rtError{msg: "set key must be a string"}
+	}
+	return rt.writeField(obj, key.Str, val)
+}
+
+func (rt *runtime) builtinContains(pos model.Pos, obj, key *model.Value) bool {
+	if key.Kind != model.KindString {
+		return false
+	}
+	switch obj.Kind {
+	case model.KindDict:
+		_, ok := obj.Dict[key.Str]
+		return ok
+	case model.KindRef:
+		o := rt.st.Get(obj.Ref)
+		if o == nil {
+			return false
+		}
+		_, ok := rt.st.Lookup(o, key.Str)
+		return ok
+	}
+	return false
+}
+
+func (rt *runtime) builtinFindByAncestor(pos model.Pos, proto *model.Value) (*model.Value, error) {
+	var protoID string
+	switch proto.Kind {
+	case model.KindRef:
+		protoID = proto.Ref
+	default:
+		return nil, rt.errorf(pos, "findByAncestor expects an object")
+	}
+	var names []string
+	for _, o := range rt.st.Objects() {
+		if rt.isDescendantOf(o, protoID) {
+			names = append(names, o.ID)
+		}
+	}
+	sort.Strings(names)
+	elems := make([]*model.Value, len(names))
+	for i, n := range names {
+		elems[i] = model.NewString(n)
+	}
+	return model.NewArray(elems, model.KindString), nil
+}
+
+func (rt *runtime) isDescendantOf(o *model.Object, protoID string) bool {
+	for _, p := range o.Parents {
+		if p == protoID || (rt.st.Get(p) != nil && rt.isDescendantOf(rt.st.Get(p), protoID)) {
+			return true
+		}
+	}
+	return false
+}
+
+// deepEquals compares values structurally (recursively), unlike `==` which is
+// reference equality for arrays/dicts.
+func (rt *runtime) deepEquals(a, b *model.Value) bool {
+	if a.Kind != b.Kind {
+		// numeric cross-type: int vs float not equal, matching strictness.
+		return false
+	}
+	switch a.Kind {
+	case model.KindNone:
+		return true
+	case model.KindInt:
+		return a.Int == b.Int
+	case model.KindFloat:
+		return a.Float == b.Float
+	case model.KindBool:
+		return a.Bool == b.Bool
+	case model.KindString:
+		return a.Str == b.Str
+	case model.KindRef:
+		return a.Ref == b.Ref
+	case model.KindArray:
+		if len(a.Array) != len(b.Array) {
+			return false
+		}
+		for i := range a.Array {
+			if !rt.deepEquals(a.Array[i], b.Array[i]) {
+				return false
+			}
+		}
+		return true
+	case model.KindDict:
+		if len(a.Dict) != len(b.Dict) {
+			return false
+		}
+		for k, av := range a.Dict {
+			bv, ok := b.Dict[k]
+			if !ok || !rt.deepEquals(av, bv) {
+				return false
+			}
+		}
+		return true
+	}
+	return a == b
+}

@@ -538,7 +538,7 @@ func (p *Parser) codePass() error {
 		return CheckProgram(ast, lazy)
 	}
 	for _, o := range p.state.Objects() {
-		for _, v := range o.Fields {
+		for fieldName, v := range o.Fields {
 			switch v.Kind {
 			case model.KindTemplate:
 				for i := range v.Parts {
@@ -550,13 +550,14 @@ func (p *Parser) codePass() error {
 					if err != nil {
 						return err
 					}
+					ast.Path = o.ID + "." + fieldName
 					b.Ast = ast
 					if err := do(ast, true); err != nil {
 						return err
 					}
 				}
 			case model.KindFunction:
-				ast, err := p.parseAndCheckFn(&v.Fn, false)
+				ast, err := p.parseAndCheckFn(&v.Fn, false, o.ID+"."+fieldName)
 				if err != nil {
 					return err
 				}
@@ -564,8 +565,8 @@ func (p *Parser) codePass() error {
 			}
 		}
 	}
-	for _, fn := range p.fns {
-		if _, err := p.parseAndCheckFn(&fn.Fn, false); err != nil {
+	for name, fn := range p.fns {
+		if _, err := p.parseAndCheckFn(&fn.Fn, false, name); err != nil {
 			return err
 		}
 	}
@@ -574,13 +575,16 @@ func (p *Parser) codePass() error {
 
 // parseAndCheckFn parses and statically checks one `=>` function body into its
 // AST, filling Function.BodyAst. The raw body keeps its surrounding `{ }`;
-// ParseProgram expects the interior, so those are stripped first.
-func (p *Parser) parseAndCheckFn(fn *model.Function, lazy bool) (*model.Program, error) {
+// ParseProgram expects the interior, so those are stripped first. path is the
+// owner path (object.fieldName, or the function name for a top-level function)
+// used to label runtime errors from this body.
+func (p *Parser) parseAndCheckFn(fn *model.Function, lazy bool, path string) (*model.Program, error) {
 	body := trimOuterBraces(fn.Body)
 	ast, err := ParseProgram(body, model.Pos{File: fn.File, Line: fn.Line})
 	if err != nil {
 		return nil, err
 	}
+	ast.Path = path
 	fn.BodyAst = ast
 	if err := CheckProgram(ast, lazy); err != nil {
 		return nil, err

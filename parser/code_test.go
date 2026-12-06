@@ -181,6 +181,34 @@ x = x + 1
 	}
 }
 
+func TestParseIndexSetLvalue(t *testing.T) {
+	// `obj["k"] = v` / `arr[i] = v` are valid mutation targets.
+	prog, err := ParseProgram(`stock["a"] = 1
+arr[0] = 2`, model.Pos{File: "t", Line: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	if len(prog.Body) != 2 {
+		t.Fatalf("expected 2 statements, got %d", len(prog.Body))
+	}
+	for i, st := range prog.Body {
+		as, ok := st.(*model.Assign)
+		if !ok || as.Declare {
+			t.Fatalf("stmt%d should be a mutate Assign, got %T", i, st)
+		}
+		if _, ok := as.Target.(*model.Index); !ok {
+			t.Fatalf("stmt%d target should be Index, got %T", i, as.Target)
+		}
+	}
+}
+
+func TestParseObjectKeyword(t *testing.T) {
+	x := parseOne(t, `object`)
+	if _, ok := x.(*model.ObjectLit); !ok {
+		t.Fatalf("expected ObjectLit, got %T", x)
+	}
+}
+
 func TestParseStringEscapes(t *testing.T) {
 	x := parseOne(t, `"Use { these } literally."`)
 	s, ok := x.(*model.StrLit)
@@ -452,5 +480,23 @@ func TestParseCommentsAndBang(t *testing.T) {
 	// The assignment inside the if body.
 	if len(iff.Body) != 1 {
 		t.Fatalf("if body should have 1 stmt, got %d", len(iff.Body))
+	}
+}
+
+// TestParseSemicolonSeparator ensures `;` separates statements on one line, the
+// same way a newline does, and is allowed (even trailing) inside a block.
+func TestParseSemicolonSeparator(t *testing.T) {
+	prog := parseProg(t, "a = 1; b = a + 2; c: b;")
+	if len(prog.Body) != 3 {
+		t.Fatalf("expected 3 statements, got %d", len(prog.Body))
+	}
+	// The last statement must be a declaration `c: b`.
+	if _, ok := prog.Body[2].(*model.Assign); !ok {
+		t.Fatalf("last stmt should be Assign, got %T", prog.Body[2])
+	}
+	// A trailing semicolon after an expression statement is accepted.
+	prog2 := parseProg(t, "a + 1;")
+	if len(prog2.Body) != 1 {
+		t.Fatalf("trailing semicolon should not add a statement, got %d", len(prog2.Body))
 	}
 }

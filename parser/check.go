@@ -70,9 +70,10 @@ func num(t stype) bool {
 // codeChecker runs the static analysis, keeping a lexical scope stack of local
 // `:`-declared bindings and reporting the first violation only.
 type codeChecker struct {
-	scopes []map[string]stype
-	lazy   bool  // inside a lazy template snippet: object mutation is an error
-	err    error // first static error found
+	scopes    []map[string]stype
+	lazy      bool  // inside a lazy template snippet: object mutation is an error
+	loopDepth int   // nesting of for loops; break/continue require loopDepth > 0
+	err       error // first static error found
 }
 
 // CheckProgram statically checks a parsed code Program and returns the first
@@ -166,15 +167,25 @@ func (c *codeChecker) checkStmt(s model.Stmt) {
 		if c.err != nil {
 			return
 		}
+		c.loopDepth++
 		c.push()
 		c.checkStmts(n.Body)
 		c.pop()
+		c.loopDepth--
 	case *model.Return:
 		if n.Value != nil {
 			c.checkExpr(n.Value)
 		}
+	case *model.Break:
+		if c.loopDepth == 0 {
+			c.fail(n.Pos, "break outside a loop")
+		}
+	case *model.Continue:
+		if c.loopDepth == 0 {
+			c.fail(n.Pos, "continue outside a loop")
+		}
 	default:
-		// Break / Continue carry no expressions.
+		// Nothing else carries an expression or a loop context.
 	}
 }
 
@@ -196,9 +207,11 @@ func (c *codeChecker) checkForIn(n *model.ForIn) {
 	if c.err != nil {
 		return
 	}
+	c.loopDepth++
 	c.push()
 	c.checkStmts(n.Body)
 	c.pop()
+	c.loopDepth--
 }
 
 func (c *codeChecker) checkAssign(n *model.Assign) {
@@ -258,6 +271,8 @@ func (c *codeChecker) checkExpr(e model.Expr) stype {
 		return stype{kind: stBool}
 	case *model.NoneLit:
 		return stype{kind: stNone}
+	case *model.ObjectLit:
+		return stype{kind: stUnknown}
 	case *model.ArrayLit:
 		return c.checkArray(n)
 	case *model.Ident:

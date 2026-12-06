@@ -34,6 +34,12 @@ type Expr interface {
 // function body). It is the value stored alongside the raw source text.
 type Program struct {
 	Body []Stmt
+	// Path is the owner snippet/function path (e.g. `kitchen.desc`), filled in
+	// by the parser when the source location is known. It is empty for code
+	// built without an owning field. The interpreter uses it to label runtime
+	// errors with the field whose code failed. Nested call-town traces are not
+	// built yet: a function body carries its own declaration path.
+	Path string
 }
 
 // --- Expressions ---
@@ -70,6 +76,9 @@ type BoolLit struct {
 
 // NoneLit is the `none` literal.
 type NoneLit struct{ Pos Pos }
+
+// ObjectLit is the `object` keyword: a fresh, empty object-dictionary value.
+type ObjectLit struct{ Pos Pos }
 
 // Ident is a bare name: a code-local variable or a global object/function name.
 type Ident struct {
@@ -196,35 +205,37 @@ type Assign struct {
 }
 
 // Marker and position implementations keep the AST sealed to these types.
-func (*IntLit) exprNode()   {}
-func (*FloatLit) exprNode() {}
-func (*StrLit) exprNode()   {}
-func (*ArrayLit) exprNode() {}
-func (*BoolLit) exprNode()  {}
-func (*NoneLit) exprNode()  {}
-func (*Ident) exprNode()    {}
-func (*FieldRef) exprNode() {}
-func (*Select) exprNode()   {}
-func (*Unary) exprNode()    {}
-func (*Binary) exprNode()   {}
-func (*Ternary) exprNode()  {}
-func (*Call) exprNode()     {}
-func (*Index) exprNode()    {}
+func (*IntLit) exprNode()    {}
+func (*FloatLit) exprNode()  {}
+func (*StrLit) exprNode()    {}
+func (*ArrayLit) exprNode()  {}
+func (*BoolLit) exprNode()   {}
+func (*NoneLit) exprNode()   {}
+func (*ObjectLit) exprNode() {}
+func (*Ident) exprNode()     {}
+func (*FieldRef) exprNode()  {}
+func (*Select) exprNode()    {}
+func (*Unary) exprNode()     {}
+func (*Binary) exprNode()    {}
+func (*Ternary) exprNode()   {}
+func (*Call) exprNode()      {}
+func (*Index) exprNode()     {}
 
-func (n *IntLit) PosOf() Pos   { return n.Pos }
-func (n *FloatLit) PosOf() Pos { return n.Pos }
-func (n *StrLit) PosOf() Pos   { return n.Pos }
-func (n *ArrayLit) PosOf() Pos { return n.Pos }
-func (n *BoolLit) PosOf() Pos  { return n.Pos }
-func (n *NoneLit) PosOf() Pos  { return n.Pos }
-func (n *Ident) PosOf() Pos    { return n.Pos }
-func (n *FieldRef) PosOf() Pos { return n.Pos }
-func (n *Select) PosOf() Pos   { return n.Pos }
-func (n *Unary) PosOf() Pos    { return n.Pos }
-func (n *Binary) PosOf() Pos   { return n.Pos }
-func (n *Ternary) PosOf() Pos  { return n.Pos }
-func (n *Call) PosOf() Pos     { return n.Pos }
-func (n *Index) PosOf() Pos    { return n.Pos }
+func (n *IntLit) PosOf() Pos    { return n.Pos }
+func (n *FloatLit) PosOf() Pos  { return n.Pos }
+func (n *StrLit) PosOf() Pos    { return n.Pos }
+func (n *ArrayLit) PosOf() Pos  { return n.Pos }
+func (n *BoolLit) PosOf() Pos   { return n.Pos }
+func (n *NoneLit) PosOf() Pos   { return n.Pos }
+func (n *ObjectLit) PosOf() Pos { return n.Pos }
+func (n *Ident) PosOf() Pos     { return n.Pos }
+func (n *FieldRef) PosOf() Pos  { return n.Pos }
+func (n *Select) PosOf() Pos    { return n.Pos }
+func (n *Unary) PosOf() Pos     { return n.Pos }
+func (n *Binary) PosOf() Pos    { return n.Pos }
+func (n *Ternary) PosOf() Pos   { return n.Pos }
+func (n *Call) PosOf() Pos      { return n.Pos }
+func (n *Index) PosOf() Pos     { return n.Pos }
 
 func (*ExprStmt) stmtNode()  {}
 func (*BlockStmt) stmtNode() {}
