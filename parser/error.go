@@ -4,15 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/gremour/grife/model"
 )
 
-// Pos is a position in a source file. Line and Col are 1-based; Col may be 0
-// when the column is not known.
-type Pos struct {
-	File string
-	Line int
-	Col  int
-}
+// Pos is the source position type used throughout the parser — both the
+// declarative layer and the code layer. It is an alias of model.Pos so that
+// parse diagnostics and AST nodes carry the identical type (and to avoid
+// importing anything extra at the use sites).
+type Pos = model.Pos
 
 // parseErrorf builds a ParseError at the given position. msg must be a format
 // string and its arguments.
@@ -23,8 +23,11 @@ func parseErrorf(pos Pos, format string, args ...any) *ParseError {
 	}
 }
 
-// ParseError is an error produced while parsing a grife file. It carries the
-// source position so the error can be rendered Rust-style, pointing at the
+// ParseError is an error produced while parsing a grife file — in either the
+// declarative (data) layer or the code layer (snippet / `=>` body AST
+// construction). Both are static errors that occur while the state is being
+// built, and both report a source position, so they share one type. It carries
+// the position so the error can be rendered Rust-style, pointing at the
 // offending token.
 type ParseError struct {
 	Pos Pos

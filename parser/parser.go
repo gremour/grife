@@ -517,7 +517,86 @@ func (p *Parser) Finalize() (*model.State, error) {
 	for name, fn := range p.fns {
 		p.state.AddFunction(name, fn)
 	}
+	if err := p.codePass(); err != nil {
+		return nil, p.render(err)
+	}
 	return p.state, nil
+}
+
+// codePass is the second (code-layer) parse run. Every `{ ... }` snippet and
+// `=>` function body that was recorded as raw text by the data layer is turned
+// into an AST (filling Snippet.Ast / Function.BodyAst) and statically checked.
+// Lazy template snippets are read-only (mutation is an error there); explicit
+// `=>` functions may mutate the state.
+func (p *Parser) codePass() error {
+	seen := make(map[*model.Program]bool)
+	do := func(ast *model.Program, lazy bool) error {
+		if ast == nil || seen[ast] {
+			return nil
+		}
+		seen[ast] = true
+		return CheckProgram(ast, lazy)
+	}
+	for _, o := range p.state.Objects() {
+		for _, v := range o.Fields {
+			switch v.Kind {
+			case model.KindTemplate:
+				for i := range v.Parts {
+					b := v.Parts[i].Block
+					if b == nil {
+						continue
+					}
+					ast, err := ParseProgram(b.Text, model.Pos{File: b.File, Line: b.Line})
+					if err != nil {
+						return err
+					}
+					b.Ast = ast
+					if err := do(ast, true); err != nil {
+						return err
+					}
+				}
+			case model.KindFunction:
+				ast, err := p.parseAndCheckFn(&v.Fn, false)
+				if err != nil {
+					return err
+				}
+				_ = ast
+			}
+		}
+	}
+	for _, fn := range p.fns {
+		if _, err := p.parseAndCheckFn(&fn.Fn, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseAndCheckFn parses and statically checks one `=>` function body into its
+// AST, filling Function.BodyAst. The raw body keeps its surrounding `{ }`;
+// ParseProgram expects the interior, so those are stripped first.
+func (p *Parser) parseAndCheckFn(fn *model.Function, lazy bool) (*model.Program, error) {
+	body := trimOuterBraces(fn.Body)
+	ast, err := ParseProgram(body, model.Pos{File: fn.File, Line: fn.Line})
+	if err != nil {
+		return nil, err
+	}
+	fn.BodyAst = ast
+	if err := CheckProgram(ast, lazy); err != nil {
+		return nil, err
+	}
+	return ast, nil
+}
+
+// trimOuterBraces removes the surrounding whitespace and one outer pair of
+// braces from b (the `{ ... }` wrapping a function body), mirroring how snippet
+// text is stored without its braces.
+func trimOuterBraces(b string) string {
+	b = strings.TrimSpace(b)
+	if len(b) >= 2 && b[0] == '{' && b[len(b)-1] == '}' {
+		return strings.TrimSpace(b[1 : len(b)-1])
+	}
+	return b
 }
 
 // checkRefs recursively validates every KindRef in v, reporting any reference

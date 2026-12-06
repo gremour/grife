@@ -25,13 +25,13 @@ func Example_basic() {
 	fmt.Print(state.String())
 
 	// Output:
-	// kitchen (parents: room)
-	//   .desc: template
+	// kitchen: @room
+	//   .desc: <template>
 	//     "A cosy room. There are {.knives + .forks} utensils here."
 	//   .forks: 10
 	//   .knives: 3
 	//
-	// room (parents: none)
+	// room:
 	//   .desc: "Default desc"
 	//   .level: 3
 	//   .name: "Default room"
@@ -99,125 +99,124 @@ func Example_features() {
 	fmt.Print(state.String())
 
 	// Output:
-	// attic (parents: room)
+	// attic: @room
 	//   .n: @room
 	//
-	// book (parents: item)
-	//   (no fields)
+	// book: @item
 	//
-	// box (parents: item, container)
+	// box: @item, @container
 	//   .movable: false
 	//
-	// container (parents: none)
+	// container:
 	//   .takeable: false
 	//
-	// go (parents: verb)
+	// go: @verb
 	//   .action: direction => {
 	//     "You go { direction }."
 	// }
 	//   .names: ["n", "north", "с", "север", "go"]
 	//
-	// item (parents: none)
+	// item:
 	//   .movable: true
 	//
-	// kitchen (parents: room)
-	//   .announce: template
+	// kitchen: @room
+	//   .announce: <template>
 	//     "{\"Stock values: { .knives } knives, { .forks } forks.\"}"
-	//   .arithmetic: template
+	//   .arithmetic: <template>
 	//     "{2 + 3 * 4}"
-	//   .asFloat: template
+	//   .asFloat: <template>
 	//     "{float(2)}"
-	//   .asText: template
+	//   .asText: <template>
 	//     "{str(5)}"
-	//   .average: template
+	//   .average: <template>
 	//     "{sum: 0\n    count: 0\n    for p in .prices {\n        sum = sum + p\n        count = count + 1\n    }\n    if count == 0 { 0 } else { sum / count }}"
 	//   .braces: "Use { these } literally."
-	//   .bright: template
+	//   .bright: <template>
 	//     "{.tags + [\"bright\"]}"
-	//   .byIndex: template
+	//   .byIndex: <template>
 	//     "{kitchen.stock[\"forks\"]}"
-	//   .byName: template
+	//   .byName: <template>
 	//     "{get(kitchen.stock, \"forks\")}"
-	//   .compute: template
+	//   .compute: <template>
 	//     "{a: 1\n    b: 2\n    a + b}"
-	//   .copyTags: template
+	//   .copyTags: <template>
 	//     "{.tags.append(\"warm\")}"
 	//   .count: 13
-	//   .countdown: template
+	//   .countdown: <template>
 	//     "{i: 3\n    out: \"\"\n    for i > 0 {\n        out = out + str(i)\n        i = i - 1\n    }\n    out                         # \"321\"}"
-	//   .deepSame: template
+	//   .deepSame: <template>
 	//     "{deepEquals([1, 2], [1, 2])}"
 	//   .description: "It has many utensils."
-	//   .firstTag: template
+	//   .firstTag: <template>
 	//     "{.tags[0]}"
-	//   .floatDiv: template
+	//   .floatDiv: <template>
 	//     "{float(7) / float(2)}"
 	//   .floatString: "3.14"
 	//   .forks: 10
-	//   .hasKit: template
+	//   .hasKit: <template>
 	//     "{.name.contains(\"Kit\")}"
-	//   .hasKnife: template
+	//   .hasKnife: <template>
 	//     "{contains(kitchen.stock, \"knives\")}"
-	//   .intDiv: template
+	//   .intDiv: <template>
 	//     "{7 / 2}"
-	//   .joined: template
+	//   .joined: <template>
 	//     "{[\"a\", \"b\"].join(\"|\")}"
 	//   .knives: 3
 	//   .lastMark: 0
-	//   .levelType: template
+	//   .levelType: <template>
 	//     "{typeOf(.level)}"
-	//   .mood: template
+	//   .mood: <template>
 	//     "{.knives + .forks > 5 ? \"crowded\" : \"quiet\"}"
 	//   .name: "Kitchen"
-	//   .note: template
+	//   .note: <template>
 	//     "{debug(\"evaluating kitchen.note\")\n    \"noted\"}"
 	//   .optional: none
 	//   .para: "Line one.\n                    Line two of the same paragraph.\n\n                    A new paragraph."
 	//   .prices: [2, 4, 6, 8]
 	//   .ratio: 0.5
-	//   .realLen: template
+	//   .realLen: <template>
 	//     "{builtin.len(\"abc\")}"
-	//   .rem: template
+	//   .rem: <template>
 	//     "{7 % 2}"
-	//   .report: template
+	//   .report: <template>
 	//     "There are {.knives + .forks} utensils."
-	//   .shadowDemo: template
+	//   .shadowDemo: <template>
 	//     "{len: \"abc\"\n    builtin.len(len)         # escape: the real built-in reads the local string -> 3}"
-	//   .snapshot: template
+	//   .snapshot: <template>
 	//     "{clone(room)}"
-	//   .some: template
+	//   .some: <template>
 	//     "{describe(.knives)}"
-	//   .startsWithK: template
+	//   .startsWithK: <template>
 	//     "{.name.startsWith(\"K\")}"
 	//   .stock: {forks: 2, knives: 5}
-	//   .stockKeys: template
+	//   .stockKeys: <template>
 	//     "{keys(kitchen.stock)}"
-	//   .stockTotal: template
+	//   .stockTotal: <template>
 	//     "{sum: 0\n    for k in kitchen.stock {\n        sum = sum + kitchen.stock[k]\n    }\n    sum}"
-	//   .tagCount: template
+	//   .tagCount: <template>
 	//     "{len(.tags)}"
-	//   .tagList: template
+	//   .tagList: <template>
 	//     "{.tags}"
 	//   .tags: ["quiet", "dark"]
-	//   .tagsIsArr: template
+	//   .tagsIsArr: <template>
 	//     "{isArray(.tags)}"
-	//   .tagsType: template
+	//   .tagsType: <template>
 	//     "{typeOf(.tags)}"
-	//   .truncated: template
+	//   .truncated: <template>
 	//     "{int(3.14)}"
-	//   .uptoThree: template
+	//   .uptoThree: <template>
 	//     "{s: \"\"\n    for x in 10 {\n        if x == 3 { break }     # stop at 3\n        s = s + str(x)\n    }\n    s                           # \"012\"}"
-	//   .verbsInGame: template
+	//   .verbsInGame: <template>
 	//     "{findByAncestor(verb)}"
-	//   .verdict: template
+	//   .verdict: <template>
 	//     "{if .knives > 0 and .forks > 0 {\n        \"stocked\"\n    } else {\n        \"empty\"\n    }}"
-	//   .verdictShort: template
+	//   .verdictShort: <template>
 	//     "{.knives > 0 and .forks > 0 ? \"stocked\" : \"empty\"}"
 	//   .visited: false
-	//   .words: template
+	//   .words: <template>
 	//     "{\"a b c\".split(\" \")}"
 	//
-	// look (parents: verb)
+	// look: @verb
 	//   .action: target => {
 	//     if target != none {
 	//         target.desc
@@ -227,18 +226,18 @@ func Example_features() {
 	// }
 	//   .names: ["look", "осмотреться"]
 	//
-	// player (parents: room)
+	// player: @room
 	//   .inventory: {}
 	//
-	// room (parents: none)
+	// room:
 	//   .desc: "A bare room."
 	//   .level: 3
 	//   .name: "Room"
 	//
-	// shelf (parents: item)
+	// shelf: @item
 	//   .holds: [@book]
 	//
-	// silverKey (parents: item)
+	// silverKey: @item
 	//   .adj: "серебрянный"
 	//   .adj_rod: "серебрянного"
 	//   .full_rod: "render_name(silverKey, silverKey.name_format, \"rod\")"
@@ -250,7 +249,7 @@ func Example_features() {
 	//   .name_tv: "ключом"
 	//   .name_vin: "ключ"
 	//
-	// verb (parents: none)
+	// verb:
 	//   .action: cmd => "unimplemented"
 	//   .names: []
 	//

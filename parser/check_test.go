@@ -1,0 +1,188 @@
+package parser
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gremour/grife/model"
+)
+
+// checkOk parses and statically checks src and requires that it is valid.
+func checkOk(t *testing.T, src string, lazy bool) *model.Program {
+	t.Helper()
+	prog, err := ParseProgram(src, model.Pos{File: "check.grife", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram(%q) error: %v", src, err)
+	}
+	if err := CheckProgram(prog, lazy); err != nil {
+		t.Fatalf("CheckProgram(%q) unexpected error: %v", src, err)
+	}
+	return prog
+}
+
+// checkErr parses src and requires the static check to fail; the message must
+// contain substr.
+func checkErr(t *testing.T, src string, lazy bool, substr string) {
+	t.Helper()
+	prog, err := ParseProgram(src, model.Pos{File: "check.grife", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram(%q) error: %v", src, err)
+	}
+	cerr := CheckProgram(prog, lazy)
+	if cerr == nil {
+		t.Fatalf("CheckProgram(%q): expected error containing %q, got none", src, substr)
+	}
+	if !strings.Contains(cerr.Error(), substr) {
+		t.Fatalf("CheckProgram(%q) error = %q, want it to contain %q", src, cerr.Error(), substr)
+	}
+}
+
+func TestStaticMixedArithmetic(t *testing.T) {
+	checkErr(t, `4 / 5.0`, false, "mixed arithmetic")
+	checkErr(t, `4 + 5.0`, false, "mixed arithmetic")
+	checkErr(t, `2 * 3.5`, false, "mixed arithmetic")
+}
+
+func TestStaticModIntOnly(t *testing.T) {
+	checkErr(t, `7.5 % 2`, false, "int")
+	checkOk(t, `7 % 2`, false)
+}
+
+func TestStaticMixedComparison(t *testing.T) {
+	checkErr(t, `4 < 4.5`, false, "mixed comparison")
+	checkErr(t, `4 == 4.0`, false, "cannot compare")
+	checkOk(t, `float(4) == 4.0`, false)
+}
+
+func TestStaticHeterogeneousArray(t *testing.T) {
+	checkErr(t, `[1, "two"]`, false, "heterogeneous array")
+	checkOk(t, `[1, 2, 3]`, false)
+	checkOk(t, `[1, none, 3]`, false)
+}
+
+func TestStaticAppendTypeMismatch(t *testing.T) {
+	checkErr(t, `[1, 2].append("x")`, false, "store a string in a int[]")
+	checkOk(t, `[1, 2].append(3)`, false)
+	checkErr(t, `[1, 2] + ["a"]`, false, "concat")
+}
+
+func TestStaticLocalTypeFixed(t *testing.T) {
+	// Redeclaring a local in the same scope is a parse error.
+	checkErr(t, "x: 1\nx: 2", false, "already declared")
+	// Assigning a value of a different known type is an error.
+	checkErr(t, "x: 1\nx = \"s\"", false, "cannot assign")
+	checkOk(t, "x: 1\nx = 2", false)
+}
+
+func TestStaticLazyMutationForbidden(t *testing.T) {
+	// Inside a lazy template snippet, `.field:` writes to the object => error.
+	checkErr(t, `.note = "yes"`, true, "lazy template")
+	checkErr(t, `.note: "yes"`, true, "lazy template")
+	checkErr(t, `if x { .note = "yes" }`, true, "lazy template")
+	checkErr(t, `kitchen.note = "yes"`, true, "lazy template")
+	// The same code is fine inside an explicit `=>` function body.
+	checkOk(t, `.note = "yes"`, false)
+	checkOk(t, `.note: "yes"`, false)
+	checkOk(t, `if x { .note = "yes" }`, false)
+	// A plain local declaration is not an object mutation: allowed anywhere.
+	checkOk(t, "a: 1", true)
+}
+
+func TestStaticForInVariable(t *testing.T) {
+	// `for p in [1,2,3]` makes p an int; arithmetic stays int.
+	checkOk(t, "for p in [1, 2, 3] {\n    s = s + p\n}", false)
+	// `for i in 10` makes i an int; assigning a string to it is a type error.
+	checkErr(t, "for i in 10 {\n    i = \"s\"\n}", false, "cannot assign")
+}
+
+func TestStaticValidSnippets(t *testing.T) {
+	for _, src := range []string{
+		`.knives + .forks`,
+		`float(7) / float(2)`,
+		`7 / 2`,
+		`2 + 3 * 4`,
+		`"a" + "b"`,
+		`.tags + ["bright"]`,
+		`if count == 1 { return "one" }`,
+		`for k in kitchen.stock { sum = sum + kitchen.stock[k] }`,
+		`str(count) + " items"`,
+		`not done`,
+		`x > 0 or y > 0`,
+		`[1, 2, 3][1:2]`,
+		`a[1]`,
+	} {
+		checkOk(t, src, false)
+	}
+}
+
+// TestFinalizeFillsASTs ensures the code layer pass actually runs when a whole
+// file is parsed: snippets and `=>` bodies get their ASTs and are statically
+// checked, so a bad snippet fails AddFile/Finalize.
+func TestFinalizeFillsASTs(t *testing.T) {
+	p := New()
+	err := p.AddFile("game.grife", []byte(
+		"room:\n"+
+			".n: @cellar\n"+
+			".desc: you see { .knives + .forks } knives.\n"+
+			"cellar: room\n"+
+			"knives: room\n"+
+			"forks: room\n"+
+			".sum: { a: 1\n    b: 2\n    a + b }\n"+
+			"nav: room\n"+
+			"arc: args => { arg1 + arg2 }\n"))
+	if err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	s, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	room := s.Get("room")
+	tmpl, ok := room.Fields["desc"]
+	if !ok || tmpl.Kind != model.KindTemplate {
+		t.Fatalf("desc should be a template")
+	}
+	// The snippet inside `{ .knives + .forks }` must have a filled AST.
+	var snippetAst *model.Program
+	for _, part := range tmpl.Parts {
+		if part.Block != nil {
+			snippetAst = part.Block.Ast
+		}
+	}
+	if snippetAst == nil {
+		t.Fatalf("snippet .Ast should be filled after Finalize")
+	}
+	// A template snippet is lazy: `.sum` is a plain block, not a function.
+	if sum, ok := room.Fields["sum"]; ok && sum.Kind == model.KindTemplate {
+		for _, part := range sum.Parts {
+			if part.Block != nil && part.Block.Ast == nil {
+				t.Fatalf("multiline snippet .sum .Ast should be filled")
+			}
+		}
+	}
+	// An explicit `=>` function body gets a filled BodyAst.
+	if v, ok := s.Functions()["arc"]; ok {
+		if v.Fn.BodyAst == nil {
+			t.Fatalf("function arc .BodyAst should be filled after Finalize")
+		}
+	}
+}
+
+// TestFinalizeStaticError ensures a statically-bad snippet is rejected when the
+// whole file is parsed through Finalize.
+func TestFinalizeStaticError(t *testing.T) {
+	p := New()
+	if err := p.AddFile("game.grife", []byte(
+		"room:\n"+
+			".bad: { 4 / 5.0 }\n")); err != nil {
+		t.Fatalf("AddFile should not error at the data layer: %v", err)
+	}
+	_, err := p.Finalize()
+	if err == nil {
+		t.Fatalf("Finalize should reject mixed arithmetic inside a snippet")
+	}
+	if !strings.Contains(err.Error(), "mixed arithmetic") {
+		t.Fatalf("Finalize error = %q, want it to mention mixed arithmetic", err.Error())
+	}
+}

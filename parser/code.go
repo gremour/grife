@@ -1,0 +1,1124 @@
+// Code-layer parsing.
+//
+// The data-layer parser (see parser.go) gathers `.grife` files into a State,
+// recording `{ ... }` snippets and `=>` functions as raw text. This file is the
+// second pass that turns that raw code text into an AST suitable for the
+// interpreter. It is deliberately separate: parsing data and parsing code are
+// two distinct jobs, and the code layer owns the only real expression grammar
+// in the language (precedence, calls, indexing, ...).
+//
+// The grammar follows architecture.md: hand-written recursive descent for
+// statements and Pratt parsing for expression precedence. String literals are
+// tokenised atomically (including their C-style escapes) so braces inside
+// quoted strings never confuse the surrounding block or statement parsing.
+package parser
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/gremour/grife/model"
+)
+
+// tokenKind enumerates lexical tokens produced by the code-layer lexer.
+type tokenKind uint8
+
+const (
+	tokEOF tokenKind = iota
+	tokNewline
+	tokIdent
+	tokNumber
+	tokString
+	tokField // `.name`
+	tokDot   // `.`
+	tokLBrace
+	tokRBrace
+	tokLParen
+	tokRParen
+	tokLBracket
+	tokRBracket
+	tokComma
+	tokColon // `:` declaration
+	tokAssign
+	tokPlus
+	tokMinus
+	tokStar
+	tokSlash
+	tokPercent
+	tokEq       // ==
+	tokNeq      // !=
+	tokLt       // <
+	tokGt       // >
+	tokLe       // <=
+	tokGe       // >=
+	tokQuestion // ?
+	tokAnd      // and (word)
+	tokOr       // or (word)
+	tokNot      // not (word)
+	tokTrue     // true
+	tokFalse    // false
+	tokNone     // none
+	tokIn       // in (used by `for x in seq`)
+	tokIf
+	tokElse
+	tokFor
+	tokBreak
+	tokContinue
+	tokReturn
+)
+
+// token is one lexed element of a code fragment.
+type token struct {
+	kind tokenKind
+	text string
+	pos  model.Pos
+}
+
+// codeLexer turns a code fragment's text into a slice of tokens, stopping at
+// the first lexical error.
+type codeLexer struct {
+	src   string
+	pos   model.Pos
+	i     int
+	toks  []token
+	start model.Pos // position of the token currently being scanned
+	depth int       // nesting depth of `{ ( [`; newlines on depth 0 separate statements
+}
+
+// ParseProgram parses a code fragment `text` into a Program. text is the block
+// interior (the text between the outer `{` and `}` of a snippet or function
+// body). pos is the position of text's first byte; each token's column is
+// derived from it. On a syntactic problem it returns a *ParseError.
+func ParseProgram(text string, pos model.Pos) (*model.Program, error) {
+	var lx codeLexer
+	lx.init(text, pos)
+	if err := lx.scan(); err != nil {
+		return nil, err
+	}
+
+	p := codeParser{toks: lx.toks}
+	body, err := p.parseBlock(endTokNone, false)
+	if err != nil {
+		return nil, err
+	}
+	if p.cur().kind != tokEOF {
+		return nil, parseErrorf(p.cur().pos, "unexpected token %q", p.cur().text)
+	}
+	return &model.Program{Body: body}, nil
+}
+
+func (lx *codeLexer) init(src string, pos model.Pos) {
+	lx.src = src
+	lx.pos = pos
+}
+
+// peek returns the current char, or 0 at EOF.
+func (lx *codeLexer) peek() byte {
+	if lx.i >= len(lx.src) {
+		return 0
+	}
+	return lx.src[lx.i]
+}
+
+// peekAt returns the char at offset n ahead, or 0.
+func (lx *codeLexer) peekAt(n int) byte {
+	j := lx.i + n
+	if j >= len(lx.src) {
+		return 0
+	}
+	return lx.src[j]
+}
+
+func (lx *codeLexer) emit(k tokenKind, text string) {
+	lx.toks = append(lx.toks, token{kind: k, text: text, pos: lx.start})
+}
+
+// scan lexes the whole buffer into lx.toks, stopping early on error.
+func (lx *codeLexer) scan() error {
+	for {
+		lx.skipSpace()
+		c := lx.peek()
+		if c == 0 {
+			lx.toks = append(lx.toks, token{kind: tokEOF, pos: lx.pos})
+			return nil
+		}
+		if c == '\n' && lx.depth == 0 {
+			lx.start = lx.pos
+			lx.advance()
+			lx.toks = append(lx.toks, token{kind: tokNewline, text: "\n", pos: lx.start})
+			continue
+		}
+		if c == '#' {
+			// A `#` comment runs to the end of the line. The trailing newline is
+			// left for the token loop to emit as a statement separator (or to be
+			// skipped as whitespace inside brackets).
+			for lx.peek() != 0 && lx.peek() != '\n' {
+				lx.advance()
+			}
+			continue
+		}
+		lx.start = lx.pos
+		if err := lx.scanOne(); err != nil {
+			return err
+		}
+	}
+}
+
+func (lx *codeLexer) skipSpace() {
+	for {
+		c := lx.peek()
+		if c == ' ' || c == '\t' || c == '\r' || (c == '\n' && lx.depth > 0) {
+			lx.advance()
+		} else {
+			return
+		}
+	}
+}
+
+// advance consumes one byte, advancing the position bookkeeping.
+func (lx *codeLexer) advance() {
+	if lx.i >= len(lx.src) {
+		return
+	}
+	if lx.src[lx.i] == '\n' {
+		lx.pos.Line++
+		lx.pos.Col = 1
+	} else {
+		lx.pos.Col++
+	}
+	lx.i++
+}
+
+func (lx *codeLexer) scanOne() error {
+	c := lx.peek()
+	switch c {
+	case '{':
+		lx.advance()
+		lx.depth++
+		lx.emit(tokLBrace, "{")
+	case '}':
+		lx.advance()
+		if lx.depth > 0 {
+			lx.depth--
+		}
+		lx.emit(tokRBrace, "}")
+	case '(':
+		lx.advance()
+		lx.depth++
+		lx.emit(tokLParen, "(")
+	case ')':
+		lx.advance()
+		if lx.depth > 0 {
+			lx.depth--
+		}
+		lx.emit(tokRParen, ")")
+	case '[':
+		lx.advance()
+		lx.depth++
+		lx.emit(tokLBracket, "[")
+	case ']':
+		lx.advance()
+		if lx.depth > 0 {
+			lx.depth--
+		}
+		lx.emit(tokRBracket, "]")
+	case ',':
+		lx.advance()
+		lx.emit(tokComma, ",")
+	case '.':
+		return lx.scanDot()
+	case '+':
+		lx.advance()
+		lx.emit(tokPlus, "+")
+	case '-':
+		lx.advance()
+		lx.emit(tokMinus, "-")
+	case '*':
+		lx.advance()
+		lx.emit(tokStar, "*")
+	case '/':
+		lx.advance()
+		lx.emit(tokSlash, "/")
+	case '%':
+		lx.advance()
+		lx.emit(tokPercent, "%")
+	case '=':
+		return lx.scanEq()
+	case '<':
+		return lx.scanLt()
+	case '>':
+		return lx.scanGt()
+	case '?':
+		lx.advance()
+		lx.emit(tokQuestion, "?")
+	case '!':
+		return lx.scanBang()
+	case '"':
+		return lx.scanString()
+	case ':':
+		lx.advance()
+		lx.emit(tokColon, ":")
+	default:
+		if isDigit(c) {
+			return lx.scanNumber()
+		}
+		if isIdentStart(c) {
+			return lx.scanIdent()
+		}
+		return parseErrorf(lx.pos, "unexpected character %q", string(rune(c)))
+	}
+	return nil
+}
+
+func (lx *codeLexer) scanDot() error {
+	// A `.` followed by an identifier start is a field reference `.name`;
+	// otherwise it is a lone dot (which is invalid here, reported by the parser).
+	if isIdentStart(lx.peekAt(1)) {
+		lx.advance() // consume '.'
+		return lx.scanField()
+	}
+	lx.advance()
+	lx.emit(tokDot, ".")
+	return nil
+}
+
+func (lx *codeLexer) scanField() error {
+	start := lx.i
+	for isIdentPart(lx.peek()) {
+		lx.advance()
+	}
+	lx.emit(tokField, lx.src[start:lx.i])
+	return nil
+}
+
+func (lx *codeLexer) scanEq() error {
+	if lx.peekAt(1) == '=' {
+		lx.advance()
+		lx.advance()
+		lx.emit(tokEq, "==")
+		return nil
+	}
+	lx.advance()
+	lx.emit(tokAssign, "=")
+	return nil
+}
+
+func (lx *codeLexer) scanBang() error {
+	if lx.peekAt(1) == '=' {
+		lx.advance()
+		lx.advance()
+		lx.emit(tokNeq, "!=")
+		return nil
+	}
+	return parseErrorf(lx.pos, "unexpected character %q", "!")
+}
+
+func (lx *codeLexer) scanLt() error {
+	if lx.peekAt(1) == '=' {
+		lx.advance()
+		lx.advance()
+		lx.emit(tokLe, "<=")
+		return nil
+	}
+	lx.advance()
+	lx.emit(tokLt, "<")
+	return nil
+}
+
+func (lx *codeLexer) scanGt() error {
+	if lx.peekAt(1) == '=' {
+		lx.advance()
+		lx.advance()
+		lx.emit(tokGe, ">=")
+		return nil
+	}
+	lx.advance()
+	lx.emit(tokGt, ">")
+	return nil
+}
+
+// scanNumber reads an int or float literal. A leading `-` is left to the parser
+// (handled as unary minus); here we lex the unsigned digits with optional `.`
+// and exponent.
+func (lx *codeLexer) scanNumber() error {
+	start := lx.i
+	for isDigit(lx.peek()) {
+		lx.advance()
+	}
+	// Fractional part.
+	if lx.peek() == '.' && isDigit(lx.peekAt(1)) {
+		lx.advance()
+		for isDigit(lx.peek()) {
+			lx.advance()
+		}
+	}
+	// Exponent.
+	if e := lx.peek(); e == 'e' || e == 'E' {
+		if isDigit(lx.peekAt(1)) || ((lx.peekAt(1) == '+' || lx.peekAt(1) == '-') && isDigit(lx.peekAt(2))) {
+			lx.advance() // e/E
+			if p := lx.peek(); p == '+' || p == '-' {
+				lx.advance()
+			}
+			for isDigit(lx.peek()) {
+				lx.advance()
+			}
+		}
+	}
+	lx.emit(tokNumber, lx.src[start:lx.i])
+	return nil
+}
+
+// scanIdent reads an identifier or a word keyword.
+func (lx *codeLexer) scanIdent() error {
+	start := lx.i
+	for isIdentPart(lx.peek()) {
+		lx.advance()
+	}
+	text := lx.src[start:lx.i]
+	switch text {
+	case "and":
+		lx.emit(tokAnd, text)
+	case "or":
+		lx.emit(tokOr, text)
+	case "not":
+		lx.emit(tokNot, text)
+	case "true":
+		lx.emit(tokTrue, text)
+	case "false":
+		lx.emit(tokFalse, text)
+	case "none":
+		lx.emit(tokNone, text)
+	case "in":
+		lx.emit(tokIn, text)
+	case "if":
+		lx.emit(tokIf, text)
+	case "else":
+		lx.emit(tokElse, text)
+	case "for":
+		lx.emit(tokFor, text)
+	case "break":
+		lx.emit(tokBreak, text)
+	case "continue":
+		lx.emit(tokContinue, text)
+	case "return":
+		lx.emit(tokReturn, text)
+	default:
+		lx.emit(tokIdent, text)
+	}
+	return nil
+}
+
+// scanString reads a quoted string literal, processing the C-style escapes the
+// language recognises (`\\`, `\"`, `\n`, `\{`, `\}`); any other escape drops
+// the backslash. Braces inside the literal are consumed verbatim so they never
+// act as block delimiters at the code layer. An unterminated string is an
+// error.
+func (lx *codeLexer) scanString() error {
+	lx.advance() // opening quote
+	var sb strings.Builder
+	for {
+		c := lx.peek()
+		if c == 0 {
+			return parseErrorf(lx.pos, "unterminated string literal")
+		}
+		if c == '"' {
+			lx.advance()
+			break
+		}
+		if c == '\\' {
+			lx.advance()
+			e := lx.peek()
+			switch e {
+			case '\\':
+				sb.WriteByte('\\')
+				lx.advance()
+			case '"':
+				sb.WriteByte('"')
+				lx.advance()
+			case 'n':
+				sb.WriteByte('\n')
+				lx.advance()
+			case '{':
+				sb.WriteByte('{')
+				lx.advance()
+			case '}':
+				sb.WriteByte('}')
+				lx.advance()
+			default:
+				// Unrecognized escape: drop the backslash, keep the char.
+				if e != 0 {
+					sb.WriteByte(e)
+					lx.advance()
+				}
+			}
+			continue
+		}
+		sb.WriteByte(c)
+		lx.advance()
+	}
+	lx.emit(tokString, sb.String())
+	return nil
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func isIdentStart(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isIdentPart(c byte) bool {
+	return isIdentStart(c) || isDigit(c)
+}
+
+// codeParser walks the token stream with recursive descent + Pratt.
+type codeParser struct {
+	toks []token
+	i    int
+}
+
+// cur returns the current token.
+func (p *codeParser) cur() token { return p.toks[p.i] }
+
+// advance consumes and returns the current token.
+func (p *codeParser) advance() token {
+	t := p.toks[p.i]
+	if t.kind != tokEOF {
+		p.i++
+	}
+	return t
+}
+
+// expect consumes the current token, demanding it be kind k, else errors.
+func (p *codeParser) expect(k tokenKind, what string) (token, error) {
+	if p.cur().kind != k {
+		return token{}, parseErrorf(p.cur().pos, "expected %s, found %q", what, p.cur().text)
+	}
+	return p.advance(), nil
+}
+
+// sentinel for parseBlock "run to end" when there is no closing token.
+const endTokNone tokenKind = 255
+
+// parseBlock parses statements until the closing token kind close (or EOF when
+// close == endTokNone). The closing token, if matched, is consumed.
+func (p *codeParser) parseBlock(close tokenKind, _ bool) ([]model.Stmt, error) {
+	var stmts []model.Stmt
+	for {
+		// Skip blank lines between statements.
+		for p.cur().kind == tokNewline {
+			p.advance()
+		}
+		k := p.cur().kind
+		if k == tokEOF {
+			break
+		}
+		if k == close {
+			p.advance()
+			return stmts, nil
+		}
+		st, err := p.parseStmt()
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, st)
+	}
+	return stmts, nil
+}
+
+// parseStmt parses a single statement.
+func (p *codeParser) parseStmt() (model.Stmt, error) {
+	switch p.cur().kind {
+	case tokIf:
+		return p.parseIf()
+	case tokFor:
+		return p.parseFor()
+	case tokBreak:
+		t := p.advance()
+		return &model.Break{Pos: t.pos}, nil
+	case tokContinue:
+		t := p.advance()
+		return &model.Continue{Pos: t.pos}, nil
+	case tokReturn:
+		return p.parseReturn()
+	case tokLBrace:
+		// A `{ ... }` group is a block statement (delineated scope).
+		pos := p.cur().pos
+		p.advance()
+		body, err := p.parseBlock(tokRBrace, false)
+		if err != nil {
+			return nil, err
+		}
+		return &model.BlockStmt{Pos: pos, Body: body}, nil
+	}
+
+	pos := p.cur().pos
+	x, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+
+	// An assignment / declaration: the parsed expression must be a valid lvalue
+	// and be followed by `=` (mutate) or `:` (declare). Anything else is a plain
+	// expression statement.
+	switch x.(type) {
+	case *model.Ident, *model.FieldRef, *model.Select:
+		switch p.cur().kind {
+		case tokAssign, tokColon:
+			op := p.advance()
+			value, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			return &model.Assign{
+				Pos:     pos,
+				Target:  x,
+				Declare: op.kind == tokColon,
+				Value:   value,
+			}, nil
+		}
+	}
+	return &model.ExprStmt{Pos: pos, X: x}, nil
+}
+
+// parseExprStmt parses an expression used as a statement.
+func (p *codeParser) parseExprStmt() (model.Stmt, error) {
+	pos := p.cur().pos
+	x, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &model.ExprStmt{Pos: pos, X: x}, nil
+}
+
+// parseIf parses `if (cond) { ... } [else { ... }]`. The `if` token was already
+// consumed. `else` is optional; a following `else if` is folded into a nested If
+// in the else branch.
+func (p *codeParser) parseIf() (model.Stmt, error) {
+	pos := p.advance().pos // consume 'if'
+	cond, err := p.parseCondOrExpr()
+	if err != nil {
+		return nil, err
+	}
+	body, err := p.parseBracedBlock("if body")
+	if err != nil {
+		return nil, err
+	}
+	node := &model.If{Pos: pos, Cond: cond, Body: body}
+	// Optional else clause.
+	p.skipNewlinesBeforeToken()
+	if p.cur().kind == tokElse {
+		p.advance()
+		// `else if` chains: build a nested If as the else body.
+		if p.cur().kind == tokIf {
+			els, err := p.parseIf()
+			if err != nil {
+				return nil, err
+			}
+			node.Else = []model.Stmt{els}
+		} else {
+			elseBody, err := p.parseBracedBlock("else body")
+			if err != nil {
+				return nil, err
+			}
+			node.Else = elseBody
+		}
+	}
+	return node, nil
+}
+
+// parseFor parses `for x in seq { ... }` or `for cond { ... }`, based on
+// whether the token after `for` is an identifier followed by `in`, or an
+// expression / `(`. The `for` token was already consumed.
+func (p *codeParser) parseFor() (model.Stmt, error) {
+	pos := p.advance().pos // consume 'for'
+	p.skipNewlinesBeforeToken()
+
+	// Header must be `in` or `(`/expression — a `{` here would be malformed.
+	if p.cur().kind == tokLBrace {
+		return nil, parseErrorf(p.cur().pos, "expected a loop header before '{'")
+	}
+
+	// Try the `for x in seq` form: an identifier directly followed by `in`.
+	if p.cur().kind == tokIdent {
+		save := p.i
+		varName := p.advance()
+		if p.cur().kind == tokIn {
+			p.advance()
+			seq, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			body, err := p.parseBracedBlock("for body")
+			if err != nil {
+				return nil, err
+			}
+			return &model.ForIn{Pos: pos, Var: varName.text, Seq: seq, Body: body}, nil
+		}
+		p.i = save // not `x in`; rewind and parse as an expression / cond-loop
+	}
+
+	// `for cond { ... }` — the loop condition is a parenthesised or bare
+	// expression.
+	cond, err := p.parseCondOrExpr()
+	if err != nil {
+		return nil, err
+	}
+	body, err := p.parseBracedBlock("for body")
+	if err != nil {
+		return nil, err
+	}
+	return &model.ForCond{Pos: pos, Cond: cond, Body: body}, nil
+}
+
+// parseReturn parses `return [expr]`. The `return` token was already consumed.
+func (p *codeParser) parseReturn() (model.Stmt, error) {
+	pos := p.advance().pos // consume 'return'
+	// A bare `return` (next token is a block closer, newline or EOF).
+	switch p.cur().kind {
+	case tokRBrace, tokNewline, tokEOF:
+		return &model.Return{Pos: pos}, nil
+	}
+	val, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &model.Return{Pos: pos, Value: val}, nil
+}
+
+// parseCondParen parses `(expr)` after `if`/`for`, mandating the parentheses.
+func (p *codeParser) parseCondParen() (model.Expr, error) {
+	open, err := p.expect(tokLParen, "'('")
+	if err != nil {
+		return nil, err
+	}
+	_ = open
+	cond, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tokRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return cond, nil
+}
+
+// parseCondOrExpr parses the header of a `for` loop which is not of the
+// `x in seq` form: either a parenthesised condition `(cond)` or a bare
+// expression used as the loop condition.
+func (p *codeParser) parseCondOrExpr() (model.Expr, error) {
+	if p.cur().kind == tokLParen {
+		return p.parseCondParen()
+	}
+	return p.parseExpr()
+}
+
+// parseBracedBlock parses a mandatory `{ ... }` block, consuming the braces,
+// used as an if/for body (with a few statements). what labels the block in
+// diagnostics (e.g. "if body").
+func (p *codeParser) parseBracedBlock(what string) ([]model.Stmt, error) {
+	if _, err := p.expect(tokLBrace, "'{' to open the "+what); err != nil {
+		return nil, err
+	}
+	return p.parseBlock(tokRBrace, false)
+}
+
+// skipNewlinesBeforeToken consumes any newlines preceding the next token, used
+// between a statement and a following `else` on its own line.
+func (p *codeParser) skipNewlinesBeforeToken() {
+	for p.cur().kind == tokNewline {
+		p.advance()
+	}
+}
+
+// parseExpr parses a full expression (ternary being the loosest binding).
+func (p *codeParser) parseExpr() (model.Expr, error) {
+	cond, err := p.parseOr()
+	if err != nil {
+		return nil, err
+	}
+	return p.ternaryTail(cond)
+}
+
+func (p *codeParser) parseOr() (model.Expr, error) {
+	left, err := p.parseAnd()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().kind == tokOr {
+		pos := p.advance().pos
+		right, err := p.parseAnd()
+		if err != nil {
+			return nil, err
+		}
+		left = &model.Binary{Pos: pos, Op: "or", L: left, R: right}
+	}
+	return left, nil
+}
+
+func (p *codeParser) parseAnd() (model.Expr, error) {
+	left, err := p.parseNot()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().kind == tokAnd {
+		pos := p.advance().pos
+		right, err := p.parseNot()
+		if err != nil {
+			return nil, err
+		}
+		left = &model.Binary{Pos: pos, Op: "and", L: left, R: right}
+	}
+	return left, nil
+}
+
+func (p *codeParser) parseNot() (model.Expr, error) {
+	if p.cur().kind == tokNot {
+		pos := p.advance().pos
+		x, err := p.parseNot()
+		if err != nil {
+			return nil, err
+		}
+		return &model.Unary{Pos: pos, Op: "not", X: x}, nil
+	}
+	return p.parseComparison()
+}
+
+func (p *codeParser) parseComparison() (model.Expr, error) {
+	left, err := p.parseAdditive()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		var op string
+		switch p.cur().kind {
+		case tokEq:
+			op = "=="
+		case tokNeq:
+			op = "!="
+		case tokLt:
+			op = "<"
+		case tokGt:
+			op = ">"
+		case tokLe:
+			op = "<="
+		case tokGe:
+			op = ">="
+		default:
+			return left, nil
+		}
+		pos := p.advance().pos
+		right, err := p.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		left = &model.Binary{Pos: pos, Op: op, L: left, R: right}
+	}
+}
+
+func (p *codeParser) parseAdditive() (model.Expr, error) {
+	left, err := p.parseMultiplicative()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		var op string
+		switch p.cur().kind {
+		case tokPlus:
+			op = "+"
+		case tokMinus:
+			op = "-"
+		default:
+			return left, nil
+		}
+		pos := p.advance().pos
+		right, err := p.parseMultiplicative()
+		if err != nil {
+			return nil, err
+		}
+		left = &model.Binary{Pos: pos, Op: op, L: left, R: right}
+	}
+}
+
+func (p *codeParser) parseMultiplicative() (model.Expr, error) {
+	left, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		var op string
+		switch p.cur().kind {
+		case tokStar:
+			op = "*"
+		case tokSlash:
+			op = "/"
+		case tokPercent:
+			op = "%"
+		default:
+			return left, nil
+		}
+		pos := p.advance().pos
+		right, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		left = &model.Binary{Pos: pos, Op: op, L: left, R: right}
+	}
+}
+
+func (p *codeParser) parseUnary() (model.Expr, error) {
+	// Allow a newline after a binary operator (e.g. `a +\n  b`).
+	for p.cur().kind == tokNewline {
+		p.advance()
+	}
+	if p.cur().kind == tokMinus {
+		pos := p.advance().pos
+		x, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return &model.Unary{Pos: pos, Op: "-", X: x}, nil
+	}
+	return p.parsePostfix()
+}
+
+func (p *codeParser) parsePostfix() (model.Expr, error) {
+	x, err := p.parsePrimary()
+	if err != nil {
+		return nil, err
+	}
+	return p.parsePostfixTail(x)
+}
+
+func (p *codeParser) parsePostfixTail(x model.Expr) (model.Expr, error) {
+	for {
+		switch p.cur().kind {
+		case tokNewline: // a newline (depth 0) terminates an expression
+			return x, nil
+		case tokLParen: // call
+			pos := p.advance().pos
+			args, err := p.parseArgs()
+			if err != nil {
+				return nil, err
+			}
+			x = &model.Call{Pos: pos, Fn: x, Args: args}
+		case tokLBracket: // index or slice
+			pos := p.advance().pos
+			lo, hi, isSlice, err := p.parseIndex()
+			if err != nil {
+				return nil, err
+			}
+			nd := &model.Index{Pos: pos, X: x, IsSlice: isSlice}
+			if isSlice {
+				nd.Lo, nd.Hi = lo, hi
+			} else {
+				nd.Index = lo
+			}
+			x = nd
+		case tokDot: // qualified `.field` — must not be an assignment target issue
+			p.advance()
+			f, err := p.expect(tokField, "a field name after '.'")
+			if err != nil {
+				return nil, err
+			}
+			x = &model.Select{Pos: f.pos, X: x, Name: f.text}
+		case tokField: // method on receiver (e.g. `a.append`)
+			f := p.advance()
+			x = &model.Select{Pos: f.pos, X: x, Name: f.text}
+		default:
+			return x, nil
+		}
+	}
+}
+
+// parseArgs parses a parenthesised argument list (the opening '(' was consumed).
+func (p *codeParser) parseArgs() ([]model.Expr, error) {
+	var args []model.Expr
+	if p.cur().kind == tokRParen {
+		p.advance()
+		return args, nil
+	}
+	for {
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, e)
+		if p.cur().kind == tokComma {
+			p.advance()
+			continue
+		}
+		break
+	}
+	if _, err := p.expect(tokRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return args, nil
+}
+
+// parseIndex parses the contents of a `[...]` access after the opening '[' was
+// consumed. It returns (lo, hi, isSlice): lo is the index (or slice lower
+// bound), hi the slice upper bound (nil when absent), and isSlice whether the
+// access is a slice (`a[i:j]`, `a[:j]`, `a[i:]`, `a[:]`) rather than a single
+// index `a[i]`.
+func (p *codeParser) parseIndex() (lo, hi model.Expr, isSlice bool, err error) {
+	if p.cur().kind == tokColon {
+		// `[:hi]` / `[:]`
+		p.advance()
+		isSlice = true
+		if p.cur().kind == tokRBracket {
+			p.advance()
+			return nil, nil, true, nil
+		}
+		hi, err = p.parseExpr()
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if _, err = p.expect(tokRBracket, "']'"); err != nil {
+			return nil, nil, false, err
+		}
+		return nil, hi, true, nil
+	}
+	lo, err = p.parseExpr()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	switch p.cur().kind {
+	case tokColon:
+		p.advance()
+		isSlice = true
+		if p.cur().kind == tokRBracket {
+			p.advance()
+			return lo, nil, true, nil
+		}
+		hi, err = p.parseExpr()
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if _, err = p.expect(tokRBracket, "']'"); err != nil {
+			return nil, nil, false, err
+		}
+		return lo, hi, true, nil
+	case tokRBracket:
+		p.advance()
+		return lo, nil, false, nil
+	default:
+		return nil, nil, false, parseErrorf(p.cur().pos, "expected ']'")
+	}
+}
+
+// parsePrimary parses an atomic expression.
+func (p *codeParser) parsePrimary() (model.Expr, error) {
+	// Leading newlines are only significant at statement level (the statement
+	// loop consumes them); here they may appear after `(`/`,`/an operator, where
+	// they are insignificant whitespace.
+	for p.cur().kind == tokNewline {
+		p.advance()
+	}
+	t := p.cur()
+	switch t.kind {
+	case tokNumber:
+		p.advance()
+		return numberLit(t)
+	case tokString:
+		p.advance()
+		return &model.StrLit{Pos: t.pos, Val: t.text}, nil
+	case tokTrue:
+		p.advance()
+		return &model.BoolLit{Pos: t.pos, Val: true}, nil
+	case tokFalse:
+		p.advance()
+		return &model.BoolLit{Pos: t.pos, Val: false}, nil
+	case tokNone:
+		p.advance()
+		return &model.NoneLit{Pos: t.pos}, nil
+	case tokIdent:
+		p.advance()
+		return &model.Ident{Pos: t.pos, Name: t.text}, nil
+	case tokField:
+		p.advance()
+		return &model.FieldRef{Pos: t.pos, Name: t.text}, nil
+	case tokIf, tokElse, tokFor, tokIn, tokBreak, tokContinue, tokReturn:
+		return nil, parseErrorf(t.pos, "unexpected keyword %q in expression", t.text)
+	case tokLBracket: // array literal `[e1, e2, ...]`
+		p.advance()
+		return p.parseArrayLit(t.pos)
+	case tokLParen:
+		p.advance()
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(tokRParen, "')'"); err != nil {
+			return nil, err
+		}
+		return e, nil
+	default:
+		return nil, parseErrorf(t.pos, "unexpected token %q in expression", t.text)
+	}
+}
+
+// ternaryTail applies the `cond ? a : b` operator, which binds loosest, when a
+// `?` follows the current expression.
+func (p *codeParser) ternaryTail(cond model.Expr) (model.Expr, error) {
+	if p.cur().kind == tokNewline {
+		return cond, nil
+	}
+	if p.cur().kind != tokQuestion {
+		return cond, nil
+	}
+	pos := p.advance().pos
+	a, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(tokColon, "':' for the ternary's else branch"); err != nil {
+		return nil, err
+	}
+	b, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &model.Ternary{Pos: pos, Cond: cond, A: a, B: b}, nil
+}
+
+// parseArrayLit parses an array literal `[...]` whose opening '[' was consumed.
+func (p *codeParser) parseArrayLit(pos model.Pos) (model.Expr, error) {
+	var elems []model.Expr
+	if p.cur().kind == tokRBracket {
+		p.advance()
+		return &model.ArrayLit{Pos: pos, Elems: elems}, nil
+	}
+	for {
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		elems = append(elems, e)
+		if p.cur().kind == tokComma {
+			p.advance()
+			continue
+		}
+		break
+	}
+	if _, err := p.expect(tokRBracket, "']'"); err != nil {
+		return nil, err
+	}
+	return &model.ArrayLit{Pos: pos, Elems: elems}, nil
+}
+
+// numberLit converts a number token's text into an IntLit or FloatLit.
+func numberLit(t token) (model.Expr, error) {
+	text := t.text
+	if strings.ContainsAny(text, ".eE") {
+		f, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return nil, parseErrorf(t.pos, "invalid float literal %q", text)
+		}
+		return &model.FloatLit{Pos: t.pos, Val: f}, nil
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return nil, parseErrorf(t.pos, "invalid integer literal %q", text)
+	}
+	return &model.IntLit{Pos: t.pos, Val: n}, nil
+}

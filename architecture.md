@@ -506,6 +506,46 @@ The engine is split into distinct components along a pipeline:
   whether it writes to the active object context (a dictionary field) or to a
   code-local variable. Reading uses the same context that `.` resolves to.
 
+### Code layer: the parser/interpreter boundary for errors
+
+Building a snippet / `=>` body into an AST (`ParseProgram`, which fills
+`Snippet.Ast` / `Function.BodyAst`) happens in the **parser**, alongside the
+declarative layer. The question "is this a parse error or a runtime error?" for
+code is answered by the *hybrid strictness* rule of §2 and §6 applied verbatim:
+**static checks run where the referenced name/type is statically known, dynamic
+checks run where it is only known at runtime.** Concretely, the parser reports as
+errors only what it can prove from the AST alone:
+
+- **Always static (parse-time) — the parser checks these when building the AST:**
+  - Malformed structure: unbalanced brackets/parens, garbage after an
+    expression, an expression that does not start a statement, an unexpected
+    keyword in an expression, an unterminated string literal.
+  - A statement that is not a valid control-flow or expression statement (an
+    `if` without a body block, a stray `else`, a malformed `for` header, and so
+    on).
+  - A declaration/assignment whose target is not an lvalue (an `Ident`, a
+    `FieldRef`, or a `Select`).
+- **Static where the type is known** (operands are literals / locally-inferred
+  bindings, per §2 hybrid strictness): mixed-type arithmetic in a binary op
+  (`4 / 5.0`), `%` with a non-int operand, a mixed-type comparison (`4 < 4.5`),
+  and an array literal / `a+b` / `a.append(x)` whose elements are provably
+  heterogeneous. These mirror the declarative layer's static typing and are
+  parse-time errors.
+- **Runtime (interpreter) — never a parse error, always deferred:**
+  - Anything reached by *string-named* or *computed* access and therefore not
+    statically resolvable: `get`, `set`, `contains`, `obj[expr]` (index-access
+    sugar over `get`), and any builtin/method name that only resolves at runtime.
+  - Index out-of-range, a `none` dereference, an unknown object/dictionary key
+    at read time (creating a field vs. updating an existing one is decided at
+    runtime, see §6), non-numeric arithmetic on values whose type is unknown at
+    parse time, and out-of-range slicing.
+
+Because snippets are lazily evaluated at field-read time, an AST that *parses*
+cleanly may still *fail* at runtime; a runtime error therefore carries the
+snippet path (`kitchen.desc` -> `table.items[3]`), as required by "Interpreter:
+two kinds of errors" below. The parser's job is to catch the static subset early,
+not to fully type-check code ahead of execution.
+
 ### Debug built-in
 
 - `debug(string)` — a built-in that emits a message to wherever its concrete
