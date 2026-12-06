@@ -1,0 +1,3 @@
+room:
+.name: "Default room
+# Error: unterminated string (it CAN be multiline, but there's no matching " in file at all)

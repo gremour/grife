@@ -27,6 +27,8 @@ Data and code are separate but bound: code addresses the same object dictionarie
   declaration time. There are no explicit type identifiers in the language.
   Inferences at parse time:
   - an unquoted numeric literal → a number: `4` is **int**, `4.0` is **float**;
+    a leading unary minus gives a negative literal: `-4` is **int**, `-4.0` is
+    **float**;
   - an unquoted `true` / `false` → boolean;
   - a quoted literal → string (quotes force a string even from a numeric
     literal, `"3"`);
@@ -189,7 +191,12 @@ Data and code are separate but bound: code addresses the same object dictionarie
 - The backslash `\` provides C-style escaping inside strings. An escaped
   `\{` is a literal brace, **not** the start of a snippet, so you can write text
   that contains a real `{`. For example `"Hello \{ not \}"` renders as
-  `Hello { not }`. Unrecognized escapes are preserved verbatim.
+  `Hello { not }`.
+- **Recognized escapes** are: `\\` (backslash), `\"` (quote), `\n` (newline), and
+  `\{` / `\}` (literal braces). The set may grow later.
+- **An unrecognized escape drops the backslash**: `\x` renders as `x`. Combined,
+  this gives clean newline handling (write a real `\n` for a hard line break) and
+  a way to include literal braces without starting a snippet.
 
 ### Nested strings within snippets
 
@@ -222,6 +229,7 @@ Data and code are separate but bound: code addresses the same object dictionarie
 - `{ }` is the base scope. Nested scopes may appear inside it:
   - `if (condition) { ... } else { ... }`;
   - `for x in y { ... }`;
+  - `for condition { ... }`;
   - groups of commands.
 - `for x in y` iterates with a single loop variable `x`:
   - `y` an **array** — `x` takes each element;
@@ -229,6 +237,10 @@ Data and code are separate but bound: code addresses the same object dictionarie
     syntax `y[x]` inside the loop;
   - `y` an **integer** — `x` runs from `0` to `y - 1` (e.g. `for x in 10 { ... }`
     repeats the body ten times with `x` = 0..9).
+- **`for condition { ... }` is the condition-controlled loop** (there is no
+  separate `while`). The condition is evaluated first; if it is true the body
+  runs, then the condition is re-checked — classic "while" semantics with the
+  `for` keyword: `for x < 10 { ... }`.
 - If an index is needed, declare a local counter manually and increment it in the
   loop body. There is deliberately no two-variable `for i, x in y` form: for
   dictionaries the value type would vary between iterations, complicating the
@@ -249,15 +261,17 @@ Data and code are separate but bound: code addresses the same object dictionarie
 
 ### Booleans, comparisons, and logical operators
 
-- A condition (`if`, `while`) accepts **only `bool`** — there is no truthiness.
-  A non-empty string or a non-zero number is not "truthy" by itself; use explicit
-  comparisons.
+- A condition (in `if`, or a `for condition` loop) accepts **only `bool`** — there
+  is no truthiness. A non-empty string or a non-zero number is not "truthy" by
+  itself; use explicit comparisons.
 - Comparison operators: `<`, `>`, `<=`, `>=`, `==`, `!=`. They compare numbers,
   strings, and booleans by value.
 - `==`/`!=` on dictionaries and arrays is **by reference**: two values are equal
   only if they are the same object/array (e.g. `clone(a) == a` is false). For deep
   comparison use the built-in `deepEquals(a, b)`.
-- Logical operators: `and`, `or`, `not`.
+- Logical operators: **only** `and`, `or`, `not` (word forms). The symbolic `&&`
+  and `||` are **not** part of the language — the word forms are friendlier to
+  authors without a programming background.
 - **Operator precedence**, from tightest to loosest:
   1. arithmetic / unary minus (`+ - * / %`, `-x`);
   2. comparisons (`< > <= >= == !=`);
@@ -301,9 +315,11 @@ object-dictionary field.
 - The body may be short (`=> a + b`) or block-style (`{ ... }` for multiline).
 - A function is a lazy value: parsed at load time, evaluated on call.
 - Calling a function creates an environment containing only its parameters.
-- **Closures are not implemented for now.** The decision is deferred: when needed
-  they are added as a small local change (the call environment gets a reference to
-  the declaration environment), without breaking the rest of the design.
+- **Closures are not implemented** and are out of scope: a function ignores the
+  scope where it was declared and sees only its own parameters (plus the global
+  surface). This keeps semantics simple and avoids implicit captures.
+- Note on `questions.md`: closures were once "deferred", but the decision is now
+  firm — they are simply **not planned**.
 
 ---
 
@@ -384,7 +400,9 @@ object-dictionary field.
 
 - Snippets are not evaluated at load time and are not stored as raw text.
 - They are stored as **snippet objects** (parsed AST + base-object binding +
-  position for diagnostics).
+  a source position for diagnostics). The full mapping back to the source text is
+  part of the state's **optional debug info** (see section 11) and can be dropped
+  for release builds.
 - A single string field may contain several snippets — addressed by index
   (for example, in the service key `__code.kitchen.desc[0]`).
 - A service field of the root object/state is used to keep unevaluated code
@@ -401,10 +419,25 @@ object-dictionary field.
   semantics. Off-the-shelf AST libraries do not fit.
 - The only place with real precedence logic is snippet expressions:
   arithmetic `+ - * / %`, indexing `[]`, calls `()`, binary comparisons, and
-  logic `&& ||`.
+  logic `and or not`.
 - The interpreter is tree-walking, with an environment stack and lazy evaluation.
-- Error diagnostics carry a position (source line) and the snippet path
-  (`kitchen.desc`) to point at the source within a large grife file.
+- Error diagnostics carry a position (source file + line + column) and the
+  snippet path (`kitchen.desc`) to point at the source within a large grife file.
+- **Parse errors are printed Rust-style.** A message is followed by the offending
+  source line and, beneath it, a blank line of `^` characters covering the token
+  or identifier that caused the error. The **file name**, **line** and **column**
+  are shown so the error can be located across multiple `.grife` files:
+
+  ```
+  error: unterminated string literal
+    --> examples/kitchen.grife:9:15
+    9 | kitchen.desc: "A cosy room
+      |               ^^^^^^^^^^^^^
+  ```
+
+  The caret run spans exactly the offending token, and the margin shows the file
+  name plus `line:column`. Position data is recorded in the AST so this can be
+  reproduced from any saved state that kept it.
 
 ---
 
@@ -417,7 +450,12 @@ The engine is split into distinct components along a pipeline:
    game state. The resulting state must be printable in a human-readable form.
 2. **State (runtime)** — the game memory: object dictionaries plus pre-parsed
    snippets (kept alongside the data via `__code`). Exposes a public API for
-   reading and inspecting objects.
+   reading and inspecting objects. The state also carries **optional debug
+   information**: the list of source files with their contents, and, for each
+   snippet, a mapping back to its source text (a position into the source file).
+   This debug data lets runtime errors point at the exact source; it is only
+   needed for development and can be omitted from a release build (see
+   "Runtime error traces" below).
 3. **Interpreter** — takes the whole state and a code fragment, returns the
    execution result plus all side effects (state modifications). Code is
    pre-parsed and kept in memory as AST structures.
@@ -447,12 +485,23 @@ The engine is split into distinct components along a pipeline:
 ### Interpreter: two kinds of errors, and side effects
 
 - **Parse errors (AST construction)** — static; report `file:line:col`, the raw
-  source line, and the cause. The state is still being built at this stage.
+  source line, and the cause, printed Rust-style with a `^^^^^^` caret run under
+  the offending token and the **file name** + `line:column` in the margin (see
+  section 10). The state is still being built at this stage.
 - **Runtime errors** (index out of range, unknown name, non-numeric arithmetic,
   etc.) — dynamic; arise during lazy evaluation at field-read time. Because of
   laziness, a snippet may parse correctly yet fail at runtime, so a runtime error
   must carry a **trace**: which snippet (`kitchen.desc`) and through which path
   (`table.items[3]`) the failure was reached.
+- The snippet trace carries the snippet's position in its source file (recorded
+  when the snippet is parsed), so a runtime error can be printed with the same
+  caret-under-token style as parse errors — pointing at the exact expression that
+  failed. This relies on the **debug info** carried in the state (source-file
+  list + snippet→source mapping). It is optional: a **release build of a game can
+  omit this debug info**, trading precise runtime error locations for a smaller
+  serialized state. When the info is absent, runtime errors still report the
+  snippet path (`kitchen.desc` -> `table.items[3]`), just without a source
+  excerpt.
 - **Side effects** need an explicit target: a mutating assignment must decide
   whether it writes to the active object context (a dictionary field) or to a
   code-local variable. Reading uses the same context that `.` resolves to.
@@ -530,19 +579,66 @@ the executor handles text input and hands `action` ready-made arguments.
   дверь" is invalid but may be corrected by the executor, reporting how the command
   was understood.
 
-### Morphology (Russian cases)
+### Morphology (grammatical cases) — flexibly implemented in grife
 
-- An object has a `name` by which the user addresses it. To support grammatical
-  cases, the object may also provide the fields `name_im`, `name_rod`, `name_dat`,
-  `name_vin`, `name_tv`, `name_pr` — the word's forms for nominative, genitive,
-  dative, accusative, instrumental, and prepositional cases.
-- The **grife script chooses** which case form of an object to render depending on
-  the sentence it appears in.
+- An object has a `name` by which the user addresses it. The **`name` itself is in
+  the nominative case** — there is **no `name_im` field**; `name` *is* the
+  nominative. To support the other grammatical cases, each declinable word may
+  provide its case forms as ordinary fields using a `_case` suffix. The case
+  abbreviations are `rod` (genitive), `dat` (dative), `vin` (accusative),
+  `tv` (instrumental), `pr` (prepositional):
+  `name` → `name_rod, name_dat, name_vin, name_tv, name_pr`.
+- **Adjectives follow the same scheme.** A noun may also carry `adj` and its case
+  forms `adj_rod … adj_pr` (again, `adj` is the nominative, no `adj_im`), and —
+  because the number of modifiers is not fixed — as many numbered adjective slots
+  as needed: `adj1, adj1_rod … adj1_pr`, `adj2, adj2_rod …`, and so on.
+- **`name_format` declares the word order of the full name.** It is a plain string
+  listing the field names of the words involved, in the order they should appear,
+  separated by spaces — `name adj adj1`. **Deliberately not `{...}`, so the
+  template is not confused with a lazy `{ ... }` snippet.** `name` is the noun,
+  `adj` the first adjective, `adj1` the second, and so on, and each token is simply
+  the name of the corresponding field. For example `".name_format: adj name"` prints
+  "серебрянный ключ", while `".name_format: name adj1"` prints "ключ чистого
+  золота".
+
+  ```grife
+  silverKey: item
+  .name: ключ                # name is the nominative; no name_im
+  .name_rod: ключа
+  .name_vin: ключ
+  .name_dat: ключу
+  .name_tv: ключом
+  .name_pr: ключе
+  .adj: серебрянный
+  .adj_rod: серебрянного
+  ...
+  .name_format: "adj name"
+  ```
+
+- **`render_name(obj, format, case)` is the built-in that renders** the full name:
+  it takes the object, a `name_format` template, and the desired case (e.g. `rod`),
+  and substitutes each field name in the template with that word's **case form** —
+  for the `rod` case, `name` → `name_rod`, `adj` → `adj_rod`, `adj1` → `adj1_rod`,
+  and so on. So "Здесь нет серебрянного ключа" is produced directly as
+  `render_name(silverKey, silverKey.name_format, "rod")`.
+  A plain string can of course be assembled manually too, e.g.
+  `"Здесь нет {.adj_rod} {.name_rod}"`.
+- The **grife script chooses** which case form to render depending on the sentence.
 - The **executor** looks up an object mentioned by the user not only via `name` but
   also via the `name_*` forms, so the user can address an object in any case.
-- Auto-generation of missing case forms (per Russian grammar) is handled in Go,
-  not grife (the rules are too complex for the mini language) — as a built-in
-  morphology helper (e.g. `decline_ru`) or by the executor itself.
+- **Russian case generation is kept in the engine as a single Go built-in**:
+  `decline_ru(word)` produces the case forms. It stays in Go because full Russian
+  morphology is far too complex to reimplement in the mini language, and a
+  hand-behaved Go function is the only sane way to get it right. **Everything
+  around it is implemented in stdlib grife**, so that an author can override the
+  scheme and, say, support another language on top of the same `render_name`
+  mechanism.
+- **A post-parse hook fills in missing forms.** The `decline_ru` built-in is used
+  by a **post-parse pass over the sources**: after all objects are parsed, a grife
+  hook runs across the objects and populates the missing `*_rod…*_pr` case fields
+  of nouns and adjectives (only where the author did not define them explicitly),
+  and resolves/validates `name_format`. This keeps the authored file concise
+  while still letting the author override any specific form.
 
 ### Conventions between the executor and the grife script
 
@@ -640,23 +736,24 @@ the executor handles text input and hands `action` ready-made arguments.
 |-------|----------|
 | Types | static, inferred from value at declaration; `int` (`4`) and `float` (`4.0`) as separate Go-backed types; `bool` (`true`/`false`); `none` compatible with any type (type preserved); homogeneous arrays (rejected otherwise); string quotes optional in the declarative layer (YAML-like), mandatory in the code layer |
 | Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
-| Logic | only `bool` in conditions (no truthiness); comparisons `== != < > <= >=`; logical `and`/`or`/`not`; ternary `cond ? a : b` (lowest precedence); `==`/`!=` by reference for arrays/dicts |
+| Logic | only `bool` in conditions (no truthiness); comparisons `== != < > <= >=`; logical `and`/`or`/`not` (word forms only — no `&&`/`||`); ternary `cond ? a : b` (lowest precedence); `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
-| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; backslash escaping (`\{` = literal brace) |
+| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; escapes `\\` `\"` `\n` `\{` `\}`; unrecognized escape `\x` → `x` |
+| Morphology | declinable words carry `_case` forms (`rod/dat/vin/tv/pr`); `name` is the nominative (no `name_im`); adjectives `adj` + numbered `adj1/adj2/…`; `name_format` is a plain space-separated string of field names (`name adj adj1`) fixing the word order — deliberately not `{...}` snippets. Render via the built-in `render_name(obj, format, case)` which substitutes each field's case form (`name`→`name_rod`, `adj`→`adj_rod`, …). Russian generation stays in the engine as the Go built-in `decline_ru`; the surrounding scheme (filling missing forms) is stdlib grife, run by a post-parse hook over the sources. Authors can override any form or support another language |
 | Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy |
 | Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multiline string folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
 | Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
-| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1; index via a manual counter, no two-var form), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
-| Functions | `=>` is a separator; no closures (deferred); short or block body; `return` optional — result is the last evaluated expression, or the last assigned value if the trailing statement is an assignment (meaningful for object fields, pointless for locals) |
+| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
+| Functions | `=>` is a separator; **no closures** (a function sees only its parameters + the global surface; out of scope); short or block body; `return` optional — result is the last evaluated expression, or the last assigned value if the trailing statement is an assignment (meaningful for object fields, pointless for locals) |
 | Object dictionaries | one type (no separate map); reflection via `get`/`set`/`keys`/`contains` + index syntax `obj["k"]`; empty dictionary value via the `object` keyword |
 | State mutation | lazy snippets are read-only; explicit `=>` functions (verbs) may mutate the state |
 | Built-in namespace | shadowing + surgical escape via `builtin.*`; no `_`-prefix |
 | Cross-layer visibility | built-ins callable only inside snippets; data layer holds only data; `clone`/`len`/`sum` available in the code layer |
-| Parser/AST | hand-written recursive descent + Pratt; custom AST |
-| Snippet storage | snippet objects next to data (via `__code`) |
-| Errors | parse (static, `file:line:col + source line + cause`) and runtime (dynamic, with snippet path trace) |
+| Parser/AST | hand-written recursive descent + Pratt; custom AST; parse errors printed Rust-style (offending source line + a `^^^^^^` caret run under the token, with `file:line:column` in the margin) |
+| Snippet storage | snippet objects next to data (via `__code`), each with a source position; the snippet↔source mapping lives in the state's optional debug info |
+| Errors | parse (static, `file:line:col + source line + cause`, Rust-style caret with `file:line:column` in the margin) and runtime (dynamic, with snippet path trace; optional source excerpt via the state's debug info) |
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
-| Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump |
-| Command loop | executor (library) analyses each command; `action` is the single point grife is reached; it returns the result + debug lines + error (no `input`/`output` built-ins); verbs carry `action` + hint fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); rooms link via direction fields `.n`/`.s`/...; the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*` case fields; state serialized via the serializer (Go GOB ↔ `[]byte`); the player executable decides the storage and drives the game loop |
+| Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
+| Command loop | executor (library) analyses each command; `action` is the single point grife is reached; it returns the result + debug lines + error (no `input`/`output` built-ins); verbs carry `action` + hint fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); rooms link via direction fields `.n`/`.s`/...; the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); the player executable decides the storage and drives the game loop |
 | Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion |

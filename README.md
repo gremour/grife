@@ -10,7 +10,8 @@ it should be possible to be used by people without programming skills.
 
 This is in the early stage of development right now. What is done:
 
-- Architecture and design. 
+- Architecture and design;
+- Parser implementation for data layer.
 
 # Disclaimer
 
