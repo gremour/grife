@@ -10,19 +10,23 @@ All documentation in this repository is written in English (see `AGENTS.md`).
 
 ## Runtime error traces: snippet path + source excerpt — `<interpreter>`
 
-**Status: partly closed.** The **single-owner path** (`kitchen.desc`) is now wired:
-`model.Program.Path` is filled by the parser (`codePass`: `o.ID + "." + fieldName`
-for template blocks and field-functions; the function name for top-level
-functions), and `interpreter` `runtime.path` prefixes every runtime error with
-it. Coverage for nested calls and the source excerpt remain open:
+**Status: closed.** Runtime errors now carry the full **owner call chain plus
+the source position** of the innermost failing expression:
 
-- **Not done (deferred): the full nested call-chain trace** (`kitchen.desc →
-  myFn → myFn2`). `runtime.stack` is still appended with `v.Fn.Params` in
-  `callValue` (`interpreter/call.go:116-117`) but **never read**, and
-  `annotate` (`call.go:126-129`) is still a no-op. A called function body runs
-  in its own `EvaluateArgs` with its own `Program.Path` (its declaration path),
-  so a nested error shows the deepest body's declaration path rather than the
-  whole chain. Writes back to this file as a standalone gap:
+- `model.Program.Path` is filled by the parser (`codePass`: `o.ID + "." + fieldName`
+  for template blocks and field-functions; the function name for top-level
+  functions).
+- The interpreter prefixes every runtime error with its owner path and threads
+  nested calls: as a runtime error bubbles up through each `callValue`
+  (`interpreter/call.go`), `annotate` prepends the calling function's owner path,
+  so the final message reads `kitchen.desc -> myFn -> myFn2: game.grife:1:0:
+  undefined name "...".` The dead `runtime.stack` field was removed.
+- Covered by `TestEvalNestedCallChainTrace`.
+
+The optional source caret/excerpt (`^^^^^^` under the failing token) is not
+implemented; it requires the state's optional debug info (source-file list +
+snippet→source mapping), which the serializer does not carry yet. The path +
+`file:line:col` position is always reported without it.
 
 ---
 
@@ -46,51 +50,76 @@ was already guarded via `writeField`. Covered by
 
 ## `set()` writing to an object not rejected *statically* in a lazy context — `<parser>`
 
-**Verdict: partial.** The `set` builtin writing to an object (and `obj["k"] = v`
-on an object field) is caught at runtime via `writeField`/`indexSet` →
-`guardWrite`. What is not done: a *statically-known* lazy rejection of
-`set(obj, k, v)` when `obj` provably resolves to an object. Detecting this
-requires knowing that arg0 names an object (vs a dict/array/local), which is not
-inferred statically today, so the static pass leaves these to the runtime guard.
+**Status: closed.** The static pass now rejects `set(obj, k, v)` writing to a
+*provable* global object inside a lazy template snippet:
+
+- `CheckProgram` gained `CheckProgramIn(prog, lazy, objects)`; `codePass` feeds
+  it the set of global object IDs (`p.objectNames()`), and `codeChecker.lookup`
+  is paired with `isObjectName` (only a non-shadowed global object counts).
+- In `checkCall`, a bare `set(...)` whose arg0 is an ident proven to name a
+  global object is rejected in a lazy context with "cannot write to object ... in
+  a lazy template".
+- Targets that cannot be proven statically (unknown names, local dicts/arrays,
+  string/computed keys) are still left to the runtime's transitive
+  `guardWrite` backstop, exactly as documented. set() on an object remains legal
+  inside explicit `=>` functions.
+- Covered by `TestStaticLazySetOnObjectForbidden`.
 
 ---
 
 ## `readBlock` ignores quotes and `\` escapes — `<parser>`
 
-**Verdict: partial.** `parser/parser.go` `readBlock` tracks only `{`/`}` depth:
+**Status: closed.** `parser/parser.go` `readBlock` is now syntax-aware:
 
-- A `}` inside a double-quoted string within a snippet (e.g.
-  `{ a := "x}y" }`) is mis-parsed as the block closer.
-- `\{` / `\}` are not honored inside an **unquoted** template, so a literal
-  brace cannot be escaped there — it starts a block instead.
-- No nesting-depth guard exists in `readBlock` or the code lexer
-  (`architecture.md` §4 calls for one).
+- A `}` inside a double-quoted string within a snippet no longer closes the block
+  (`{ s: "x}y" }` parses correctly), honoring `\"`/`\\` inside the string.
+- `\{` / `\}` in an **unquoted** template are literal braces: `readBlock` skips
+  them without touching depth, and `parseTemplate` unescapes them (renders as
+  `{`/`}`) instead of opening a snippet.
+- A nesting-depth guard (`maxBlockNesting = 64`, architecture §4) rejects
+  over-deep blocks with "block nesting too deep".
+
+Covered by `TestReadBlockQuoteInsideSnippet`,
+`TestReadBlockEscapedBraces`, `TestReadBlockTooDeepNesting`.
 
 ---
 
 ## Multiline EOL folding is not implemented — `<parser>`
 
-**Verdict: partial.** `architecture.md` §4 requires "single EOL → space, blank
-line → one EOL" for quoted (multiline) strings in both layers. The parser joins
-continuation lines with a raw `\n` and `parseQuoted` / `scanString` preserve it
-verbatim, so no folding to spaces / orphaned-blank-line handling is applied.
+**Status: closed.** `architecture.md` §4 requires "single EOL → space, blank
+line → one EOL" for quoted (multiline) strings in both layers, and it is now
+implemented:
+
+- Data layer: `parser/parser.go` `foldEOLs` folds a raw string body's physical
+  EOLs **before** C-style unescaping, so the explicit `\n` escape survives as a
+  hard break. A single EOL → space, a blank line → one EOL; each line's leading
+  and trailing whitespace is trimmed so indented continuation lines read as a
+  flowing paragraph. Applied in `parseQuoted`.
+- Code layer: `parser/code.go` `scanString` folds physical EOLs the same way,
+  leaving the `\n` escape as an unfolded hard break.
+
+Covered by `TestEOLFoldingDataLayer`, `TestEOLEscapingUnchanged`,
+`TestParseStringEOLFolding`; the `features.grife` example's `.para` (and its
+golden output) now render folded.
 
 ---
 
 ## Assignment to a non-lvalue target — `<parser>`
 
-**Verdict: partial.** `a+b = 3` is not rejected with a pointed "cannot assign to
-a non-lvalue" message; it falls out as an `ExprStmt` and errors only via a
-follow-on "unexpected token". (`architecture.md` §11.)
+**Status: closed.** `parseStmt` now rejects a non-lvalue expression followed by
+`=`/`:` (e.g. `a+b = 3`, `f() = 3`, `a+b : 3`) with "cannot assign to a
+non-lvalue expression" instead of falling through to a misleading "unexpected
+token". Covered by `TestParseNonLvalueAssignment`. (`architecture.md` §11.)
 
 ---
 
 ## Snippet / function positions lack columns — `<parser>`
 
-**Verdict: partial.** `model.Snippet` and `model.Function` store `File`+`Line`
-but no `Col` (`model/value.go`), so caret-style diagnostics for code errors point
-at the line start rather than the exact token column. Everything else
-(`model/ast.go`) carries a full `Pos{File,Line,Col}`.
+**Status: closed.** `model.Snippet` and `model.Function` now store `Col`
+(`model/value.go`), filled by the parser: templates set it via `readBlock`
+(`base.Col + at` for the block's `{`), and `=>` functions inherit it from
+`valuePos` (`NewFunction`). Covered by `TestTemplateField` (block line+col) and
+`TestFunctionPositionColumns`. (`architecture.md` §11.)
 
 ---
 
@@ -120,8 +149,10 @@ immutable (write → error). Covered by `TestParseIndexSetLvalue`,
 
 ## Template inside a dict value resolves against `nil` base — `<interpreter>`
 
-**Verdict: partial (edge case).** `resolveTemplate(v, nil)` is used for
-`KindDict` reads (`interpreter/eval.go:320`, `ops.go:340`), and `cloneValue`
-shallow-copies a `KindTemplate`, so a cloned/embedded template with `.field`
-fragments fails with "no base object". A correctness gap for `clone`d objects
-holding templates.
+**Status: closed.** A `KindTemplate` now carries its **owner object** on
+`model.Value.Base` (architecture §5: a template's `.` means the object in whose
+field it is declared). The parser stamps it (`parser/parser.go` `stampBase`,
+recursing into arrays/dicts) when a value is attached to an object field, and it
+survives `clone` (shallow copy keeps the pointer). `renderTemplate` falls back
+to `v.Base` when no owner is passed, so a template read out of a cloned dict
+resolves `.x` correctly. Covered by `TestEvalCloneTemplateFromDict`.

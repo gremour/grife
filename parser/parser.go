@@ -406,6 +406,7 @@ func (p *Parser) parseField(pos Pos, line string) error {
 	if _, exists := p.current.Fields[name]; exists {
 		return parseErrorf(pos, "duplicate field .%s on object %q", name, p.current.ID)
 	}
+	stampBase(val, p.current)
 	p.current.Fields[name] = val
 	return nil
 }
@@ -464,6 +465,7 @@ func (p *Parser) parseQualifiedField(pos Pos, line string) error {
 	if _, dup := dict[last]; dup {
 		return parseErrorf(pos, "duplicate field %q on object %q", last, segs[0])
 	}
+	stampBase(val, obj)
 	dict[last] = val
 	return nil
 }
@@ -528,14 +530,25 @@ func (p *Parser) Finalize() (*model.State, error) {
 // into an AST (filling Snippet.Ast / Function.BodyAst) and statically checked.
 // Lazy template snippets are read-only (mutation is an error there); explicit
 // `=>` functions may mutate the state.
+// objectNames returns the set of global object IDs, used by the static checker
+// to reject lazy writes to provably-object targets (`set(obj,...)`).
+func (p *Parser) objectNames() map[string]bool {
+	names := make(map[string]bool, len(p.state.Objects()))
+	for _, o := range p.state.Objects() {
+		names[o.ID] = true
+	}
+	return names
+}
+
 func (p *Parser) codePass() error {
 	seen := make(map[*model.Program]bool)
+	objects := p.objectNames()
 	do := func(ast *model.Program, lazy bool) error {
 		if ast == nil || seen[ast] {
 			return nil
 		}
 		seen[ast] = true
-		return CheckProgram(ast, lazy)
+		return CheckProgramIn(ast, lazy, objects)
 	}
 	for _, o := range p.state.Objects() {
 		for fieldName, v := range o.Fields {
@@ -586,7 +599,7 @@ func (p *Parser) parseAndCheckFn(fn *model.Function, lazy bool, path string) (*m
 	}
 	ast.Path = path
 	fn.BodyAst = ast
-	if err := CheckProgram(ast, lazy); err != nil {
+	if err := CheckProgramIn(ast, lazy, p.objectNames()); err != nil {
 		return nil, err
 	}
 	return ast, nil
@@ -668,6 +681,27 @@ func (p *Parser) checkCycles(start string) error {
 	return visit(start)
 }
 
+// stampBase records the owning object on every KindTemplate reached through a
+// field value, so a template's bare `.` resolves against its owner even after
+// the value is copied (e.g. clone'd into a dict). Bases are set after the object
+// is known; parseValue itself has no object context.
+func stampBase(v *model.Value, owner *model.Object) {
+	switch v.Kind {
+	case model.KindTemplate:
+		if v.Base == nil {
+			v.Base = owner
+		}
+	case model.KindArray:
+		for _, e := range v.Array {
+			stampBase(e, owner)
+		}
+	case model.KindDict:
+		for _, e := range v.Dict {
+			stampBase(e, owner)
+		}
+	}
+}
+
 // parseValue converts the textual value of a field into a model.Value. base is
 // the position of the first byte of raw within the source line.
 func parseValue(raw string, base Pos) (*model.Value, error) {
@@ -678,7 +712,7 @@ func parseValue(raw string, base Pos) (*model.Value, error) {
 
 	// Explicit `=>` function value: `a, b => body`.
 	if params, body, isFn := splitFunction(raw); isFn {
-		return model.NewFunction(params, body, base.File, base.Line), nil
+		return model.NewFunction(params, body, base.File, base.Line, base.Col), nil
 	}
 
 	// `object` is a fresh, empty dictionary value.
@@ -867,7 +901,9 @@ func splitTopLevel(s string) []elemSpan {
 // `\\` -> `\`, `\"` -> `"`, `\n` -> newline, `\{`/`\}` or any `\x` drop the slash
 // and yield `x`. A `{` (not escaped) may open an embedded snippet; that is left
 // for the interpreter stage, so for now a quoted string with an unescaped `{`
-// is produced as a plain string. base is the position of raw's first byte.
+// is produced as a plain string. Physical EOLs (real line breaks in the source)
+// are folded before unescaping: a single EOL -> space, a blank line (two EOLs)
+// -> one EOL. base is the position of raw's first byte.
 func parseQuoted(raw string, base Pos) (*model.Value, error) {
 	body := raw[1:]
 	end := strings.IndexByte(body, '"')
@@ -879,7 +915,7 @@ func parseQuoted(raw string, base Pos) (*model.Value, error) {
 		pos.Col += end + 1 // just after the closing quote
 		return nil, parseErrorf(pos, "unexpected characters after closing quote")
 	}
-	body = body[:end]
+	body = foldEOLs(body[:end])
 	var sb strings.Builder
 	for i := 0; i < len(body); i++ {
 		c := body[i]
@@ -921,6 +957,14 @@ func parseTemplate(raw string, base Pos) (*model.Value, error) {
 	i := 0
 	for i < len(raw) {
 		c := raw[i]
+		if c == '\\' && i+1 < len(raw) && (raw[i+1] == '{' || raw[i+1] == '}') {
+			// `\{` / `\}` a literal brace in an unquoted template: write the
+			// brace unescaped and consume the backslash so it does not open a
+			// snippet block.
+			literal.WriteByte(raw[i+1])
+			i += 2
+			continue
+		}
 		if c == '{' {
 			// Flush pending literal text.
 			if literal.Len() > 0 {
@@ -944,21 +988,101 @@ func parseTemplate(raw string, base Pos) (*model.Value, error) {
 	return &model.Value{Kind: model.KindTemplate, Parts: parts}, nil
 }
 
+// foldEOLs applies the architecture's physical-EOL folding to a raw string body
+// (before C-style unescaping, so escape sequences like `\n` are untouched): a
+// single EOL is folded into a space, a blank line (two consecutive EOLs) into a
+// single EOL. Runs of three or more EOLs collapse the same way after the first
+// blank line is formed.
+//
+// Because continuation lines are indented in the source for readability, each
+// physical line's leading/trailing whitespace is stripped so soft-wrapped prose
+// reads as a flowing paragraph (a single EOL -> a single space), while explicit
+// paragraph breaks survive.
+func foldEOLs(s string) string {
+	if !strings.Contains(s, "\n") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	var sb strings.Builder
+	blankRun := false
+	for i, ln := range lines {
+		trimmed := strings.TrimSpace(ln)
+		if i == 0 {
+			sb.WriteString(trimmed)
+			continue
+		}
+		// A blank line (this line is empty) together with its EOL forms a
+		// paragraph break: one EOL. Leading blanks are kept collapsed so two
+		// blank lines still yield a single separator.
+		if trimmed == "" {
+			blankRun = true
+			continue
+		}
+		if blankRun {
+			sb.WriteByte('\n')
+			blankRun = false
+		} else {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(trimmed)
+	}
+	return sb.String()
+}
+
+// maxBlockNesting is a safety ceiling on `{ ... }` nesting depth (architecture
+// §4): practical need is one or two levels, so 64 is generous headroom against
+// malformed files overflowing the stack.
+const maxBlockNesting = 64
+
 // readBlock reads a `{ ... }` block starting at raw[at] (the '{'), returning the
 // snippet and the index just past the closing '}'. Nested `{`/`}` are tracked so
 // a block containing another block stays intact. base is the position of raw's
 // first byte; the snippet inherits its file and line.
+//
+// Syntax awareness beyond raw depth matching:
+//   - a `}` inside a double-quoted string is literal and does not close the
+//     block (and `\"` / `\\` escapes within that string are obeyed);
+//   - `\{` / `\}` are literal braces outside strings and do not affect depth, so
+//     an escaped brace in an unquoted template does not start/stop a snippet;
+//   - nesting depth is guarded by maxBlockNesting.
 func readBlock(raw string, at int, base Pos) (*model.Snippet, int, error) {
 	depth := 0
+	inStr := false
 	for i := at; i < len(raw); i++ {
-		switch raw[i] {
+		c := raw[i]
+		if inStr {
+			// Inside a string literal: braces are text. Honor the C-style
+			// escape that makes a `"` literal, and skip the char after `\`.
+			if c == '\\' && i+1 < len(raw) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '\\':
+			// `\{` / `\}` are literal braces: consume them without touching
+			// depth. Any other `\x` is unchanged and does not affect depth.
+			if i+1 < len(raw) && (raw[i+1] == '{' || raw[i+1] == '}') {
+				i++
+			}
 		case '{':
 			depth++
+			if depth > maxBlockNesting {
+				pos := base
+				pos.Col += at
+				return nil, 0, parseErrorf(pos, "block nesting too deep (limit %d)", maxBlockNesting)
+			}
 		case '}':
 			depth--
 			if depth == 0 {
 				text := strings.TrimSpace(raw[at+1 : i])
-				return &model.Snippet{Text: text, File: base.File, Line: base.Line}, i + 1, nil
+				return &model.Snippet{Text: text, File: base.File, Line: base.Line, Col: base.Col + at}, i + 1, nil
 			}
 		}
 	}

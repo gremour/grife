@@ -202,6 +202,19 @@ arr[0] = 2`, model.Pos{File: "t", Line: 1})
 	}
 }
 
+func TestParseNonLvalueAssignment(t *testing.T) {
+	// `a+b = 3` must be a pointed error, not a misleading "unexpected token".
+	for _, src := range []string{`a + b = 3`, `f() = 3`, `a + b : 3`} {
+		_, err := ParseProgram(src, model.Pos{File: "t", Line: 1})
+		if err == nil {
+			t.Fatalf("ParseProgram(%q): expected a non-lvalue error", src)
+		}
+		if !strings.Contains(err.Error(), "non-lvalue") {
+			t.Fatalf("ParseProgram(%q) error = %q, want it to contain %q", src, err.Error(), "non-lvalue")
+		}
+	}
+}
+
 func TestParseObjectKeyword(t *testing.T) {
 	x := parseOne(t, `object`)
 	if _, ok := x.(*model.ObjectLit); !ok {
@@ -217,6 +230,26 @@ func TestParseStringEscapes(t *testing.T) {
 	}
 	if s.Val != "Use { these } literally." {
 		t.Fatalf("string = %q, want 'Use { these } literally.'", s.Val)
+	}
+}
+
+func TestParseStringEOLFolding(t *testing.T) {
+	// Single physical EOL -> space (surrounding whitespace trimmed); a blank
+	// line -> one EOL. Explicit `\n` stays a hard break.
+	cases := []struct{ src, want string }{
+		{"\"a\nb\"", "a b"},
+		{"\"a\n\nb\"", "a\nb"},
+		{"\"x\\ny\"", "x\ny"},
+	}
+	for _, tc := range cases {
+		x := parseOne(t, tc.src)
+		s, ok := x.(*model.StrLit)
+		if !ok {
+			t.Fatalf("parseOne(%q): expected StrLit, got %T", tc.src, x)
+		}
+		if s.Val != tc.want {
+			t.Fatalf("parseOne(%q).Val = %q, want %q", tc.src, s.Val, tc.want)
+		}
 	}
 }
 

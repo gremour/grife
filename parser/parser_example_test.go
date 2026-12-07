@@ -171,7 +171,7 @@ func Example_features() {
 	//   .note: <template>
 	//     "{debug(\"evaluating kitchen.note\")\n    \"noted\"}"
 	//   .optional: none
-	//   .para: "Line one.\n                    Line two of the same paragraph.\n\n                    A new paragraph."
+	//   .para: "Line one. Line two of the same paragraph.\nA new paragraph."
 	//   .prices: [2, 4, 6, 8]
 	//   .ratio: 0.5
 	//   .realLen: <template>

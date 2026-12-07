@@ -15,6 +15,9 @@ import (
 // (the braces are literal text); templates are not recursively re-interpreted —
 // every interpolation already exists in the original .grife source.
 func (rt *runtime) renderTemplate(v *model.Value, base *model.Object) (*model.Value, error) {
+	if base == nil {
+		base = v.Base
+	}
 	var sb strings.Builder
 	for _, part := range v.Parts {
 		if part.Block == nil {

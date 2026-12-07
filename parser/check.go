@@ -71,9 +71,34 @@ func num(t stype) bool {
 // `:`-declared bindings and reporting the first violation only.
 type codeChecker struct {
 	scopes    []map[string]stype
-	lazy      bool  // inside a lazy template snippet: object mutation is an error
-	loopDepth int   // nesting of for loops; break/continue require loopDepth > 0
-	err       error // first static error found
+	lazy      bool            // inside a lazy template snippet: object mutation is an error
+	loopDepth int             // nesting of for loops; break/continue require loopDepth > 0
+	objects   map[string]bool // global object names (for static lazy-set rejection)
+	err       error           // first static error found
+}
+
+// isObjectName reports whether name is a *global* object in the state (not a
+// local binding, shadowed by a function/builtin, etc.). Only meaningful when the
+// caller provided the object-name map.
+func (c *codeChecker) isObjectName(name string) bool {
+	if c.objects == nil {
+		return false
+	}
+	if _, local := c.lookupLocal(name); local {
+		return false // a local binding shadows any global object
+	}
+	return c.objects[name]
+}
+
+// lookupLocal checks only the current scope chain for a name, without the
+// fallback that treats any unresolved name as a possible global object/callable.
+func (c *codeChecker) lookupLocal(name string) (stype, bool) {
+	for i := len(c.scopes) - 1; i >= 0; i-- {
+		if t, ok := c.scopes[i][name]; ok {
+			return t, true
+		}
+	}
+	return stype{kind: stUnknown}, false
 }
 
 // CheckProgram statically checks a parsed code Program and returns the first
@@ -81,7 +106,15 @@ type codeChecker struct {
 // lazy indicates the program is the body of a lazy template snippet (read-only)
 // rather than an explicit `=>` function body (mutable).
 func CheckProgram(prog *model.Program, lazy bool) error {
-	c := &codeChecker{lazy: lazy}
+	return CheckProgramIn(prog, lazy, nil)
+}
+
+// CheckProgramIn is CheckProgram with knowledge of the state's object names.
+// When objects is non-nil, a `set`/index-write whose first operand is a bare
+// name resolvable to a global object is rejected statically in a lazy template
+// (mutating the state from a lazy snippet), instead of only at runtime.
+func CheckProgramIn(prog *model.Program, lazy bool, objects map[string]bool) error {
+	c := &codeChecker{lazy: lazy, objects: objects}
 	c.push()
 	defer c.pop()
 	c.checkStmts(prog.Body)
@@ -506,6 +539,16 @@ func (c *codeChecker) checkCall(n *model.Call) stype {
 			for _, a := range n.Args {
 				c.checkExpr(a)
 			}
+			return stype{kind: stUnknown}
+		}
+	}
+	// `set(obj, key, val)` is a builtin that mutates an object. In a lazy
+	// template snippet, writing to a *global object* is a state mutation: reject
+	// it statically when arg0 is provably an object name.
+	if id, ok := n.Fn.(*model.Ident); ok && id.Name == "set" && c.lazy &&
+		len(n.Args) >= 1 {
+		if obj, ok := n.Args[0].(*model.Ident); ok && c.isObjectName(obj.Name) {
+			c.fail(n.Pos, "cannot write to object %q via set() in a lazy template; only explicit `=>` functions may mutate", obj.Name)
 			return stype{kind: stUnknown}
 		}
 	}
