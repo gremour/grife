@@ -34,10 +34,9 @@ func Evaluate(st *model.State, base *model.Object, prog *model.Program, lazy boo
 // comma-separated string); when nil, no parameters are bound.
 func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, error) {
 	rt := &runtime{
-		st:    st,
-		dbg:   make([]string, 0),
-		lazy:  lazy,
-		stack: make([]string, 0, 4),
+		st:   st,
+		dbg:  make([]string, 0),
+		lazy: lazy,
 	}
 	if prog != nil {
 		rt.path = prog.Path
@@ -124,12 +123,11 @@ func (e *env) lookup(name string) (*model.Value, bool) {
 
 // runtime carries everything evaluation needs that is not part of the AST.
 type runtime struct {
-	st    *model.State
-	base  *model.Object
-	dbg   []string
-	lazy  bool
-	path  string   // owner snippet/function path (kitchen.desc) labeling errors.
-	stack []string // function-call chain for message rendering
+	st   *model.State
+	base *model.Object
+	dbg  []string
+	lazy bool
+	path string // owner snippet/function path (kitchen.desc) labeling errors.
 }
 
 // errorf records the first error, formatting a message with the position and,

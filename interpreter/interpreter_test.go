@@ -384,6 +384,19 @@ get(s, "name")`, false)
 	expect(t, got2, "before")
 }
 
+// TestEvalCloneTemplateFromDict reads a template field back out of a cloned
+// dict. The template's `.x` fragments must resolve against the object it was
+// copied from (the clone source), not against a nil base.
+func TestEvalCloneTemplateFromDict(t *testing.T) {
+	grife := "kitchen:\n.name: \"The Den\"\n.desc: You are in {.name}.\n"
+	got, _, err := evalState(t, grife, "kitchen", `s: clone(kitchen)
+s.desc`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "You are in The Den.")
+}
+
 func TestEvalDeepEquals(t *testing.T) {
 	got, _, err := evalString(t, `deepEquals([1,2], [1,2])`)
 	if err != nil {
@@ -609,6 +622,24 @@ get(d, "a")`)
 		t.Fatal(err)
 	}
 	expect(t, got, "1")
+}
+
+func TestEvalNestedCallChainTrace(t *testing.T) {
+	// A runtime error deep inside a nested call chain must carry the whole
+	// owner path (`kitchen.desc -> myFn -> myFn2`), not just the deepest body's
+	// declaration path.
+	grife := "myFn2: x => missing_thing + 1\nmyFn: x => myFn2(x)\nkitchen:\n.desc: You are in {myFn(2)}.\n"
+	_, _, err := evalState(t, grife, "room", `kitchen.desc`, true)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	got := err.Error()
+	for _, frag := range []string{"kitchen.desc", "myFn", "myFn2"} {
+		if !strings.Contains(got, frag) {
+			t.Fatalf("nested trace %q missing %q", got, frag)
+		}
+	}
+	t.Logf("nested trace: %s", got)
 }
 
 func TestEvalTemplateErrorCarriesOwnerPath(t *testing.T) {

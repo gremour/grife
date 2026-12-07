@@ -115,9 +115,9 @@ func (rt *runtime) callValue(pos model.Pos, base *model.Object, v *model.Value, 
 	// Evaluate the body with the receiver as base and the params bound. The
 	// read-only guard is transitive: a function invoked from a lazy template
 	// runs lazily too, so a lazy snippet cannot mutate state through a called
-	// `=>` function.
-	rt.stack = append(rt.stack, v.Fn.Params)
-	defer func() { rt.stack = rt.stack[:len(rt.stack)-1] }()
+	// `=>` function. If the body fails, prepend this caller's owner path so the
+	// error accumulates the full call chain `kitchen.desc -> myFn -> myFn2`
+	// (the deepest body's own path is already in the message).
 	val, dbg, err := EvaluateArgs(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy)
 	rt.dbg = append(rt.dbg, dbg...)
 	if err != nil {
@@ -126,9 +126,16 @@ func (rt *runtime) callValue(pos model.Pos, base *model.Object, v *model.Value, 
 	return val, nil
 }
 
-// annotate improves a nested error message with the call-site position.
+// annotate threads a nested runtime error up the call chain, prepending the
+// current caller's owner path (`rt.path`) in front of the already-built trace so
+// the final message reads `outer -> ... -> innermost: pos: cause`.
 func (rt *runtime) annotate(pos model.Pos, err error) error {
-	return err
+	re, ok := err.(*rtError)
+	if !ok || rt.path == "" {
+		return err
+	}
+	re.msg = rt.path + " -> " + re.msg
+	return re
 }
 
 // dictObject adapts a KindDict value so `.` resolves to it inside a called

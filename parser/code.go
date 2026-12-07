@@ -443,7 +443,7 @@ func (lx *codeLexer) scanString() error {
 				sb.WriteByte('"')
 				lx.advance()
 			case 'n':
-				sb.WriteByte('\n')
+				sb.WriteByte('\n') // explicit `\n` escape: a hard line break
 				lx.advance()
 			case '{':
 				sb.WriteByte('{')
@@ -460,11 +460,49 @@ func (lx *codeLexer) scanString() error {
 			}
 			continue
 		}
+		if c == '\n' {
+			// A physical EOL inside the string: fold prose the same way the data
+			// layer does (foldEOLs) — trim trailing whitespace of the current
+			// line, skip leading whitespace of the next, fold a single EOL to a
+			// space and a blank line to one EOL. The explicit `\n` escape above
+			// is a hard break and is never folded.
+			trimTrailing(&sb)
+			blank := false
+			for {
+				// Consume one newline, then any leading whitespace of the next
+				// line. If the next visible byte is another newline, the line in
+				// between is empty: a blank line.
+				lx.advance()
+				for lx.peek() == ' ' || lx.peek() == '\t' {
+					lx.advance()
+				}
+				if lx.peek() == '\n' {
+					blank = true
+					continue
+				}
+				break
+			}
+			if blank {
+				sb.WriteByte('\n') // blank line -> one EOL
+			} else {
+				sb.WriteByte(' ') // single EOL -> space
+			}
+			continue
+		}
 		sb.WriteByte(c)
 		lx.advance()
 	}
 	lx.emit(tokString, sb.String())
 	return nil
+}
+
+// trimTrailing removes trailing spaces and tabs from a string builder, so a
+// line's trailing whitespace does not leak into a folded value.
+func trimTrailing(sb *strings.Builder) {
+	s := sb.String()
+	trimmed := strings.TrimRight(s, " \t")
+	sb.Reset()
+	sb.WriteString(trimmed)
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -621,6 +659,12 @@ func (p *codeParser) parseStmt() (model.Stmt, error) {
 				Value:   value,
 			}, nil
 		}
+	}
+
+	// A non-lvalue expression followed by `=`/`:` is a pointed assignment error
+	// (e.g. `a+b = 3`), not a confusing "unexpected token" down the line.
+	if p.cur().kind == tokAssign || p.cur().kind == tokColon {
+		return nil, parseErrorf(pos, "cannot assign to a non-lvalue expression")
 	}
 	return &model.ExprStmt{Pos: pos, X: x}, nil
 }

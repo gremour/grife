@@ -88,6 +88,50 @@ func TestStaticLazyMutationForbidden(t *testing.T) {
 	checkOk(t, "a: 1", true)
 }
 
+func TestStaticLazySetOnObjectForbidden(t *testing.T) {
+	// With known object names, `set(obj, k, v)` in a lazy template is rejected
+	// statically, because it writes to a global object. Without object names the
+	// static pass cannot prove the target, and it is left to the runtime guard.
+	objects := map[string]bool{"kitchen": true}
+
+	prog, err := ParseProgram(`set(kitchen, "k", 1)`, model.Pos{File: "check.grife", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cerr := CheckProgramIn(prog, true, objects)
+	if cerr == nil {
+		t.Fatal("expected static error for set() on an object in a lazy template")
+	}
+	if !strings.Contains(cerr.Error(), "lazy template") {
+		t.Fatalf("error = %q, want it to mention the lazy guard", cerr.Error())
+	}
+
+	// An unknown / local target is not provably an object: no static error.
+	checkOkProg := func(src string) {
+		p, err := ParseProgram(src, model.Pos{File: "check.grife", Line: 1, Col: 1})
+		if err != nil {
+			t.Fatalf("ParseProgram(%q) error: %v", src, err)
+		}
+		if err := CheckProgramIn(p, true, objects); err != nil {
+			t.Fatalf("CheckProgramIn(%q) unexpected error: %v", src, err)
+		}
+	}
+	checkOkProg(`set(thing, "k", 1)`)          // unknown name, not provably an object
+	checkOkProg("d: object\nset(d, \"k\", 1)") // local dict is not a global object
+	checkOkProg("arr: [1]\nappend(arr, 2)")    // array ops are fine in lazy
+
+	// set() on a known object is allowed inside an explicit `=>` function body.
+	if err := CheckProgramIn(prog, false, objects); err != nil {
+		t.Fatalf("set() in a mutable function should pass, got: %v", err)
+	}
+
+	// The same lazy template passes when the object-name map is absent: the
+	// static pass cannot prove the target, so it defers to the runtime guard.
+	if err := CheckProgramIn(prog, true, nil); err != nil {
+		t.Fatalf("set() should pass without object knowledge, got: %v", err)
+	}
+}
+
 func TestStaticForInVariable(t *testing.T) {
 	// `for p in [1,2,3]` makes p an int; arithmetic stays int.
 	checkOk(t, "for p in [1, 2, 3] {\n    s = s + p\n}", false)

@@ -55,6 +55,7 @@ type Snippet struct {
 	Text string // the block's text, without the surrounding `{ }`.
 	File string // the source file the block came from.
 	Line int    // 1-based line of the block's opening `{`.
+	Col  int    // 1-based column of the block's opening `{`.
 
 	// Ast is the parsed body, filled in by the code-layer parse pass. It may be
 	// nil while only the raw text is available (e.g. before that pass runs or in
@@ -78,6 +79,7 @@ type Function struct {
 	Body   string // the body text after `=>`.
 	File   string // the source file the function was declared in.
 	Line   int    // 1-based line of the declaration.
+	Col    int    // 1-based column of the declaration.
 
 	// BodyAst is the parsed function body, filled in by the code-layer pass.
 	// It may be nil while only the raw body text is available.
@@ -101,6 +103,12 @@ type Value struct {
 	Dict     map[string]*Value
 	Parts    []Part // KindTemplate: ordered literal-text / code-block parts.
 	Fn       Function
+	// Base, meaningful only for KindTemplate, is the object in whose field the
+	// template is declared. A template's bare `.` resolves against it. It is
+	// filled by the parser when a template is attached to an object field and
+	// survives `clone`, so a template read out of a cloned dict still knows its
+	// owner (architecture §5).
+	Base *Object
 }
 
 // NewInt / NewFloat / NewBool / NewString / NewRef are small constructors that
@@ -123,8 +131,8 @@ func NewArray(elems []*Value, elemKind Kind) *Value {
 }
 
 // NewFunction builds a function value from its raw argument list and body.
-func NewFunction(params, body, file string, line int) *Value {
-	return &Value{Kind: KindFunction, Fn: Function{Params: params, Body: body, File: file, Line: line}}
+func NewFunction(params, body, file string, line, col int) *Value {
+	return &Value{Kind: KindFunction, Fn: Function{Params: params, Body: body, File: file, Line: line, Col: col}}
 }
 
 // NewValueNone returns the special `none` value.

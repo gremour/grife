@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gremour/grife/model"
@@ -235,6 +236,12 @@ kitchen:
 	require.Len(t, v.Parts, 3)
 	require.NotNil(t, v.Parts[1].Block)
 	assert.Equal(t, ".knives + .forks", v.Parts[1].Block.Text)
+	// The block's `{` sits on line 3. Its column is `valuePos.Col` (col of the
+	// value's first byte = 8, including the leading space after `:`) plus the
+	// byte offset of `{` within the raw value (`"A cosy room. There are "` is
+	// 23 bytes), so 8 + 23 = 31.
+	assert.Equal(t, 3, v.Parts[1].Block.Line)
+	assert.Equal(t, 31, v.Parts[1].Block.Col)
 }
 
 func TestDuplicateObject(t *testing.T) {
@@ -243,6 +250,82 @@ func TestDuplicateObject(t *testing.T) {
 	err := p.AddFile("b.grife", []byte("room:\n"))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate")
+}
+
+// TestFunctionPositionColumns ensures an explicit `=>` function value records
+// the exact line and column of its `=>` on the declaration line.
+func TestFunctionPositionColumns(t *testing.T) {
+	s := mustParse(t, "\nkitchen:\nsum: a, b => a + b\n")
+	v, ok := s.Functions()["sum"]
+	require.True(t, ok)
+	require.Equal(t, model.KindFunction, v.Kind)
+	assert.Equal(t, 3, v.Fn.Line)
+	// Line is `sum: a, b => a + b`: `parseValue` is given `valuePos` at the
+	// first byte of `parentPart` (col 5) plus no leading whitespace, so Col=5.
+	assert.Equal(t, 5, v.Fn.Col)
+}
+
+// TestReadBlockQuoteInsideSnippet ensures a `}` inside a double-quoted string
+// within a snippet does not close the outer block.
+func TestReadBlockQuoteInsideSnippet(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.desc: a { s: \"x}y\" } b\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindTemplate, v.Kind)
+	require.Len(t, v.Parts, 3)
+	require.NotNil(t, v.Parts[1].Block)
+	assert.Equal(t, `s: "x}y"`, v.Parts[1].Block.Text)
+}
+
+// TestReadBlockEscapedBraces ensures `\{` / `\}` in an unquoted template are
+// literal braces and do not open/close a snippet.
+func TestReadBlockEscapedBraces(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.desc: Hello \\{ not \\} end\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindTemplate, v.Kind)
+	// No block: both braces are escaped, so a single literal part remains.
+	require.Len(t, v.Parts, 1)
+	assert.Nil(t, v.Parts[0].Block)
+	assert.Equal(t, "Hello { not } end", v.Parts[0].Text)
+}
+
+// TestReadBlockTooDeepNesting ensures the snippet nesting depth guard fires.
+func TestReadBlockTooDeepNesting(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("kitchen:\n.desc: b {")
+	for i := 0; i < maxBlockNesting+8; i++ {
+		sb.WriteString(" {")
+	}
+	for i := 0; i < maxBlockNesting+8; i++ {
+		sb.WriteString(" }")
+	}
+	sb.WriteString(" }\n")
+	p := New()
+	err := p.AddFile("t.grife", []byte(sb.String()))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "nesting too deep")
+}
+
+// TestEOLEscapingUnchanged ensures the explicit `\n` escape survives as a hard
+// break while physical EOLs are folded (the escape is processed after folding).
+func TestEOLEscapingUnchanged(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.desc: \"a\\nb\"\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "a\nb", v.Str)
+}
+
+// TestEOLFoldingDataLayer verifies the multiline quoted-string folding at the
+// data layer: single EOL -> space (with surrounding whitespace trimmed), blank
+// line -> one EOL.
+func TestEOLFoldingDataLayer(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.para: \"Line one.\n                Line two of the same paragraph.\n\n                A new paragraph.\"\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "para")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "Line one. Line two of the same paragraph.\nA new paragraph.", v.Str)
 }
 
 func TestUnknownParent(t *testing.T) {
