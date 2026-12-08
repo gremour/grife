@@ -149,6 +149,13 @@ Data and code are separate but bound: code addresses the same object dictionarie
   `kitchen` is declared is visible at `kitchen.foo`.
 - Resolution walks up the parent chain(s); inheritance cycles are disallowed and
   detected (for example `A: B`, `B: A`).
+- **Reading a field that does not exist returns `none`, not an error.** This holds
+  uniformly for `.field`, `obj["field"]`, `get(obj, "field")`, and dictionary-key
+  access — on objects (through inheritance) and on plain dictionaries alike. It is
+  the recommended way to probe for an optional field (`if .n != none { ... }`)
+  instead of the `contains(obj, key)` existence check. Two cases remain errors:
+  addressing an object by a name that does not exist (a dangling reference), and
+  indexing an array/slice out of bounds — neither is a "missing key".
 - Fields are declared with relative dot-notation `.name`, `.desc`. A new object
   ends with a line break.
 - Explicit qualification of the object in the key is possible: `kitchen.desc: ...`
@@ -192,11 +199,28 @@ Data and code are separate but bound: code addresses the same object dictionarie
   `\{` is a literal brace, **not** the start of a snippet, so you can write text
   that contains a real `{`. For example `"Hello \{ not \}"` renders as
   `Hello { not }`.
-- **Recognized escapes** are: `\\` (backslash), `\"` (quote), `\n` (newline), and
-  `\{` / `\}` (literal braces). The set may grow later.
+- **Recognized escapes** are: `\\` (backslash), `\"` (quote), `\'` (alternate
+  quote), `\n` (newline), and `\{` / `\}` (literal braces). The set may grow
+  later.
 - **An unrecognized escape drops the backslash**: `\x` renders as `x`. Combined,
   this gives clean newline handling (write a real `\n` for a hard line break) and
   a way to include literal braces without starting a snippet.
+
+### String interpolation and interchangeable quotes
+
+- Both `"` and `'` delimit quoted strings **interchangeably** — in the code
+  layer they are equivalent, and either may be used. The matching close quote is
+  the same character as the opener; the other character needs no escaping.
+  The purpose of the alternate quote is to resolve delimiter conflicts inside
+  interpolation, e.g. `"{exits.join(', ')}"` (rather than escaping the inner
+  quotes).
+- In the **code layer**, a quoted string may contain `{ ... }` interpolation:
+  the embedded expression is evaluated in the current scope and its string form
+  is spliced into the literal text, e.g. `"Выходы: {exits.join(', ')}"`. This is
+  the imperative-code counterpart of the data layer's lazy template.
+- An interpolation may nest quoted strings and further `{ ... }` blocks
+  (including further interpolated strings); nesting is bounded by the same
+  safety ceiling as blocks.
 
 ### Nested strings within snippets
 
@@ -376,8 +400,9 @@ object-dictionary field.
   - `object` — keyword producing a fresh empty object-dictionary (as a value).
 - **Index-access syntax is supported**: `obj["key"]` is sugar over
   `get(obj, "key")`. This lets nested/repeated store lookups read naturally.
-- String-named access is **not checked at parse time** — an unknown key surfaces
-  only at runtime, so the runtime error trace (snippet path) matters all the more.
+- String-named access is **not checked at parse time** — an unknown key is not a
+  parse error: it reads as `none` at runtime (see §3), so probing for an optional
+  key is `if obj["k"] != none { ... }`.
 
 ### Where state mutation is allowed
 
@@ -472,8 +497,19 @@ The engine is split into distinct components along a pipeline:
    The initial one is `cmd/terminal-player`; a web player would be another `cmd/`.
 7. **Serializer** — converts a `State` to/from GOB bytes in memory. It does **no**
    file I/O; where the bytes are stored (file, database, network) is the player's
-   decision.
+   decision. The state is encoded directly: its object/function maps are
+   exported fields (so no mirror "DTO" struct is kept), and the code-layer ASTs
+   that live behind the `Expr`/`Stmt` interfaces are gob-registered up front so
+   they encode on the wire. A serialized state is self-contained — decoding
+   reproduces an equivalent, playable state including parsed snippets and `=>`
+   bodies.
 8. **Builtin** — implementations of the built-in functions exported to grife.
+9. **grifec** — the grife compiler: a `cmd/grifec` executable that turns `.grife`
+   sources into a release GOB binary. It parses the sources, then runs the same
+   game validation the executor performs when a game starts (so a game that would
+   break at runtime is rejected at build time), and finally writes the
+   serialized state to a file. It is the release-time gate between the author's
+   sources and a shipped game.
 
 ### State API
 
@@ -767,6 +803,12 @@ the executor handles text input and hands `action` ready-made arguments.
   `State` to/from GOB bytes in memory and does **no** file I/O. Deciding where the
   bytes go (a file, a database, over the network) is the player executable's job,
   not grife's.
+- The **grife compiler (`grifec`, `cmd/grifec`)** is the release gate: it parses
+  `.grife` sources, runs the game validation that the executor performs when a
+  game starts, and writes the serialized GOB to a file. This keeps release-time
+  and run-time contracts in lockstep — the same validation good for a shipped
+  game is reused to reject a source set that would break the executor, without
+  blurring the parser with game-specific conventions.
 
 ---
 
@@ -779,7 +821,7 @@ the executor handles text input and hands `action` ready-made arguments.
 | Logic | only `bool` in conditions (no truthiness); comparisons `== != < > <= >=`; logical `and`/`or`/`not` (word forms only — no `&&`/`||`); ternary `cond ? a : b` (lowest precedence); `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
-| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; escapes `\\` `\"` `\n` `\{` `\}`; unrecognized escape `\x` → `x` |
+| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; escapes `\\` `\"` `\'` `\n` `\{` `\}`; unrecognized escape `\x` → `x`; interchangeable `"`/`'` delimiters; code-layer `{...}` interpolation splices evaluated expressions |
 | Morphology | declinable words carry `_case` forms (`rod/dat/vin/tv/pr`); `name` is the nominative (no `name_im`); adjectives `adj` + numbered `adj1/adj2/…`; `name_format` is a plain space-separated string of field names (`name adj adj1`) fixing the word order — deliberately not `{...}` snippets. Render via the built-in `render_name(obj, format, case)` which substitutes each field's case form (`name`→`name_rod`, `adj`→`adj_rod`, …). Russian generation stays in the engine as the Go built-in `decline_ru`; the surrounding scheme (filling missing forms) is stdlib grife, run by a post-parse hook over the sources. Authors can override any form or support another language |
 | Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy |
 | Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multiline string folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
@@ -796,4 +838,5 @@ the executor handles text input and hands `action` ready-made arguments.
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
 | Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
 | Command loop | executor (library) analyses each command; `action` is the single point grife is reached; it returns the result + debug lines + error (no `input`/`output` built-ins); verbs carry `action` + hint fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); rooms link via direction fields `.n`/`.s`/...; the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); the player executable decides the storage and drives the game loop |
-| Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion |
+| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release GOB; the player (executor) validates again at start for saved/loaded games; `__player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
+| Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds |

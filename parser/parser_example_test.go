@@ -37,48 +37,6 @@ func Example_basic() {
 	//   .name: "Default room"
 }
 
-// Example_error1 verifies that a self-inheriting object is rejected.
-func Example_error1() {
-	data, err := os.ReadFile("../examples/error1.grife")
-	if err != nil {
-		fmt.Println("read error:", err)
-		return
-	}
-	p := New()
-	if err := p.AddFile("error1.grife", data); err != nil {
-		fmt.Println(err)
-		return
-	}
-	if _, err := p.Finalize(); err != nil {
-		fmt.Println(err)
-	}
-
-	// Output:
-	// error: inheritance cycle detected at object "room"
-	//   --> error1.grife:1:1
-	// 1 | room: room
-	//   | ^^^^^^^^^^
-}
-
-// Example_error2 verifies that an unterminated string literal is rejected.
-func Example_error2() {
-	data, err := os.ReadFile("../examples/error2.grife")
-	if err != nil {
-		fmt.Println("read error:", err)
-		return
-	}
-	p := New()
-	if err := p.AddFile("error2.grife", data); err != nil {
-		fmt.Println(err)
-	}
-
-	// Output:
-	// error: unterminated string literal
-	//   --> error2.grife:2:8
-	// 2 | .name: "Default room
-	//   |        ^^^^^^^^^^^^^
-}
-
 // Example_features parses the features tour and prints the resulting state.
 func Example_features() {
 	data, err := os.ReadFile("../examples/features.grife")

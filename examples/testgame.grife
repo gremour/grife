@@ -1,0 +1,12 @@
+kitchen: room
+.title: "Кухня"
+.desc: "Уютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол."
+.e: @cellar
+
+cellar: room
+.title: "Погреб кухни"
+.desc: "Здесь сыро и прохладно."
+.w: @kitchen
+
+__player:
+.location: @kitchen

@@ -74,6 +74,9 @@ type token struct {
 	kind tokenKind
 	text string
 	pos  model.Pos
+	// parts carries the literal/expression parts of an interpolated string
+	// (kind tokString with interpolation). It is nil for a plain literal.
+	parts []model.StrPart
 }
 
 // codeLexer turns a code fragment's text into a slice of tokens, stopping at
@@ -256,7 +259,9 @@ func (lx *codeLexer) scanOne() error {
 	case '!':
 		return lx.scanBang()
 	case '"':
-		return lx.scanString()
+		return lx.scanString('"')
+	case '\'':
+		return lx.scanString('\'')
 	case ':':
 		lx.advance()
 		lx.emit(tokColon, ":")
@@ -416,19 +421,31 @@ func (lx *codeLexer) scanIdent() error {
 }
 
 // scanString reads a quoted string literal, processing the C-style escapes the
-// language recognises (`\\`, `\"`, `\n`, `\{`, `\}`); any other escape drops
-// the backslash. Braces inside the literal are consumed verbatim so they never
-// act as block delimiters at the code layer. An unterminated string is an
-// error.
-func (lx *codeLexer) scanString() error {
+// language recognises (`\\`, `\"`/`\'`, `\n`, `\{`, `\}`); any other escape drops
+// the backslash. quote is the opening delimiter (`"` or `'`, interchangeable).
+//
+// An unescaped `{` opens an interpolation: an embedded code expression whose
+// value is rendered and spliced into the string. The literal runs and each
+// `{ ... }` expression become the parts of a tokString token (see StrPart), so
+// the parser builds a StrInterp node. An escaped `\{` is a literal brace and is
+// not interpolation. An unterminated string is an error.
+func (lx *codeLexer) scanString(quote byte) error {
 	lx.advance() // opening quote
 	var sb strings.Builder
+	var parts []model.StrPart
+	interp := false
+	flush := func() {
+		if sb.Len() > 0 {
+			parts = append(parts, model.StrPart{Text: sb.String()})
+			sb.Reset()
+		}
+	}
 	for {
 		c := lx.peek()
 		if c == 0 {
 			return parseErrorf(lx.pos, "unterminated string literal")
 		}
-		if c == '"' {
+		if c == quote {
 			lx.advance()
 			break
 		}
@@ -439,8 +456,8 @@ func (lx *codeLexer) scanString() error {
 			case '\\':
 				sb.WriteByte('\\')
 				lx.advance()
-			case '"':
-				sb.WriteByte('"')
+			case quote:
+				sb.WriteByte(quote)
 				lx.advance()
 			case 'n':
 				sb.WriteByte('\n') // explicit `\n` escape: a hard line break
@@ -457,6 +474,31 @@ func (lx *codeLexer) scanString() error {
 					sb.WriteByte(e)
 					lx.advance()
 				}
+			}
+			continue
+		}
+		if c == '{' {
+			// Interpolation: an embedded code expression. Find its matching '}'
+			// in the raw source (skipping nested strings and blocks), parse the
+			// inner text as an expression, and record it as a part.
+			interp = true
+			open := lx.i
+			openPos := lx.pos
+			end, err := blockEnd(lx.src, open, openPos)
+			if err != nil {
+				return err
+			}
+			flush()
+			innerPos := openPos
+			innerPos.Col++ // the expression begins one column after '{'
+			expr, err := parseInterpExpr(lx.src[open+1:end-1], innerPos)
+			if err != nil {
+				return err
+			}
+			parts = append(parts, model.StrPart{Expr: expr})
+			// Advance past the whole `{ ... }` block, keeping lx.pos in sync.
+			for lx.i < end {
+				lx.advance()
 			}
 			continue
 		}
@@ -492,8 +534,101 @@ func (lx *codeLexer) scanString() error {
 		sb.WriteByte(c)
 		lx.advance()
 	}
-	lx.emit(tokString, sb.String())
+	plain := sb.String() // cache the literal for the non-interpolated emit
+	flush()
+	if interp {
+		lx.toks = append(lx.toks, partsToken(parts, lx.start))
+	} else {
+		// Plain literal: single text part, reported as the bare string.
+		lx.emit(tokString, plain)
+	}
 	return nil
+}
+
+// partsToken wraps interpolated string parts in a tokString token.
+func partsToken(parts []model.StrPart, pos model.Pos) token {
+	return token{kind: tokString, parts: parts, pos: pos}
+}
+
+// blockEnd returns the index just after the `}` that matches the `{` at index
+// at. It skips quoted strings (both `"` and `'`, with backslash escapes) and
+// nested `{ ... }` blocks, mirroring the way nested string code is read in the
+// data layer (readBlock). base is the position of src[at] for diagnostics.
+func blockEnd(src string, at int, base model.Pos) (int, error) {
+	depth := 1
+	i := at + 1
+	for i < len(src) {
+		c := src[i]
+		switch c {
+		case '{':
+			depth++
+			i++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1, nil
+			}
+			i++
+		case '"', '\'':
+			j, err := stringEnd(src, i, c, base)
+			if err != nil {
+				return 0, err
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return 0, parseErrorf(base, "unterminated interpolation block")
+}
+
+// stringEnd returns the index just past the closing quote of the string literal
+// starting at src[at] (the opening quote, src[at] == quote). It handles
+// backslash escapes and nested `{ ... }` interpolation blocks (so a `}` inside a
+// nested string expression does not end the enclosing block).
+func stringEnd(src string, at int, quote byte, base model.Pos) (int, error) {
+	i := at + 1
+	for i < len(src) {
+		c := src[i]
+		if c == '\\' {
+			i += 2
+			continue
+		}
+		if c == quote {
+			return i + 1, nil
+		}
+		if c == '{' {
+			j, err := blockEnd(src, i, base)
+			if err != nil {
+				return 0, err
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return 0, parseErrorf(base, "unterminated string literal")
+}
+
+// parseInterpExpr parses the raw text of a `{ ... }` interpolation into a single
+// expression. It runs the same lexer+parser, so nested interpolations, method
+// calls and quoted strings inside the block all work; the whole block text must
+// be exactly one expression.
+func parseInterpExpr(text string, pos model.Pos) (model.Expr, error) {
+	var sub codeLexer
+	sub.init(text, pos)
+	if err := sub.scan(); err != nil {
+		return nil, err
+	}
+	p := codeParser{toks: sub.toks}
+	e, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if p.cur().kind != tokEOF {
+		return nil, parseErrorf(p.cur().pos, "unexpected token %q in interpolation", p.cur().text)
+	}
+	return e, nil
 }
 
 // trimTrailing removes trailing spaces and tabs from a string builder, so a
@@ -1109,7 +1244,10 @@ func (p *codeParser) parsePrimary() (model.Expr, error) {
 		p.advance()
 		return numberLit(t)
 	case tokString:
-		p.advance()
+		t := p.advance()
+		if t.parts != nil {
+			return &model.StrInterp{Pos: t.pos, Parts: t.parts}, nil
+		}
 		return &model.StrLit{Pos: t.pos, Val: t.text}, nil
 	case tokTrue:
 		p.advance()

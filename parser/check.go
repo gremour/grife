@@ -300,6 +300,13 @@ func (c *codeChecker) checkExpr(e model.Expr) stype {
 		return stype{kind: stFloat}
 	case *model.StrLit:
 		return stype{kind: stString}
+	case *model.StrInterp:
+		for _, part := range n.Parts {
+			if part.Expr != nil {
+				c.checkExpr(part.Expr)
+			}
+		}
+		return stype{kind: stString}
 	case *model.BoolLit:
 		return stype{kind: stBool}
 	case *model.NoneLit:

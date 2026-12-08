@@ -71,6 +71,10 @@ that is the next step. `architecture.md` describes how it should be built.
 - Language example files use the `.grife` extension.
 - Examples live in `examples/` with meaningful names (`basic.grife`).
 - All documentation is written in English (see the language notice above).
+- **Do not edit the author's comments in `stdlib/stdru.grife` and
+  `examples/testgame.grife`.** When the user asks to fix or change the code in
+  these two files, leave the existing `#` comments exactly as the user wrote
+  them. This is an explicit user preference.
 
 ## Reminder: keep README.md's completed-features list in sync
 

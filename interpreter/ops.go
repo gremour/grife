@@ -335,7 +335,8 @@ func (rt *runtime) indexGet(base, idx *model.Value) (*model.Value, error) {
 		}
 		v, ok := base.Dict[idx.Str]
 		if !ok {
-			return nil, &rtError{msg: "dictionary has no key " + strq(idx.Str)}
+			// A missing dictionary key reads as `none`.
+			return model.NewValueNone(), nil
 		}
 		return rt.resolveTemplate(v, nil)
 	case model.KindRef:
@@ -348,7 +349,8 @@ func (rt *runtime) indexGet(base, idx *model.Value) (*model.Value, error) {
 		}
 		v, ok := rt.st.Lookup(obj, idx.Str)
 		if !ok {
-			return nil, &rtError{msg: "object has no field " + strq(idx.Str)}
+			// A missing field on an object reads as `none`.
+			return model.NewValueNone(), nil
 		}
 		return rt.resolveTemplate(v, obj)
 	default:

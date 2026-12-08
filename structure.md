@@ -21,6 +21,8 @@ separate executables that use the library. Each executable has its `main` under
 
 ```
 cmd/
+  grifec/
+    main.go          # the grife compiler: .grife sources -> validated GOB binary
   terminal-player/
     main.go          # the terminal player executable
 model/
@@ -42,7 +44,9 @@ serializer/
 ### `cmd/`
 
 Executables only. Every `cmd/<name>/main.go` is the entry point of one player.
-The initial reference one is **`cmd/terminal-player`** — a terminal-based player
+**`cmd/grifec`** is the grife compiler: it validates and packs `.grife` sources
+into a release GOB binary (parser → executor validation → serializer). The
+initial reference player is **`cmd/terminal-player`** — a terminal-based player
 included in the repository. A future web player would be another `cmd/<name>`.
 
 ### `model`
