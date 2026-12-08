@@ -8,6 +8,15 @@ import (
 	"github.com/gremour/grife/model"
 )
 
+// ToString renders a grife value in its string form (the same form used by the
+// `str()` builtin and string interpolation). It is the public wrapper around the
+// interpreter's internal renderer, used by the executor to present a command's
+// result to the player.
+func ToString(v *model.Value) (string, error) {
+	rt := &runtime{dbg: make([]string, 0)}
+	return rt.toString(v)
+}
+
 // toString renders a value as grife's string form — used by the `str()` builtin
 // and by template-string interpolation.
 func (rt *runtime) toString(v *model.Value) (string, error) {

@@ -1,0 +1,100 @@
+package serializer
+
+import (
+	"os"
+	"testing"
+
+	"github.com/gremour/grife/interpreter"
+	"github.com/gremour/grife/model"
+	"github.com/gremour/grife/parser"
+)
+
+// loadGame parses the Russian stdlib plus the sample game into a State.
+func loadGame(t *testing.T) *model.State {
+	t.Helper()
+	p := parser.New()
+	for _, f := range []struct{ name, path string }{
+		{"stdlib", "../stdlib/stdru.grife"},
+		{"game", "../examples/testgame.grife"},
+	} {
+		data, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", f.path, err)
+		}
+		if err := p.AddFile(f.name, data); err != nil {
+			t.Fatalf("parse %s: %v", f.path, err)
+		}
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	return st
+}
+
+// TestRoundTrip proves a State survives Marshal→Unmarshal intact: data (the
+// __player.location reference), object/function collections, and the parsed
+// code-layer AST (so a `go.do(east)` call still evaluates after decoding).
+func TestRoundTrip(t *testing.T) {
+	st := loadGame(t)
+
+	data, err := Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+
+	back, err := Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+
+	// The reference payload must round-trip.
+	player := back.Get("__player")
+	if player == nil {
+		t.Fatal("decoded state has no __player")
+	}
+	loc, ok := back.Lookup(player, "location")
+	if !ok || loc.Kind != model.KindRef || loc.Ref != "kitchen" {
+		t.Fatalf("decoded __player.location = %+v, want ref to kitchen", loc)
+	}
+
+	// Function/object collections must survive.
+	if back.Get("kitchen") == nil || back.Get("east") == nil {
+		t.Fatalf("decoded state missing objects")
+	}
+	if back.Functions()["move_player"] == nil {
+		t.Fatalf("decoded state missing the move_player function")
+	}
+
+	// The code-layer AST must survive: run a move against the decoded state and
+	// expect the cellar description, which requires interpreter bodies for
+	// go.do, move_player and __describe to decode correctly.
+	prog, err := parser.ParseProgram(`go.do(east)`, model.Pos{File: "t", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	val, _, err := interpreter.Evaluate(back, nil, prog, false)
+	if err != nil {
+		t.Fatalf("Evaluate on decoded state: %v", err)
+	}
+	want := "Погреб кухни\nЗдесь сыро и прохладно.\nВыходы: запад"
+	if val.Str != want {
+		t.Fatalf("Evaluated = %q, want %q", val.Str, want)
+	}
+}
+
+// TestRoundTripEmpty covers the degenerate empty state, which must encode and
+// decode without error and reproduce no objects/functions.
+func TestRoundTripEmpty(t *testing.T) {
+	data, err := Marshal(model.NewState())
+	if err != nil {
+		t.Fatalf("Marshal empty: %v", err)
+	}
+	back, err := Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal empty: %v", err)
+	}
+	if len(back.Objects()) != 0 || len(back.Functions()) != 0 {
+		t.Fatalf("expected empty decoded state, got %d objects, %d functions", len(back.Objects()), len(back.Functions()))
+	}
+}

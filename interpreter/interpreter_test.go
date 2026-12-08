@@ -654,3 +654,24 @@ func TestEvalTemplateErrorCarriesOwnerPath(t *testing.T) {
 		t.Fatalf("error %q does not carry the owner path", err.Error())
 	}
 }
+
+// TestEvalMissingFieldReadsNone locks in the §3 contract: reading a field/key
+// that does not exist on an object or dictionary returns `none`, not an error.
+func TestEvalMissingFieldReadsNone(t *testing.T) {
+	const game = "ship:\n.hold: 3\n"
+	cases := []struct{ code, want string }{
+		{"ship.missing == none", "true"},             // object field via select
+		{"ship.missing", "none"},                     // select reads none
+		{"ship[\"missing\"] == none", "true"},        // object field via index
+		{"ship.hold == none", "false"},               // present field is not none
+		{"clone(ship)[\"missing\"] == none", "true"}, // dictionary missing key
+	}
+	for _, c := range cases {
+		got, _, err := evalState(t, game, "", c.code, true)
+		if err != nil {
+			t.Errorf("%s: unexpected error: %v", c.code, err)
+			continue
+		}
+		expect(t, got, c.want)
+	}
+}

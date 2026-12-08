@@ -1,6 +1,8 @@
 package interpreter
 
 import (
+	"strings"
+
 	"github.com/gremour/grife/model"
 )
 
@@ -14,6 +16,8 @@ func (rt *runtime) evalExpr(e model.Expr, env *env) (*model.Value, error) {
 		return model.NewFloat(n.Val), nil
 	case *model.StrLit:
 		return model.NewString(n.Val), nil
+	case *model.StrInterp:
+		return rt.evalStrInterp(n, env)
 	case *model.BoolLit:
 		return model.NewBool(n.Val), nil
 	case *model.NoneLit:
@@ -41,6 +45,29 @@ func (rt *runtime) evalExpr(e model.Expr, env *env) (*model.Value, error) {
 	default:
 		return nil, rt.errorf(e.PosOf(), "unknown expression %T", e)
 	}
+}
+
+// evalStrInterp evaluates an interpolated code-layer string left to right:
+// literal parts are copied verbatim and each `{ ... }` expression is evaluated
+// in the current environment and spliced via its string form.
+func (rt *runtime) evalStrInterp(n *model.StrInterp, env *env) (*model.Value, error) {
+	var sb strings.Builder
+	for _, part := range n.Parts {
+		if part.Expr == nil {
+			sb.WriteString(part.Text)
+			continue
+		}
+		v, err := rt.evalExpr(part.Expr, env)
+		if err != nil {
+			return nil, err
+		}
+		s, err := rt.toString(v)
+		if err != nil {
+			return nil, err
+		}
+		sb.WriteString(s)
+	}
+	return model.NewString(sb.String()), nil
 }
 
 func (rt *runtime) evalArray(n *model.ArrayLit, env *env) (*model.Value, error) {
@@ -84,7 +111,8 @@ func (rt *runtime) evalFieldRef(n *model.FieldRef, env *env) (*model.Value, erro
 	}
 	v, ok := rt.st.Lookup(rt.base, n.Name)
 	if !ok {
-		return nil, rt.errorf(n.Pos, "object has no field %q", n.Name)
+		// A missing field on the current object reads as `none`.
+		return model.NewValueNone(), nil
 	}
 	// A field whose value is a template (an interpolated string) is folded into
 	// a finished string here, at read time, resolved against this object.

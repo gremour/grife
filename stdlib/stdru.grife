@@ -1,0 +1,69 @@
+# Это стандартная библиотека, определяющая базовые механики и объекты в игре,
+# чтобы можно было создавать игры. Компилируйте её со своим файлом игры, чтобы
+# использовать базовый фукционал, либо делайте копию и редактируйте для своих нужд.
+#
+# Объекты с префиксом __ знакомы executor, который управляет шагами игры.
+
+# Родительский объект для всех комнат.
+room:
+.title: "<комната>"
+.desc: "<нет описания>"
+
+# Части света.
+
+north:
+.name: "север"
+.field: "n"
+
+south:
+.name: "юг"
+.field: "s"
+
+west:
+.name: "запад"
+.field: "w"
+
+east:
+.name: "восток"
+.field: "e"
+
+# Игрок — камера в мир. `__player.location` указывает на текущую комнату.
+# Скрипт игры ОБЯЗАТЕЛЬНО должен объявить обхект __player определить .location
+# указывающий на стартовую комнату.
+#__player:
+#.location: @startingRoom
+
+# Глагол: ещё один объект, о котором знает executor. Когда игрок вводит команду,
+# первым словом является глагол. Executor ищет глагол, соответствующий
+# введённому игроком, и исполняет его функцию do.
+# Этот объект наследуют другие глаголы.
+__verb:
+.do: => { "Этот глагол не реализован" }
+
+# Глагол перемещения.
+go: __verb
+.name: идти
+.do: dir => {
+    if dir.field == none { return "Нет такого направления" }
+    current: __player.location
+    if current == none { return "Твоё местоположение неизвестно" }
+    target: current[dir.field]
+    if target == none { return "Нет выхода в этом направлении" }
+    move_player(target)
+}
+
+move_player: target => {
+    __player.location = target
+    __describe(target)
+}
+
+__describe: what => {
+    exits: []
+    if what["n"] != none { exits.append("север") }
+    if what["s"] != none { exits.append("юг") }
+    if what["w"] != none { exits.append("запад") }
+    if what["e"] != none { exits.append("восток") }
+    base: what.title + "\n" + what.desc
+    if len(exits) == 0 { "{base}\nВыходов нет" }
+    else { "{base}\nВыходы: {exits.join(", ")}" }
+}

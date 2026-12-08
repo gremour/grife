@@ -56,10 +56,28 @@ type FloatLit struct {
 	Val float64
 }
 
-// StrLit is a quoted string literal.
+// StrLit is a non-interpolated quoted string literal.
 type StrLit struct {
 	Pos Pos
 	Val string
+}
+
+// StrPart is one component of an interpolated code-layer string `"a{expr}b"`:
+// either a run of literal text or an embedded `{ ... }` expression. Exactly one
+// of Text / Expr is meaningful.
+type StrPart struct {
+	Text string // literal text run
+	Expr Expr   // interpolation expression; nil when this part is literal text.
+}
+
+// StrInterp is an interpolated string literal at the code layer:
+// `"a{expr}b{w}c"`. Its literal parts and interpolation expressions are
+// evaluated left to right and concatenated in order. Interpolation is evaluated
+// in the same environment as the surrounding expression, so it may read locals,
+// `.`-fields and call functions.
+type StrInterp struct {
+	Pos   Pos
+	Parts []StrPart
 }
 
 // ArrayLit is an array literal `[e1, e2, ...]`.
@@ -208,6 +226,7 @@ type Assign struct {
 func (*IntLit) exprNode()    {}
 func (*FloatLit) exprNode()  {}
 func (*StrLit) exprNode()    {}
+func (*StrInterp) exprNode() {}
 func (*ArrayLit) exprNode()  {}
 func (*BoolLit) exprNode()   {}
 func (*NoneLit) exprNode()   {}
@@ -224,6 +243,7 @@ func (*Index) exprNode()     {}
 func (n *IntLit) PosOf() Pos    { return n.Pos }
 func (n *FloatLit) PosOf() Pos  { return n.Pos }
 func (n *StrLit) PosOf() Pos    { return n.Pos }
+func (n *StrInterp) PosOf() Pos { return n.Pos }
 func (n *ArrayLit) PosOf() Pos  { return n.Pos }
 func (n *BoolLit) PosOf() Pos   { return n.Pos }
 func (n *NoneLit) PosOf() Pos   { return n.Pos }

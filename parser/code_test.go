@@ -223,7 +223,7 @@ func TestParseObjectKeyword(t *testing.T) {
 }
 
 func TestParseStringEscapes(t *testing.T) {
-	x := parseOne(t, `"Use { these } literally."`)
+	x := parseOne(t, `"Use \{ these \} literally."`)
 	s, ok := x.(*model.StrLit)
 	if !ok {
 		t.Fatalf("expected StrLit, got %T", x)
@@ -250,6 +250,79 @@ func TestParseStringEOLFolding(t *testing.T) {
 		if s.Val != tc.want {
 			t.Fatalf("parseOne(%q).Val = %q, want %q", tc.src, s.Val, tc.want)
 		}
+	}
+}
+
+func TestParseInterpolatedString(t *testing.T) {
+	// `"a{expr}b"` splits into literal text and embedded-expression parts.
+	x := parseOne(t, `"Hello {name}!"`)
+	si, ok := x.(*model.StrInterp)
+	if !ok {
+		t.Fatalf("expected StrInterp, got %T", x)
+	}
+	if len(si.Parts) != 3 {
+		t.Fatalf("got %d parts, want 3", len(si.Parts))
+	}
+	if si.Parts[0].Text != "Hello " || si.Parts[0].Expr != nil {
+		t.Fatalf("part 0 = %+v, want literal 'Hello '", si.Parts[0])
+	}
+	if si.Parts[1].Expr == nil {
+		t.Fatalf("part 1 should be an interpolation expression")
+	}
+	if id, ok := si.Parts[1].Expr.(*model.Ident); !ok || id.Name != "name" {
+		t.Fatalf("part 1 expr = %#v, want Ident 'name'", si.Parts[1].Expr)
+	}
+	if si.Parts[2].Text != "!" || si.Parts[2].Expr != nil {
+		t.Fatalf("part 2 = %+v, want literal '!'", si.Parts[2])
+	}
+}
+
+func TestParseInterpolatedStringMethodCall(t *testing.T) {
+	// The case from the stdlib: `"{exits.join(", ")}"` must parse — the inner
+	// quoted string inside the interpolation must not break the brace matching.
+	x := parseOne(t, "\"{exits.join(\", \")}\"")
+	si, ok := x.(*model.StrInterp)
+	if !ok {
+		t.Fatalf("expected StrInterp, got %T", x)
+	}
+	if len(si.Parts) != 1 || si.Parts[0].Expr == nil {
+		t.Fatalf("unexpected parts: %+v", si.Parts)
+	}
+	call, ok := si.Parts[0].Expr.(*model.Call)
+	if !ok {
+		t.Fatalf("interp expr should be a Call, got %T", si.Parts[0].Expr)
+	}
+	sel, ok := call.Fn.(*model.Select)
+	if !ok || sel.Name != "join" {
+		t.Fatalf("call fn should be Select 'join', got %#v", call.Fn)
+	}
+}
+
+func TestParseSingleQuoteString(t *testing.T) {
+	// `'...'` is an interchangeable string delimiter; `\'` escapes a quote.
+	x := parseOne(t, `'it\'s'`)
+	s, ok := x.(*model.StrLit)
+	if !ok {
+		t.Fatalf("expected StrLit, got %T", x)
+	}
+	if s.Val != "it's" {
+		t.Fatalf("single-quoted string = %q, want \"it's\"", s.Val)
+	}
+}
+
+func TestParseSingleQuoteInterpolation(t *testing.T) {
+	// Alternate quotes let an inner string avoid the outer delimiter conflict:
+	// `"{exits.join(', ')}"` parses just like the double-quote version.
+	x := parseOne(t, "\"v={exits.join(', ')}\"")
+	si, ok := x.(*model.StrInterp)
+	if !ok {
+		t.Fatalf("expected StrInterp, got %T", x)
+	}
+	if len(si.Parts) != 2 || si.Parts[1].Expr == nil {
+		t.Fatalf("unexpected parts: %+v", si.Parts)
+	}
+	if _, ok := si.Parts[1].Expr.(*model.Call); !ok {
+		t.Fatalf("interp expr should be a Call, got %T", si.Parts[1].Expr)
 	}
 }
 

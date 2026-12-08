@@ -13,7 +13,10 @@ This is in the early stage of development right now. What is done:
 - Architecture and design;
 - Parser implementation for data layer;
 - Parser implementation for code layer;
-- Interpreter (code evaluation).
+- Interpreter (code evaluation);
+- Basic executor to execute very basic game example, anong with example game (verification postponed until player implementation);
+- Serializer to save/load parsed state to/from binary file for released games and game saves;
+- `grifec` compiler that translates a list of `.grife` files into binary release file to play with (future) player.
 
 # Disclaimer
 

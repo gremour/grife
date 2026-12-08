@@ -325,13 +325,15 @@ func (rt *runtime) readField(recv *model.Value, name string) (*model.Value, erro
 		}
 		v, ok := rt.st.Lookup(obj, name)
 		if !ok {
-			return nil, &rtError{msg: "object has no field " + strq(name)}
+			// A missing field on an object reads as `none` (architecture §3).
+			return model.NewValueNone(), nil
 		}
 		return rt.resolveTemplate(v, obj)
 	case model.KindDict:
 		v, ok := recv.Dict[name]
 		if !ok {
-			return nil, &rtError{msg: "dictionary has no key " + strq(name)}
+			// A missing dictionary key reads as `none`.
+			return model.NewValueNone(), nil
 		}
 		return rt.resolveTemplate(v, nil)
 	default:
