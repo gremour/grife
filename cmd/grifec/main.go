@@ -19,7 +19,7 @@ import (
 )
 
 func main() {
-	out := flag.String("o", "", "path of the gob file to write")
+	out := flag.String("o", "", "path of the .grifegm file to write")
 	flag.Usage = usage
 	flag.Parse()
 
@@ -66,11 +66,12 @@ func fail(format string, args ...any) {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: grifec -o <output.gob> <file.grife> [<file2.grife> ...]
+	fmt.Fprint(os.Stderr, `usage: grifec -o <output.grifegm> <file.grife> [<file2.grife> ...]
 
-Compiles .grife sources into a release GOB binary. It parses the sources, runs
-the executor's game validation (the player contract, etc.), and writes the GOB
-to -o. It exits with a non-zero status on any parse, validation or
+Compiles .grife sources into a release grife game (a .grifegm file holding a
+GOB-serialized state). It parses the sources, runs
+the executor's game validation (the player contract, etc.), and writes the
+.grifegm to -o. It exits with a non-zero status on any parse, validation or
 serialization error.
 `)
 }

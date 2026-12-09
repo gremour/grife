@@ -77,7 +77,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Evaluate on decoded state: %v", err)
 	}
-	want := "Погреб кухни\nЗдесь сыро и прохладно.\nВыходы: запад"
+	want := "<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>"
 	if val.Str != want {
 		t.Fatalf("Evaluated = %q, want %q", val.Str, want)
 	}

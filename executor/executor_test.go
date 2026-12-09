@@ -2,7 +2,6 @@ package executor
 
 import (
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -34,41 +33,21 @@ func loadGame(t *testing.T) *model.State {
 	return st
 }
 
-// TestRun plays a short session through Executor.Run: the player steps east
-// into the cellar and back west into the kitchen, then issues a command with an
-// unknown subject and an unknown verb, and finally "exit". It checks the exact
-// output lines the loop produces.
-func TestRun(t *testing.T) {
+// TestStepSuccess runs a couple of valid commands through Step and checks the
+// reported text (the verb result) on stdout, with no Err and no Exit.
+func TestStepSuccess(t *testing.T) {
 	st := loadGame(t)
 
-	commands := []string{
-		"идти восток",
-		"идти запад",
-		"идти подвал", // no object named "подвал"
-		"прыгать",     // no verb named "прыгать"
-		"exit",
+	res := Step(st, "идти восток")
+	if res.Err != nil {
+		t.Fatalf("unexpected error: %v", res.Err)
 	}
-	i := 0
-	in := func() (string, bool) {
-		if i >= len(commands) {
-			return "", false
-		}
-		l := commands[i]
-		i++
-		return l, true
+	if res.Exit {
+		t.Fatal("a normal command must not stop the loop")
 	}
-
-	var outputs []string
-	Run(st, in, func(text string) { outputs = append(outputs, text) })
-
-	want := []string{
-		"Погреб кухни\nЗдесь сыро и прохладно.\nВыходы: запад",
-		"Кухня\nУютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол.\nВыходы: восток",
-		"there's no подвал here",
-		"unknown verb: прыгать",
-	}
-	if !reflect.DeepEqual(outputs, want) {
-		t.Fatalf("outputs:\n  got  %q\n  want %q", outputs, want)
+	want := "<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>"
+	if res.Text != want {
+		t.Fatalf("Text = %q, want %q", res.Text, want)
 	}
 }
 
@@ -76,44 +55,68 @@ func TestRun(t *testing.T) {
 func TestStepUnknownVerb(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "полететь")
-	if res.Text != "unknown verb: полететь" {
-		t.Fatalf("Text = %q, want %q", res.Text, "unknown verb: полететь")
+	if res.Err == nil {
+		t.Fatalf("expected an Err, got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "unknown verb") {
+		t.Fatalf("Err = %q, want it to mention 'unknown verb'", res.Err)
+	}
+	if res.Text != "" {
+		t.Fatalf("an error must leave Text empty, got %q", res.Text)
 	}
 	if res.Exit {
 		t.Fatal("unknown verb must not stop the loop")
 	}
 }
 
+// TestStepUnknownSubject checks a command whose verb exists but whose subject
+// names no object.
+func TestStepUnknownSubject(t *testing.T) {
+	st := loadGame(t)
+	res := Step(st, "идти подвал")
+	if res.Err == nil {
+		t.Fatalf("expected an Err, got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "no подвал here") {
+		t.Fatalf("Err = %q, want it to mention the missing subject", res.Err)
+	}
+	if res.Exit {
+		t.Fatal("unknown subject must not stop the loop")
+	}
+}
+
 // TestStepExit checks that the "exit" command stops the loop without producing
-// output.
+// output or an error.
 func TestStepExit(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "exit")
 	if !res.Exit {
 		t.Fatalf("expected Exit=true, got %+v", res)
 	}
-	if res.Text != "" {
-		t.Fatalf("exit must produce no text, got %q", res.Text)
+	if res.Text != "" || res.Err != nil {
+		t.Fatalf("exit must produce no text/err, got %+v", res)
 	}
 }
 
-// TestStepEmptyLine checks that a blank line does nothing.
+// TestStepEmptyLine checks that a blank line is a no-op.
 func TestStepEmptyLine(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "   ")
-	if res.Text != "" || res.Exit {
+	if res.Text != "" || res.Exit || res.Err != nil {
 		t.Fatalf("blank line should be a no-op, got %+v", res)
 	}
 }
 
-// TestRunEndOfInput checks that Run stops when the input func reports end of
-// input without an explicit "exit".
-func TestRunEndOfInput(t *testing.T) {
-	st := loadGame(t)
-	var outputs []string
-	Run(st, func() (string, bool) { return "", false }, func(text string) { outputs = append(outputs, text) })
-	if len(outputs) != 0 {
-		t.Fatalf("expected no outputs, got %v", outputs)
+// TestStepRequiresPlayer checks that a state without __player is reported as an
+// error rather than being processed.
+func TestStepRequiresPlayer(t *testing.T) {
+	st := model.NewState()
+	res := Step(st, "идти восток")
+	if res.Err == nil {
+		t.Fatalf("expected an Err, got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "__player") {
+		t.Fatalf("Err = %q, want it to mention __player", res.Err)
 	}
 }
 
@@ -168,31 +171,5 @@ func TestValidate(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
-	}
-}
-
-// TestStepRequiresPlayer checks that a state without __player is reported as
-// such by Step (as a user-facing message) rather than being processed.
-func TestStepRequiresPlayer(t *testing.T) {
-	st := model.NewState()
-	res := Step(st, "идти восток")
-	if !strings.Contains(res.Text, "__player") {
-		t.Fatalf("Text = %q, want it to mention __player", res.Text)
-	}
-}
-
-// TestRunRequiresPlayer checks that Run reports an invalid player state to the
-// output handler and stops without reading any input.
-func TestRunRequiresPlayer(t *testing.T) {
-	st := model.NewState()
-	called := false
-	var messages []string
-	in := func() (string, bool) { called = true; return "exit", true }
-	Run(st, in, func(text string) { messages = append(messages, text) })
-	if called {
-		t.Fatal("Run must not read input when the state is not playable")
-	}
-	if len(messages) != 1 || !strings.Contains(messages[0], "__player") {
-		t.Fatalf("expected one __player diagnostic, got %v", messages)
 	}
 }

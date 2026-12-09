@@ -33,8 +33,8 @@ The language is called **Grife** (after the `.grife` file extension).
 ## Files in the repository
 
 - `AGENTS.md` — this file.
-- `structure.md` — the project layout: the grife library packages (`model`,
-  `parser`, `executor`, `interpreter`, `builtin`, `serializer`) and player
+- `layout.md` — the project layout: the grife library packages (`model`,
+  `parser`, `executor`, `interpreter`, `builtin`, `serializer`) and the
   executables under `cmd/`.
 - `architecture.md` — the recorded architectural decisions and language design.
   No code, decisions only. The primary source of truth on semantics: data model,
@@ -48,8 +48,8 @@ The language is called **Grife** (after the `.grife` file extension).
 
 ## Directory layout
 
-- `cmd/` — player executables (each with its own `main.go`), e.g.
-  `cmd/terminal-player`.
+- `cmd/` — executables (each with its own `main.go`): `cmd/grifec` (the grife
+  compiler) and `cmd/congrife` (the console player).
 - `model/` — in-memory state structures and the methods/functions that work on them.
 - `parser/` — parses `.grife` files (`AddFile` / `Finalize`) into a `State`.
 - `executor/` — analyses a user's command and returns result + debug + error.
@@ -59,7 +59,7 @@ The language is called **Grife** (after the `.grife` file extension).
   decides how to store/read the bytes).
 - `examples/` — `.grife` example files.
 
-See `structure.md` for full details.
+See `layout.md` for full details.
 
 ## Current state
 
