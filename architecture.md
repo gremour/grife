@@ -487,14 +487,18 @@ The engine is split into distinct components along a pipeline:
 4. **Debug and diagnostics tooling** — a cross-cutting concern covering stages
    1–3: parse diagnostics (file : line : position : source line : reason),
    readable state dump, and the `debug()` built-in.
-5. **Executor** — analyses a user's command (see 11.5): tokenizes and splits it,
-   finds the verb and objects, and invokes the verb's `action` (written in grife),
-   returning the result, debug output, and an error. Game mechanics beyond `action`
-   (verbs, world model) live in grife on top of the interpreter.
+5. **Executor** — analyses a **single** user's command (see 11.5): tokenizes it,
+   finds the verb and objects, and invokes the verb's `do` function (written in
+   grife), returning the result text, the debug output, and an error. It is a
+   **per-command, stateless analysis step** — it does **not** own the game loop,
+   which belongs to the player. Game mechanics beyond `do` (verbs, world model)
+   live in grife on top of the interpreter.
 6. **Player** — an executable (its own `main`, under `cmd/`) that plays the game.
-   It drives the loop: reads a state file, calls the executor each turn, renders
-   the result for the user, and handles special meta-commands (quit, help).
-   The initial one is `cmd/terminal-player`; a web player would be another `cmd/`.
+   It **owns the game loop**: reads a state file (GOB), validates it, reads each
+   input line and passes it **verbatim** to the executor, then routes the result
+   to the user — normal output to stdout, debug lines to stdout (with `-v`), and
+   command/runtime errors to stderr. It also handles the special "exit" command.
+   The console player is `cmd/congrife`; a web player would be another `cmd/`.
 7. **Serializer** — converts a `State` to/from GOB bytes in memory. It does **no**
    file I/O; where the bytes are stored (file, database, network) is the player's
    decision. The state is encoded directly: its object/function maps are
@@ -505,7 +509,7 @@ The engine is split into distinct components along a pipeline:
    bodies.
 8. **Builtin** — implementations of the built-in functions exported to grife.
 9. **grifec** — the grife compiler: a `cmd/grifec` executable that turns `.grife`
-   sources into a release GOB binary. It parses the sources, then runs the same
+   sources into a release `.grifegm` game (a GOB-serialized state). It parses the sources, then runs the same
    game validation the executor performs when a game starts (so a game that would
    break at runtime is rejected at build time), and finally writes the
    serialized state to a file. It is the release-time gate between the author's
@@ -609,19 +613,37 @@ command — the cycle of tokenizing a command, finding its verb, and invoking th
 verb's `action`. grife provides the action logic and the world model; it never sees
 the raw command string.
 
+> **Where does the loop live?** The **player** owns the game loop (the reading of
+> input lines), not the executor. The executor is deliberately a **stateless,
+> per-command step**: it takes one command line and returns `(result, debug,
+> error)`. The player reads a line, hands it verbatim to the executor, routes the
+> three outputs (result→stdout, debug→stdout with `-v`, error→stderr), and stops
+> on the special "exit" command. This keeps the library reusable (a web player
+> wants its own event-driven loop) and the executor free of I/O. (An earlier
+> draft put `Run` inside the executor; it was moved to the player so the player
+> feeds input *to* the executor rather than the other way round.)
+
 ### The executor's command handling
 
-The executor is responsible for:
+The current executor implements a deliberately **minimal** parsing model (the
+morphology-driven design below is the long-term goal, not yet implemented):
 
-1. **Receiving the initial state** — from the parser (which reads `.grife` files)
-   or from a loaded saved game.
-2. **A single command:** tokenize it → when needed split it into independent
-   commands (e.g. joined by the conjunction "and"/"и") → find the verb and the
-   objects it acts on → **invoke the verb's `action`, passing it the objects**.
-3. **Return the result** (the string from `action`), debug output, and an error if
-   the command could not be executed.
-4. **Special commands are handled by the executor itself**, without calling grife:
-   quit, help, and similar meta-commands.
+1. **Whitespace compaction**: the command line is split into words — repeated
+   spaces collapse, and leading/trailing space is trimmed. The first word is the
+   **verb**, the rest are its arguments (subjects).
+2. **Verb resolution**: the first word is looked up among the state's objects that
+   inherit (transitively) from `__verb`, matching the `name` field.
+3. **Subject resolution**: each remaining word is looked up among **all** objects
+   by `name`. (No conjunctions "and"/"и", no grammatical cases/prepositions yet.)
+4. **Invoke the verb's `do`** function with the subject objects as arguments; the
+   returned string is the result text.
+5. **Special commands** (`exit`) are handled directly, without calling grife.
+
+Each of these outcomes is returned as an ordinary value, not a fatal error, so the
+player's loop can continue after a bad command: a command-level problem (unknown
+verb, no such subject, no working `do`) or a runtime error is reported via
+`error` (printed to stderr), while the verb's output text goes to stdout and
+`debug()` lines are collected separately.
 
 So `action` is the **single point where a command reaches grife**. There is no
 separate `output()` built-in: the string returned by `action` is what the executor
@@ -837,6 +859,6 @@ the executor handles text input and hands `action` ready-made arguments.
 | Errors | parse (static, `file:line:col + source line + cause`, Rust-style caret with `file:line:column` in the margin) and runtime (dynamic, with snippet path trace; optional source excerpt via the state's debug info) |
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
 | Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
-| Command loop | executor (library) analyses each command; `action` is the single point grife is reached; it returns the result + debug lines + error (no `input`/`output` built-ins); verbs carry `action` + hint fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); rooms link via direction fields `.n`/`.s`/...; the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); the player executable decides the storage and drives the game loop |
-| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release GOB; the player (executor) validates again at start for saved/loaded games; `__player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
-| Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds |
+| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops on "exit"; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input`/`output` built-ins; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
+| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `__player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
+| Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds, `cmd/congrife` for playing |

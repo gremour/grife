@@ -1,10 +1,11 @@
-// Package executor analyses and runs the player's commands.
+// Package executor analyses and runs a single player command.
 //
 // It is the glue between the user and the interpreter: given a game state and a
-// way to read command lines, it runs the game loop, resolves each command's verb
-// and subject(s), calls the verb's `do` function and hands the resulting text to
-// the caller for display. The executor owns no presentation (that is the
-// player's job): it only decides what text each command should show.
+// command line, it resolves the command's verb and subject(s), calls the verb's
+// `do` function and reports the result, the debug output and any error back to
+// the caller. The executor owns no presentation and no game loop — that is the
+// player's (an executable such as `cmd/congrife`) job: the player reads a line,
+// hands it to Step, and routes Step's result to the user.
 package executor
 
 import (
@@ -15,46 +16,11 @@ import (
 	"github.com/gremour/grife/model"
 )
 
-// Input is a source of player command lines. Each call returns the next line and
-// ok=true, or ok=false when the input is exhausted (end of input / file).
-type Input func() (line string, ok bool)
-
-// Output receives the text a command produces for the player.
-type Output func(text string)
-
-// Run drives the game loop until the special "exit" command or the end of
-// input. Each line read from in is executed and its resulting text delivered to
-// out. After the "exit" command (or end of input) Run returns.
-//
-// The player contract is validated first: if st does not contain a playable
-// __player (see Validate), the diagnostic is delivered to out and Run returns
-// without reading any input.
-func Run(st *model.State, in Input, out Output) {
-	if err := Validate(st); err != nil {
-		if out != nil {
-			out(err.Error())
-		}
-		return
-	}
-	for {
-		line, ok := in()
-		if !ok {
-			return
-		}
-		res := Step(st, line)
-		if res.Text != "" {
-			out(res.Text)
-		}
-		if res.Exit {
-			return
-		}
-	}
-}
-
 // Validate checks that st is a playable game state. It verifies that the state
 // defines the __player object and that its `location` is not `none` but a
 // reference to an existing object (the starting room). This is the executor's
-// contract on the state — the parser itself stays game-agnostic.
+// contract on the state — the parser itself stays game-agnostic. The player
+// calls it once on startup (for a released GOB) before entering the loop.
 func Validate(st *model.State) error {
 	obj := st.Get("__player")
 	if obj == nil {
@@ -76,11 +42,41 @@ func Validate(st *model.State) error {
 	return nil
 }
 
-// Result reports the outcome of one command line.
+// Result reports the outcome of one command line or of game startup.
 type Result struct {
-	Text  string   // the text to show the player (verb result or a diagnostic line).
+	Text  string   // the text to show on stdout: the verb's result text.
 	Debug []string // debug() output collected from the executed grife code.
-	Exit  bool     // the command was the special "exit" command.
+	Err   error    // a command-level error to print on stderr: unknown verb,
+	// unknown subject, a verb without a working `do`, or a runtime error. When
+	// Err is non-nil, Text is empty.
+	Exit bool // the command was the special "exit" command.
+}
+
+// Start reports what a game should show when it begins: the value of the
+// `__intro` verb's `do` (a welcome text) followed by the `__look` verb's `do`
+// (the starting location's description). Both are optional — a missing one is
+// skipped. It is called by the player once, before the command loop.
+func Start(st *model.State) *Result {
+	if err := Validate(st); err != nil {
+		return &Result{Err: err}
+	}
+	var parts []string
+	var dbg []string
+	for _, id := range []string{"__intro", "__look"} {
+		o := st.Get(id)
+		if o == nil {
+			continue
+		}
+		text, d, err := runDo(st, o)
+		dbg = append(dbg, d...)
+		if err != nil {
+			return &Result{Debug: dbg, Err: err}
+		}
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return &Result{Text: strings.Join(parts, "\n"), Debug: dbg}
 }
 
 // Step parses and executes one command line against st. It resolves the verb
@@ -88,11 +84,12 @@ type Result struct {
 // name ("there's no <word> here" when one is missing), then calls the verb's
 // `do` function with those objects and renders its result.
 //
-// Resolution and run-time problems are user-facing, so they are reported through
-// Result.Text rather than a Go error; the caller prints them and continues.
+// Resolution and run-time problems are reported through Result.Err (which the
+// player prints to stderr) rather than a Go-level fatal error, so the player's
+// loop can continue after a bad command.
 func Step(st *model.State, line string) *Result {
 	if err := Validate(st); err != nil {
-		return &Result{Text: err.Error()}
+		return &Result{Err: err}
 	}
 	if strings.TrimSpace(line) == "" {
 		return &Result{}
@@ -104,7 +101,7 @@ func Step(st *model.State, line string) *Result {
 
 	verb := findVerb(st, words[0])
 	if verb == nil {
-		return &Result{Text: "unknown verb: " + words[0]}
+		return &Result{Err: fmt.Errorf("unknown verb: %s", words[0])}
 	}
 
 	// The remaining words are the command's subjects; each must name an object.
@@ -114,17 +111,17 @@ func Step(st *model.State, line string) *Result {
 	for _, w := range words[1:] {
 		obj := findObjectByName(st, w)
 		if obj == nil {
-			return &Result{Text: "there's no " + w + " here"}
+			return &Result{Err: fmt.Errorf("there's no %s here", w)}
 		}
 		args = append(args, model.NewRef(obj.ID))
 	}
 
 	do, ok := st.Lookup(verb, "do")
 	if !ok || do.Kind != model.KindFunction {
-		return &Result{Text: "verb has no 'do' function: " + words[0]}
+		return &Result{Err: fmt.Errorf("verb has no 'do' function: %s", words[0])}
 	}
 	if do.Fn.BodyAst == nil {
-		return &Result{Text: "verb 'do' function body not parsed: " + words[0]}
+		return &Result{Err: fmt.Errorf("verb 'do' function body not parsed: %s", words[0])}
 	}
 
 	// Run the verb's `do` function through the existing interpreter boundary. The
@@ -133,16 +130,36 @@ func Step(st *model.State, line string) *Result {
 	// (e.g. move_player writes __player.location).
 	val, dbg, err := interpreter.EvaluateArgs(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false)
 	if err != nil {
-		return &Result{Text: err.Error(), Debug: dbg}
+		return &Result{Debug: dbg, Err: err}
 	}
 	if val == nil {
 		return &Result{Debug: dbg}
 	}
 	text, err := interpreter.ToString(val)
 	if err != nil {
-		return &Result{Text: err.Error(), Debug: dbg}
+		return &Result{Debug: dbg, Err: err}
 	}
 	return &Result{Text: text, Debug: dbg}
+}
+
+// runDo invokes an object's `do` function with no arguments and renders its
+// result text. It is used by Start to evaluate the optional `__intro`/`__look`
+// startup verbs. A nil or non-callable `do` yields an error (the object is
+// expected to be a verb).
+func runDo(st *model.State, obj *model.Object) (string, []string, error) {
+	do, ok := st.Lookup(obj, "do")
+	if !ok || do.Kind != model.KindFunction {
+		return "", nil, fmt.Errorf("object %s has no 'do' function", obj.ID)
+	}
+	if do.Fn.BodyAst == nil {
+		return "", nil, fmt.Errorf("object %s 'do' function body not parsed", obj.ID)
+	}
+	val, dbg, err := interpreter.EvaluateArgs(st, obj, do.Fn.BodyAst, do.Fn.Params, nil, false)
+	if err != nil {
+		return "", dbg, err
+	}
+	text, err := interpreter.ToString(val)
+	return text, dbg, err
 }
 
 // findVerb returns the first object that inherits (transitively) from __verb and
