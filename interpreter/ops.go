@@ -13,27 +13,22 @@ func (rt *runtime) evalBinary(n *model.Binary, env *env) (*model.Value, error) {
 	}
 	switch n.Op {
 	case "and", "or":
-		// Both operands must be bool (no truthiness). `and`/`or` short-circuit.
-		// `and` needs the left true before evaluating the right.
-		leftBool := l.Kind == model.KindBool
-		if !leftBool {
-			return nil, rt.errorf(n.Pos, "%q requires bool operands, got %s", n.Op, l.Kind)
-		}
+		// Short-circuiting boolean operators over truthiness (none/false are
+		// falsy, everything else is truthy). `and` needs the left true before it
+		// evaluates the right; `or` short-circuits on a true left.
+		left := truthy(l)
 		if n.Op == "and" {
-			if !l.Bool {
+			if !left {
 				return model.NewBool(false), nil
 			}
-		} else if l.Bool {
+		} else if left {
 			return model.NewBool(true), nil
 		}
 		r, err := rt.evalExpr(n.R, env)
 		if err != nil {
 			return nil, err
 		}
-		if r.Kind != model.KindBool {
-			return nil, rt.errorf(n.Pos, "%q requires bool operands, got %s", n.Op, r.Kind)
-		}
-		return model.NewBool(r.Bool), nil
+		return model.NewBool(truthy(r)), nil
 	}
 
 	r, err := rt.evalExpr(n.R, env)

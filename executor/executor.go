@@ -117,8 +117,16 @@ func Step(st *model.State, line string) *Result {
 	}
 
 	do, ok := st.Lookup(verb, "do")
-	if !ok || do.Kind != model.KindFunction {
-		return &Result{Err: fmt.Errorf("verb has no 'do' function: %s", words[0])}
+	if !ok {
+		return &Result{Err: fmt.Errorf("verb has no 'do': %s", words[0])}
+	}
+	// A `.do` that holds a plain string is a static response: return it directly
+	// with no interpretation. (Declarative `=>` functions are the general route.)
+	if do.Kind == model.KindString {
+		return &Result{Text: do.Str}
+	}
+	if do.Kind != model.KindFunction {
+		return &Result{Err: fmt.Errorf("verb 'do' must be a function or a string: %s", words[0])}
 	}
 	if do.Fn.BodyAst == nil {
 		return &Result{Err: fmt.Errorf("verb 'do' function body not parsed: %s", words[0])}
@@ -148,8 +156,15 @@ func Step(st *model.State, line string) *Result {
 // expected to be a verb).
 func runDo(st *model.State, obj *model.Object) (string, []string, error) {
 	do, ok := st.Lookup(obj, "do")
-	if !ok || do.Kind != model.KindFunction {
-		return "", nil, fmt.Errorf("object %s has no 'do' function", obj.ID)
+	if !ok {
+		return "", nil, fmt.Errorf("object %s has no 'do'", obj.ID)
+	}
+	// A `.do` that holds a plain string is a static response.
+	if do.Kind == model.KindString {
+		return do.Str, nil, nil
+	}
+	if do.Kind != model.KindFunction {
+		return "", nil, fmt.Errorf("object %s 'do' must be a function or a string", obj.ID)
 	}
 	if do.Fn.BodyAst == nil {
 		return "", nil, fmt.Errorf("object %s 'do' function body not parsed", obj.ID)

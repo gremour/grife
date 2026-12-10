@@ -136,6 +136,49 @@ func TestEvalTernary(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, got, "big")
+
+	// A `none` condition is falsy: the else-branch runs.
+	got, _, err = evalString(t, `none ? "a" : "b"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "b")
+
+	// A non-none, non-false condition (here an int) is truthy.
+	got, _, err = evalString(t, `3 ? "a" : "b"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "a")
+}
+
+func TestEvalTruthiness(t *testing.T) {
+	for src, want := range map[string]string{
+		`if none { "a" } else { "b" }`:          "b",
+		`if false { "a" } else { "b" }`:         "b",
+		`if true { "a" } else { "b" }`:          "a",
+		`if 5 { "a" } else { "b" }`:             "a",
+		`if 0 { "a" } else { "b" }`:             "a", // non-zero/non-empty not needed: 0 is truthy too
+		`if "text" { "a" } else { "b" }`:        "a",
+		`if "" { "a" } else { "b" }`:            "a", // empty string is truthy (not none/false)
+		`5 ? "a" : "b"`:                         "a",
+		`false ? "a" : "b"`:                     "b",
+		`not none`:                              "true",
+		`not false`:                             "true",
+		`not 5`:                                 "false",
+		`not "x"`:                               "false",
+		`none and true`:                         "false",
+		`5 and 7`:                               "true",
+		`none or 7`:                             "true",
+		`false or "hello"`:                      "true",
+	} {
+		got, _, err := evalString(t, src)
+		if err != nil {
+			t.Errorf("eval %q: %v", src, err)
+			continue
+		}
+		expect(t, got, want)
+	}
 }
 
 func TestEvalForIn(t *testing.T) {
@@ -161,20 +204,40 @@ s`)
 		t.Fatal(err)
 	}
 	expect(t, got, "012")
+
+	// `for x in none` is an empty loop: an undeclared collection iterates 0 times.
+	got, _, err = evalString(t, `s: ""
+for x in none {
+    s = s + str(x)
+}
+s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "")
 }
 
 func TestEvalForCond(t *testing.T) {
-	got, _, err := evalString(t, `i: 3
+	validate := func(s string) {
+		got, _, err := evalString(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, got, "321")
+	}
+	validate(`i: 3
 out: ""
 for i > 0 {
     out = out + str(i)
     i = i - 1
 }
 out`)
+	// `for none { }` exits immediately (none is falsy).
+	got, _, err := evalString(t, `for none { a = 1 } ; "ok"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(t, got, "321")
+	expect(t, got, "ok")
 }
 
 func TestEvalArrays(t *testing.T) {
@@ -429,6 +492,8 @@ func TestEvalTypeTools(t *testing.T) {
 		`wantArray(5)`:   "[5]",
 		`wantArray("x")`: "[x]",
 		`wantArray([1])`: "[1]",
+		// none passes through unchanged (an undeclared field stays detectable)
+		`wantArray(none)`: "none",
 		// an array value is returned unchanged, so mutation through it is also fine
 		`len(wantArray(7))`:       "1",
 		`wantArray(7)[0]`:         "7",

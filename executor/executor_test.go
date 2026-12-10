@@ -98,6 +98,34 @@ func TestStepExit(t *testing.T) {
 	}
 }
 
+// TestStepStringDo checks that a verb whose `.do` is a plain string (not a
+// function) returns that string verbatim as the response. (Loads via the stdlib
+// normally, but a self-contained state is enough and immune to other stdlib
+// parsing issues.)
+func TestStepStringDo(t *testing.T) {
+	st := model.NewState()
+	verbProto := model.NewObject("__verb", nil)
+	st.Add(verbProto)
+	helper := model.NewObject("__helper", []string{"__verb"})
+	helper.Fields["name"] = model.NewString("справка")
+	helper.Fields["do"] = model.NewString("Вот подсказка.\nВторая строка.")
+	st.Add(helper)
+	player := model.NewObject("__player", nil)
+	player.Fields["location"] = model.NewRef("__player")
+	st.Add(player) // player is __player itself; its location references itself
+
+	res := Step(st, "справка")
+	if res.Err != nil {
+		t.Fatalf("unexpected error: %v", res.Err)
+	}
+	if res.Exit {
+		t.Fatal("a normal command must not stop the loop")
+	}
+	if res.Text != "Вот подсказка.\nВторая строка." {
+		t.Fatalf("Text = %q, want the verb's string 'do' verbatim", res.Text)
+	}
+}
+
 // TestStepEmptyLine checks that a blank line is a no-op.
 func TestStepEmptyLine(t *testing.T) {
 	st := loadGame(t)

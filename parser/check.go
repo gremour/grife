@@ -175,10 +175,7 @@ func (c *codeChecker) checkStmt(s model.Stmt) {
 	case *model.Assign:
 		c.checkAssign(n)
 	case *model.If:
-		cond := c.checkExpr(n.Cond)
-		if cond.kind != stUnknown && cond.kind != stBool {
-			c.fail(n.Pos, "if condition must be a bool, got %s", cond.kind)
-		}
+		c.checkExpr(n.Cond)
 		if c.err != nil {
 			return
 		}
@@ -193,10 +190,7 @@ func (c *codeChecker) checkStmt(s model.Stmt) {
 	case *model.ForIn:
 		c.checkForIn(n)
 	case *model.ForCond:
-		cond := c.checkExpr(n.Cond)
-		if cond.kind != stUnknown && cond.kind != stBool {
-			c.fail(n.Pos, "for condition must be a bool, got %s", cond.kind)
-		}
+		c.checkExpr(n.Cond)
 		if c.err != nil {
 			return
 		}
@@ -369,10 +363,8 @@ func (c *codeChecker) checkUnary(n *model.Unary) stype {
 		}
 		c.fail(n.Pos, "unary '-' requires a number, got %s", t.kind)
 	case "not":
-		if t.kind == stBool || t.kind == stUnknown {
-			return stype{kind: stBool}
-		}
-		c.fail(n.Pos, "'not' requires a bool, got %s", t.kind)
+		// Truthiness accepts any type, so `not` is always well-typed.
+		return stype{kind: stBool}
 	}
 	return stype{kind: stUnknown}
 }
@@ -517,10 +509,7 @@ func (c *codeChecker) checkedArrayConcat(n *model.Binary, lt, rt stype) stype {
 }
 
 func (c *codeChecker) checkTernary(n *model.Ternary) stype {
-	cond := c.checkExpr(n.Cond)
-	if cond.kind != stUnknown && cond.kind != stBool {
-		c.fail(n.Pos, "ternary condition must be a bool, got %s", cond.kind)
-	}
+	c.checkExpr(n.Cond) // truthiness accepts any condition type
 	a := c.checkExpr(n.A)
 	b := c.checkExpr(n.B)
 	// Both branches should agree; `none` is compatible with anything.

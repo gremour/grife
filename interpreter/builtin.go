@@ -131,17 +131,13 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 }
 
 func (rt *runtime) builtinWantArray(v *model.Value) (*model.Value, error) {
-	// An array stays an array; any single value becomes a one-element array.
-	if v.Kind == model.KindArray {
+	// An array stays an array; `none` passes through unchanged so an undeclared
+	// (optional) field stays detectable as no value.
+	if v.Kind == model.KindArray || v.Kind == model.KindNone {
 		return v, nil
 	}
-	// Mirror the array element-type rule ([] is none-typed until a real element
-	// is added): wrapping `none` yields a polymorphic one-element array.
-	elemKind := model.KindNone
-	if v.Kind != model.KindNone {
-		elemKind = v.Kind
-	}
-	return model.NewArray([]*model.Value{v}, elemKind), nil
+	// Any other single value becomes a one-element array typed with its kind.
+	return model.NewArray([]*model.Value{v}, v.Kind), nil
 }
 
 func (rt *runtime) builtinLen(v *model.Value) (*model.Value, error) {
