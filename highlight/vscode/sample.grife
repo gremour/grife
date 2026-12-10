@@ -1,0 +1,34 @@
+# Sample Grife source exercising most highlighting rules.
+
+room:
+.title: "kitchen"
+.desc: A cosy room. There are { .knives + .forks } utensils here.
+.knives: 3
+.forks: 10   # a trailing comment
+.ratio: 0.5
+.visited: false
+.tags: ["quiet", "dark"]
+.n: @cellar
+
+kitchen: room
+.count: 13
+
+take: thing, count => {
+    if count > 0 and thing != none {
+        set(kitchen, "got", true)
+        "You take { thing }."
+    } else {
+        "Nothing here."
+    }
+}
+
+mark: () => {
+    .lastMark = .knives + .forks
+}
+
+describe: value => {
+    if value == 1 {
+        return "one item"
+    }
+    str(value) + " items"
+}

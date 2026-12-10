@@ -1,0 +1,35 @@
+{
+  "name": "Grife",
+  "displayName": "Grife",
+  "description": "Syntax highlighting for the Grife interactive-fiction language.",
+  "version": "0.1.0",
+  "publisher": "gremour",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "grife",
+        "aliases": [
+          "Grife",
+          "grife"
+        ],
+        "extensions": [
+          ".grife"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "grife",
+        "scopeName": "source.grife",
+        "path": "./syntaxes/grife.tmLanguage.json"
+      }
+    ]
+  }
+}

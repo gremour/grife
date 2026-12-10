@@ -58,8 +58,9 @@ __look: __verb
 .do: => { if __player.location == none { "Твоё местоположение неизвестно" }; __describe(__player.location)}
 
 # Глагол перемещения.
-go: __verb
+__go: __verb
 .name: идти
+.syn: [@idi, @poiti]
 .do: dir => {
     if dir.field == none { return "Нет такого направления" }
     current: __player.location
@@ -68,6 +69,12 @@ go: __verb
     if target == none { return "Нет выхода в этом направлении" }
     move_player(target)
 }
+
+.idi:
+.name: иди
+
+.poiti:
+.name: пойти
 
 move_player: target => {
     __player.location = target
