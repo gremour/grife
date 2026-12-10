@@ -1,0 +1,187 @@
+{
+  "name": "Grife",
+  "scopeName": "source.grife",
+  "fileTypes": ["grife"],
+  "patterns": [
+    { "include": "#object-declaration" },
+    { "include": "#field-declaration" },
+    { "include": "#bare-declaration" },
+    { "include": "#comment" },
+    { "include": "#snippet" },
+    { "include": "#string" },
+    { "include": "#array" },
+    { "include": "#reference" },
+    { "include": "#number" },
+    { "include": "#constant" },
+    { "include": "#function-call" },
+    { "include": "#operator" },
+    { "include": "#prose" }
+  ],
+  "repository": {
+    "comment": {
+      "match": "#[^\\n]*",
+      "name": "comment.line.number-sign.grife"
+    },
+
+    "snippet": {
+      "name": "meta.embedded.block.grife",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.block.begin.grife" } },
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.grife" } },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#snippet" },
+        { "include": "#string" },
+        { "include": "#keyword" },
+        { "include": "#function-arrow" },
+        { "include": "#number" },
+        { "include": "#constant" },
+        { "include": "#function-call" },
+        { "include": "#member" },
+        { "include": "#operator" },
+        { "include": "#identifier" }
+      ]
+    },
+
+    "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.grife",
+          "begin": "\"",
+          "end": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.grife" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.grife" } },
+          "patterns": [
+            { "include": "#escape" },
+            { "include": "#interpolation" }
+          ]
+        },
+        {
+          "name": "string.quoted.single.grife",
+          "begin": "'",
+          "end": "'",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.grife" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.grife" } },
+          "patterns": [
+            { "include": "#escape" },
+            { "include": "#interpolation" }
+          ]
+        }
+      ]
+    },
+
+    "escape": {
+      "match": "\\\\.?",
+      "name": "constant.character.escape.grife"
+    },
+
+    "interpolation": {
+      "name": "string.interpolated.grife",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.grife" } },
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.grife" } },
+      "patterns": [
+        { "include": "#snippet" },
+        { "include": "#string" },
+        { "include": "#keyword" },
+        { "include": "#number" },
+        { "include": "#constant" },
+        { "include": "#member" },
+        { "include": "#operator" },
+        { "include": "#identifier" }
+      ]
+    },
+
+    "array": {
+      "name": "meta.array.grife",
+      "begin": "\\[",
+      "end": "\\]",
+      "beginCaptures": { "0": { "name": "punctuation.section.array.begin.grife" } },
+      "endCaptures": { "0": { "name": "punctuation.section.array.end.grife" } },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#snippet" },
+        { "include": "#string" },
+        { "include": "#reference" },
+        { "include": "#number" },
+        { "include": "#constant" }
+      ]
+    },
+
+    "reference": {
+      "match": "@[A-Za-z_]\\w*",
+      "name": "entity.name.class.grife"
+    },
+
+    "number": {
+      "match": "\\b\\d+(?:\\.\\d*)?\\b",
+      "name": "constant.numeric.grife"
+    },
+
+    "constant": {
+      "match": "\\b(?:true|false|none)\\b",
+      "name": "constant.language.grife"
+    },
+
+    "keyword": {
+      "match": "\\b(?:if|else|for|in|break|continue|return|and|or|not|object|builtin)\\b",
+      "name": "keyword.control.grife"
+    },
+
+    "function-arrow": {
+      "match": "=>",
+      "name": "keyword.operator.assignment.grife"
+    },
+
+    "function-call": {
+      "match": "\\b[A-Za-z_]\\w*(?=\\()",
+      "name": "support.function.grife"
+    },
+
+    "member": {
+      "match": "\\.[A-Za-z_]\\w*",
+      "name": "variable.other.member.grife"
+    },
+
+    "operator": {
+      "match": "==|!=|<=|>=|=>|\\+|\\-|\\*|/|%|=|\\?|:|<|>",
+      "name": "keyword.operator.grife"
+    },
+
+    "identifier": {
+      "match": "\\b[A-Za-z_]\\w*\\b",
+      "name": "variable.other.grife"
+    },
+
+    "object-declaration": {
+      "match": "^[ \\t]*([A-Za-z_]\\w*)([ \\t]*:)(?!\\.)",
+      "captures": {
+        "1": { "name": "entity.name.type.grife" },
+        "2": { "name": "punctuation.definition.assignment.grife" }
+      }
+    },
+
+    "field-declaration": {
+      "match": "^[ \\t]*((?:(?:\\.?[A-Za-z_]\\w*)(?:\\.[A-Za-z_]\\w*)*))([ \\t]*:)",
+      "captures": {
+        "1": { "name": "entity.name.function.grife" },
+        "2": { "name": "punctuation.definition.assignment.grife" }
+      }
+    },
+
+    "bare-declaration": {
+      "match": "^[ \\t]*([A-Za-z_]\\w*)([ \\t]*:)",
+      "captures": {
+        "1": { "name": "entity.name.function.grife" },
+        "2": { "name": "punctuation.definition.assignment.grife" }
+      }
+    },
+
+    "prose": {
+      "match": "[^\\n#,\\s\\d\\{\\}\\[\\]\"'@=+\\-*/%<>]+",
+      "name": "string.unquoted.grife"
+    }
+  }
+}
