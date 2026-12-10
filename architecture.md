@@ -113,6 +113,55 @@ Data and code are separate but bound: code addresses the same object dictionarie
   type that does not match the array's element type is an error (static where
   known, runtime otherwise).
 
+### Array vs. single-element fields: rejected design
+
+An author might want a field that "is a collection" but may declare it with a
+single element, e.g. `.syn: @idi` intending "an array of one reference". We
+**considered** letting a single non-array value behave as a one-element array in
+every place that consumes an array (indexing, slicing, `len`, `for x in seq`).
+This was **rejected.**
+
+The coercion is ambiguous in the code layer, because value inference fixes a
+binding's type at declaration and there is no separate "this is a collection"
+signal. Two kinds collide with the singleton rule:
+
+- `for x in <int>` — today `x` runs `0 .. n-1` (a counter). A singleton int
+  would instead mean "iterate once with the int itself."
+- `for x in @obj` — today it iterates the referenced object's **fields**. A
+  singleton ref would instead mean "yield the ref itself once."
+
+So the same single value would need two contradictory meanings depending only
+on context, which is exactly what a homogeneous, statically-typed language
+avoids. Arrays are **not** implicitly expanded from a single value: `[@idi]`
+and `@idi` are distinct, and only `[@idi]` is an array.
+
+**Chosen plan — static analysis, not runtime coercion.** A field whose declared
+element type is known to be an array must stay an array. The parser's type
+checker (the same machinery that already rejects heterogeneous arrays) will
+report a compile-time error when a game file assigns a single value to a field
+already established as an array. For example, if `.syn` is declared `[@idi]`,
+writing `.syn: @idi` later is a parse-time error (message in the style of the
+heterogeneous-array rejection), rather than a silent misread. The check follows
+the inheritance chain (a field declared in `room` and overridden in `kitchen`)
+and only fires when the field was *actually* declared with an array, not when it
+is merely inherited or absent. This keeps the language's static, homogeneous,
+value-inferred type model intact and defers nothing to a hidden runtime rule.
+
+**Explicit escape hatch: `wantArray(x)`.** For an author who cannot always know
+at edit time whether a field holds one value or an array, the built-in
+`wantArray(x)` coerces explicitly and predictably at the point of reading:
+
+- if `x` is already an array, it is returned unchanged;
+- otherwise a one-element array `[x]` is returned, typed with `x`'s kind (an
+  array of `none` stays polymorphic, matching the empty-array rule).
+
+Because it is an explicit call — `wantArray(.syn)` — it carries the author's
+intent in the source and introduces none of the ambiguity above (`for x in
+wantArray(.syn)` is a loop over one element; `for x in .syn` keeps its normal
+meaning depending on `x`'s type). The write/declaration side stays strict:
+declaring a single value where an array field was already established is still a
+parse-time error. `wantArray` only widens reads that opt in.
+
 ### String operations
 
 - String operations are **methods on the string** (as with arrays), used for
@@ -839,7 +888,7 @@ the executor handles text input and hands `action` ready-made arguments.
 | Topic | Decision |
 |-------|----------|
 | Types | static, inferred from value at declaration; `int` (`4`) and `float` (`4.0`) as separate Go-backed types; `bool` (`true`/`false`); `none` compatible with any type (type preserved); homogeneous arrays (rejected otherwise); string quotes optional in the declarative layer (YAML-like), mandatory in the code layer |
-| Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
+| Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; `wantArray(x)` (array unchanged, single value -> one-element array); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
 | Logic | only `bool` in conditions (no truthiness); comparisons `== != < > <= >=`; logical `and`/`or`/`not` (word forms only — no `&&`/`||`); ternary `cond ? a : b` (lowest precedence); `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |

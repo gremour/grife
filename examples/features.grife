@@ -259,6 +259,27 @@ kitchen.truncated: { int(3.14) }          # 3
 kitchen.asFloat: { float(2) }             # 2.0
 kitchen.asText: { str(5) }                # "5"
 kitchen.deepSame: { deepEquals([1, 2], [1, 2]) }   # true (deep, not reference)
+kitchen.singleWrapped: { wantArray(room) }         # [room] — one-element array
+kitchen.scalarWrapped: { wantArray(7) }            # [7]
+kitchen.scalarIsArr: { isArray(wantArray(7)) }     # true: a scalar is wrapped
+kitchen.scalarLen: { len(wantArray(7)) }           # 1
+kitchen.arrKept: { wantArray(.prices) }            # [2, 4, 6, 8] — unchanged
+kitchen.arrLen: { len(wantArray(.prices)) }        # 4
+
+# 'wantArray' is how an author reads a field that may hold a single value OR an
+# array, treating the single value uniformly as a one-element collection:
+#   wantArray(x)  ->  x if x is already an array, else [x].
+# It is an explicit call, so this works without any hidden coercion on `for`
+# (a loop over wantArray(.syn) iterates one element; wantArray leaves the
+# write-side strictness untouched).
+kitchen.anyFirst: { wantArray(.prices)[0] }        # 2 (element access works for
+                                                    # both single value and array)
+
+# Such a helper is a plain `=>` function, so its argument type is not static:
+# the same parameter accepts a scalar in one call and an array in another.
+countOr: x => { len(wantArray(x)) }
+kitchen.countScalar: { countOr(7) }                # 1 (7 is wrapped)
+kitchen.countArray: { countOr(.prices) }           # 4
 
 # 'none' is a value assignable to any variable; it does not change the type of
 # the binding. It is useful as a placeholder.
