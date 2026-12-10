@@ -24,7 +24,7 @@ var builtinNames = map[string]bool{
 	"len": true, "sum": true, "clone": true, "deepEquals": true,
 	"isArray": true, "typeOf": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
-	"contains": true, "debug": true, "findByAncestor": true,
+	"contains": true, "debug": true, "findByAncestor": true, "wantArray": true,
 }
 
 // IsBuiltin reports whether name is a built-in function.
@@ -59,6 +59,11 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 			return nil, rt.errorf(pos, "isArray expects 1 argument")
 		}
 		return model.NewBool(args[0].Kind == model.KindArray), nil
+	case "wantArray":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "wantArray expects 1 argument")
+		}
+		return rt.builtinWantArray(args[0])
 	case "typeOf":
 		if len(args) != 1 {
 			return nil, rt.errorf(pos, "typeOf expects 1 argument")
@@ -123,6 +128,20 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 	default:
 		return nil, rt.errorf(pos, "unknown built-in %q", name)
 	}
+}
+
+func (rt *runtime) builtinWantArray(v *model.Value) (*model.Value, error) {
+	// An array stays an array; any single value becomes a one-element array.
+	if v.Kind == model.KindArray {
+		return v, nil
+	}
+	// Mirror the array element-type rule ([] is none-typed until a real element
+	// is added): wrapping `none` yields a polymorphic one-element array.
+	elemKind := model.KindNone
+	if v.Kind != model.KindNone {
+		elemKind = v.Kind
+	}
+	return model.NewArray([]*model.Value{v}, elemKind), nil
 }
 
 func (rt *runtime) builtinLen(v *model.Value) (*model.Value, error) {

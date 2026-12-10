@@ -426,6 +426,15 @@ func TestEvalTypeTools(t *testing.T) {
 		`bool(0)`:        "false",
 		`bool("")`:       "false",
 		`sum([1,2,3])`:   "6",
+		`wantArray(5)`:   "[5]",
+		`wantArray("x")`: "[x]",
+		`wantArray([1])`: "[1]",
+		// an array value is returned unchanged, so mutation through it is also fine
+		`len(wantArray(7))`:       "1",
+		`wantArray(7)[0]`:         "7",
+		`isArray(wantArray(7))`:   "true",
+		`isArray(wantArray([1]))`: "true",
+		`wantArray(7) + [8]`:      "[7, 8]",
 	} {
 		got, _, err := evalString(t, src)
 		if err != nil {
