@@ -281,6 +281,33 @@ countOr: x => { len(wantArray(x)) }
 kitchen.countScalar: { countOr(7) }                # 1 (7 is wrapped)
 kitchen.countArray: { countOr(.prices) }           # 4
 
+# `wantArray(none)` returns `none` unchanged, and `none` is falsy, so undeclared
+# optional fields are safe to probe and to iterate without special-casing:
+# wantArray keeps them detectable (`== none`), if/ternary read them as false,
+# and `for x in none` runs zero times. (len(wantArray(x)) on an undeclared field
+# is still an error — `len` needs a real collection; use `for x in` instead.)
+kitchen.undeclared: none                             # a field that "is not set"
+kitchen.probe1: { wantArray(none) }                  # none (not "[none]")
+kitchen.probe2: { .deposit == none }                 # true — deposit is undeclared
+kitchen.probe3: { if .deposit { "set" } else { "missing" } }  # "missing"
+kitchen.probe4: { .deposit == none ? "none" : "set" }         # "none"
+kitchen.depositTotal: {
+    s: 0
+    for d in wantArray(.deposit) {                   # .deposit is none -> 0 loops
+        s = s + d
+    }
+    s
+}                                                    # 0
+
+# Truthiness is uniform in conditions: only `none` and `false` are falsy;
+# everything else — including 0, the empty string and empty arrays — is true.
+kitchen.t0: { not none }                              # true
+kitchen.t1: { not false }                             # true
+kitchen.t2: { not "" }                                # false ("" is truthy)
+kitchen.t3: { if 0 { "yes" } else { "no" } }          # "yes" (0 is truthy)
+kitchen.t4: { none or "hello" }                       # true
+kitchen.t5: { false and "x" }                         # false
+
 # 'none' is a value assignable to any variable; it does not change the type of
 # the binding. It is useful as a placeholder.
 kitchen.optional: none

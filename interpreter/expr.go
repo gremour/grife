@@ -144,10 +144,7 @@ func (rt *runtime) evalUnary(n *model.Unary, env *env) (*model.Value, error) {
 			return nil, rt.errorf(n.Pos, "unary '-' requires a number, got %s", x.Kind)
 		}
 	case "not":
-		if x.Kind != model.KindBool {
-			return nil, rt.errorf(n.Pos, "'not' requires a bool, got %s", x.Kind)
-		}
-		return model.NewBool(!x.Bool), nil
+		return model.NewBool(!truthy(x)), nil
 	default:
 		return nil, rt.errorf(n.Pos, "unknown unary operator %q", n.Op)
 	}
@@ -158,10 +155,8 @@ func (rt *runtime) evalTernary(n *model.Ternary, env *env) (*model.Value, error)
 	if err != nil {
 		return nil, err
 	}
-	if cond.Kind != model.KindBool {
-		return nil, rt.errorf(n.Pos, "ternary condition must be a bool, got %s", cond.Kind)
-	}
-	if cond.Bool {
+	ok := truthy(cond)
+	if ok {
 		return rt.evalExpr(n.A, env)
 	}
 	return rt.evalExpr(n.B, env)

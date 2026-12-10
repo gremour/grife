@@ -46,34 +46,38 @@ __intro: __verb
 __help: __verb
 .name: помощь
 .do: "Это интерактивная игра. Пиши команды текстом, например:
+
 помощь      -- покажет эту подсказку;
+
 осмотреться -- покажет описание локации, в которой ты находишься;
+
 идти восток -- перейти в другую локацию на востоке
+
 ... TODO 
 "
 
 # Осмотреться: отображает описание текущей комнаты.
 __look: __verb
 .name: осм
-.do: => { if __player.location == none { "Твоё местоположение неизвестно" }; __describe(__player.location)}
+.do: => { if not __player.location { "Твоё местоположение неизвестно" }; __describe(__player.location)}
 
 # Глагол перемещения.
 __go: __verb
 .name: идти
 .syn: [@idi, @poiti]
 .do: dir => {
-    if dir.field == none { return "Нет такого направления" }
-    current: __player.location
-    if current == none { return "Твоё местоположение неизвестно" }
-    target: current[dir.field]
-    if target == none { return "Нет выхода в этом направлении" }
+    if not dir.field { return "Нет такого направления" }
+    curLoc: __player.location
+    if not curLoc { return "Твоё местоположение неизвестно" }
+    target: curLoc[dir.field]
+    if not target { return "Нет выхода в этом направлении" }
     move_player(target)
 }
 
-.idi:
+idi:
 .name: иди
 
-.poiti:
+poiti:
 .name: пойти
 
 move_player: target => {
@@ -83,10 +87,10 @@ move_player: target => {
 
 __describe: what => {
     exits: []
-    if what["n"] != none { exits.append("север") }
-    if what["s"] != none { exits.append("юг") }
-    if what["w"] != none { exits.append("запад") }
-    if what["e"] != none { exits.append("восток") }
+    if what.n { exits.append("север") }
+    if what.s { exits.append("юг") }
+    if what.w { exits.append("запад") }
+    if what.e { exits.append("восток") }
     base: "<b>{ what.title }</b>\n{ what.desc }"
     if len(exits) == 0 { "{base}\n<i>Выходов нет</i>" }
     else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }

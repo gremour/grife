@@ -58,7 +58,11 @@ Data and code are separate but bound: code addresses the same object dictionarie
     the array's element type; in practice this is rarely needed.
 - **`none`** is a special value assignable to any variable of any type. The
   variable's type is preserved when `none` is assigned — `none` is simply
-  compatible with every type and does not reset the binding's type.
+  compatible with every type and does not reset the binding's type. It is
+  **falsy**: `none`, like the boolean `false`, reads as false in any
+  condition/loop/boolean operator, and `for x in none` runs zero times. The
+  value stays distinct from `false`, but both are the language's only falsy
+  values.
 - **Hybrid strictness**: static checks apply where the name is statically known
   (`x: v`, `.f: v` — type is fixed at declaration, checks at parse time).
   Dynamic access by string (`get`, `set`, `obj[expr]`) is checked at runtime,
@@ -152,8 +156,10 @@ at edit time whether a field holds one value or an array, the built-in
 `wantArray(x)` coerces explicitly and predictably at the point of reading:
 
 - if `x` is already an array, it is returned unchanged;
-- otherwise a one-element array `[x]` is returned, typed with `x`'s kind (an
-  array of `none` stays polymorphic, matching the empty-array rule).
+- if `x` is `none`, it is returned unchanged (an undeclared optional field stays
+  `none` — detect it with `if wantArray(.f) == none`, and `for x in
+  wantArray(.f)` safely iterates zero times);
+- otherwise a one-element array `[x]` is returned, typed with `x`'s kind.
 
 Because it is an explicit call — `wantArray(.syn)` — it carries the author's
 intent in the source and introduces none of the ambiguity above (`for x in
@@ -309,7 +315,9 @@ parse-time error. `wantArray` only widens reads that opt in.
   - `y` a **dictionary** — `x` takes each key; read the value with the index
     syntax `y[x]` inside the loop;
   - `y` an **integer** — `x` runs from `0` to `y - 1` (e.g. `for x in 10 { ... }`
-    repeats the body ten times with `x` = 0..9).
+    repeats the body ten times with `x` = 0..9);
+  - `y` **`none`** — an empty loop: the body runs zero times (an undeclared
+    optional collection is safe to iterate).
 - **`for condition { ... }` is the condition-controlled loop** (there is no
   separate `while`). The condition is evaluated first; if it is true the body
   runs, then the condition is re-checked — classic "while" semantics with the
@@ -334,9 +342,13 @@ parse-time error. `wantArray` only widens reads that opt in.
 
 ### Booleans, comparisons, and logical operators
 
-- A condition (in `if`, or a `for condition` loop) accepts **only `bool`** — there
-  is no truthiness. A non-empty string or a non-zero number is not "truthy" by
-  itself; use explicit comparisons.
+- A condition (`if`, `cond ? a : b`, a `for condition` loop) and the boolean
+  operators use **uniform truthiness**: only `none` and the boolean `false` are
+  falsy; every other value (numbers — including `0` —, strings — including `""` —,
+  arrays, dictionaries, references, functions, templates, `true`) is truthy. So
+  an undeclared optional field reads as `false`, and any value that "holds
+  something" reads as `true`. This is a deliberate, simple rule for optional
+  fields; there is no special-casing of "empty" containers or zero.
 - Comparison operators: `<`, `>`, `<=`, `>=`, `==`, `!=`. They compare numbers,
   strings, and booleans by value.
 - `==`/`!=` on dictionaries and arrays is **by reference**: two values are equal
@@ -888,8 +900,8 @@ the executor handles text input and hands `action` ready-made arguments.
 | Topic | Decision |
 |-------|----------|
 | Types | static, inferred from value at declaration; `int` (`4`) and `float` (`4.0`) as separate Go-backed types; `bool` (`true`/`false`); `none` compatible with any type (type preserved); homogeneous arrays (rejected otherwise); string quotes optional in the declarative layer (YAML-like), mandatory in the code layer |
-| Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; `wantArray(x)` (array unchanged, single value -> one-element array); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
-| Logic | only `bool` in conditions (no truthiness); comparisons `== != < > <= >=`; logical `and`/`or`/`not` (word forms only — no `&&`/`||`); ternary `cond ? a : b` (lowest precedence); `==`/`!=` by reference for arrays/dicts |
+| Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; `wantArray(x)` (array unchanged, single value -> one-element array, none -> none); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
+| Logic | uniform truthiness (only `none` and `false` are falsy; any other value — `0`, `""`, arrays, objects, ... — is truthy), used in `if`, ternary `cond ? a : b`, `for cond`, and `and`/`or`/`not` (word forms only — no `&&`/`||`); comparisons `== != < > <= >=`; `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
 | String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; escapes `\\` `\"` `\'` `\n` `\{` `\}`; unrecognized escape `\x` → `x`; interchangeable `"`/`'` delimiters; code-layer `{...}` interpolation splices evaluated expressions |
@@ -897,7 +909,7 @@ the executor handles text input and hands `action` ready-made arguments.
 | Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy |
 | Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multiline string folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
 | Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
-| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
+| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1, none → empty loop; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
 | Functions | `=>` is a separator; **no closures** (a function sees only its parameters + the global surface; out of scope); short or block body; `return` optional — result is the last evaluated expression, or the last assigned value if the trailing statement is an assignment (meaningful for object fields, pointless for locals) |
 | Object dictionaries | one type (no separate map); reflection via `get`/`set`/`keys`/`contains` + index syntax `obj["k"]`; empty dictionary value via the `object` keyword |
 | State mutation | lazy snippets are read-only; explicit `=>` functions (verbs) may mutate the state |

@@ -97,16 +97,29 @@ func (rt *runtime) evalStmt(s model.Stmt, env *env) (*model.Value, error) {
 	}
 }
 
+// truthy decides "what counts as true" uniformly in `if`, ternaries,
+// condition loops and the boolean operators `and`/`or`/`not`. Only `none` and
+// the boolean `false` are falsy; every other value (numbers, strings, arrays,
+// dictionaries, references, functions, templates, `true`) is truthy. This is a
+// deliberate, simple rule for optional fields: an undeclared `none` reads as
+// false and anything that holds a value reads as true.
+func truthy(v *model.Value) bool {
+	switch v.Kind {
+	case model.KindNone, model.KindBool:
+		return v.Kind == model.KindBool && v.Bool
+	default:
+		return true
+	}
+}
+
 func (rt *runtime) evalIf(n *model.If, env *env) (*model.Value, error) {
 	cond, err := rt.evalExpr(n.Cond, env)
 	if err != nil {
 		return nil, err
 	}
-	if cond.Kind != model.KindBool {
-		return nil, rt.errorf(n.Pos, "if condition must be a bool, got %s", cond.Kind)
-	}
+	ok := truthy(cond)
 	var body []model.Stmt
-	if cond.Bool {
+	if ok {
 		body = n.Body
 	} else {
 		body = n.Else
@@ -208,6 +221,9 @@ func (rt *runtime) evalForIn(n *model.ForIn, env *env) (*model.Value, error) {
 			}
 			return swap(fe)
 		}
+	case model.KindNone:
+		// `for x in none` is an empty loop: an undeclared optional collection
+		// iterates zero times instead of being an error.
 	default:
 		return nil, rt.errorf(n.Pos, "cannot iterate over %s", seq.Kind)
 	}
@@ -220,10 +236,8 @@ func (rt *runtime) evalForCond(n *model.ForCond, env *env) (*model.Value, error)
 		if err != nil {
 			return nil, err
 		}
-		if cond.Kind != model.KindBool {
-			return nil, rt.errorf(n.Pos, "for condition must be a bool, got %s", cond.Kind)
-		}
-		if !cond.Bool {
+		ok := truthy(cond)
+		if !ok {
 			return model.NewValueNone(), nil
 		}
 		child := newEnv(env)
