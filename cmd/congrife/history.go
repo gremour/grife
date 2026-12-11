@@ -49,8 +49,7 @@ const (
 	evUp                             // up arrow: older command
 	evDown                           // down arrow: newer command / clear the line
 	evSubmit                         // enter: submit the line
-	evCancel                         // Ctrl-C: cancel the current line
-	evBreak                          // Ctrl-D / EOF: abort reading
+	evBreak                          // Ctrl-C / Ctrl-D / EOF: abort reading (quit)
 )
 
 // editEvent is one key press described for the editor.
@@ -85,11 +84,6 @@ func (e *lineEditor) handle(ev editEvent) (submit, eof bool) {
 		return true, false
 	case evBreak:
 		return false, true
-	case evCancel:
-		e.buf = e.buf[:0]
-		e.pos = -1
-		e.draft = ""
-		return false, false
 	case evBackspace:
 		if len(e.buf) > 0 {
 			_, size := utf8.DecodeLastRune(e.buf)

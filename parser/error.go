@@ -76,9 +76,10 @@ func renderError(err error, line string) string {
 				caretLen = 1
 			}
 		}
-		indent := strings.Repeat(" ", (pe.Pos.Col - 1))
-		if pe.Pos.Col < 1 {
-			indent = ""
+		// Guard Col < 1 up front: a negative repeat count would panic.
+		indent := ""
+		if pe.Pos.Col > 0 {
+			indent = strings.Repeat(" ", pe.Pos.Col-1)
 		}
 		fmt.Fprintf(&sb, "%s| %s%s\n", strings.Repeat(" ", margin), indent, strings.Repeat("^", caretLen))
 		return sb.String()

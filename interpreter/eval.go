@@ -506,6 +506,9 @@ func (rt *runtime) readField(recv *model.Value, name string) (*model.Value, erro
 			return model.NewValueNone(), nil
 		}
 		return rt.resolveTemplate(v, nil)
+	case model.KindNone:
+		// Reading a field of `none` is `none` (architecture §3).
+		return model.NewValueNone(), nil
 	default:
 		return nil, &rtError{msg: "cannot read field of a " + recv.Kind.String()}
 	}

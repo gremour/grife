@@ -1,5 +1,8 @@
 # features.grife — a tour of the Grife language.
 #
+# This is work-in-progress, and the file will be redone from scratch,
+# when the language settles.
+#
 # This file explains each major feature with a short comment followed by code.
 # Its purpose is didactic: every feature is shown with the simplest possible
 # construct. It is also a valid program — the whole file parses successfully.

@@ -34,7 +34,7 @@ func Evaluate(st *model.State, base *model.Object, prog *model.Program, lazy boo
 // parameters (for `=>` functions). params is the raw parameter list text (a
 // comma-separated string); when nil, no parameters are bound.
 func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, error) {
-	v, dbg, prt, _, err := evaluate(st, base, prog, params, args, lazy)
+	v, dbg, prt, _, err := evaluate(st, base, prog, params, args, lazy, nil)
 	return v, dbg, prt, err
 }
 
@@ -42,17 +42,33 @@ func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, para
 // requested the game to end (the `exit` builtin was called). The executor uses
 // it to run a verb's `do`; the exit request is what tells the player to stop.
 func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, bool, error) {
-	return evaluate(st, base, prog, params, args, lazy)
+	return evaluate(st, base, prog, params, args, lazy, nil)
+}
+
+// EvaluateMethod is EvaluateRun with a method context, so a `super()` call
+// inside the body re-dispatches the same method name on the receiver's
+// ancestors. recv is the object `.` resolves against and on whose parent chain
+// `super()` searches; name is the method's field name. The executor invokes
+// `__game` hooks and verbs through this entry so their overrides can call
+// `super()` instead of copying the base code.
+func EvaluateMethod(st *model.State, recv *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, name string) (*model.Value, []string, []string, bool, error) {
+	return evaluate(st, recv, prog, params, args, lazy, []superFrame{{
+		name:  name,
+		recv:  recv,
+		where: recv,
+		args:  args,
+	}})
 }
 
 // evaluate is the shared evaluation core. It returns the snippet value, the
 // debug and print buffers, whether `exit()` was requested, and the first error.
-func evaluate(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, bool, error) {
+func evaluate(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, supers []superFrame) (*model.Value, []string, []string, bool, error) {
 	rt := &runtime{
-		st:   st,
-		dbg:  make([]string, 0),
-		prt:  make([]string, 0),
-		lazy: lazy,
+		st:     st,
+		dbg:    make([]string, 0),
+		prt:    make([]string, 0),
+		lazy:   lazy,
+		supers: supers,
 	}
 	if prog != nil {
 		rt.path = prog.Path
@@ -144,8 +160,23 @@ type runtime struct {
 	dbg    []string
 	prt    []string
 	lazy   bool
-	path   string // owner snippet/function path (kitchen.desc) labeling errors.
-	exited bool   // set when the `exit` builtin requests the game to end.
+	path   string       // owner snippet/function path (kitchen.desc) labeling errors.
+	exited bool         // set when the `exit` builtin requests the game to end.
+	supers []superFrame // the stack of enclosing method calls, for `super()`.
+}
+
+// superFrame records one method call currently being executed, so that a
+// `super()` inside its body can re-dispatch the same method name one step up
+// the inheritance chain. recv is the object `.` resolves against (the
+// inheritor); where is the object whose ancestor chain `super()` should search
+// next (the object that actually carries the currently-running override);
+// args are the arguments the method was originally called with, which a
+// bare `super()` forwards to the base.
+type superFrame struct {
+	name  string
+	recv  *model.Object
+	where *model.Object
+	args  []*model.Value
 }
 
 // errorf records the first error, formatting a message with the position and,

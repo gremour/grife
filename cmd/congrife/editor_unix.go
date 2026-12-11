@@ -18,8 +18,8 @@ const esc = '\x1b'
 // a prompt and supporting command-history navigation with the up/down arrow
 // keys. cursorLeft and cursorRight are accepted and ignored (only the end of
 // the line is editable for now). The returned line contains no trailing
-// newline. io.EOF is returned when reading is aborted (Ctrl-D on an empty
-// line, or input exhaustion).
+// newline. io.EOF is returned when reading is aborted — Ctrl-C, Ctrl-D on an
+// empty line, or input exhaustion — and the player treats that as "quit".
 func readLineTerm(f *os.File, out io.Writer, hist *history, prompt string) (string, error) {
 	restore, err := makeRaw(f)
 	if err != nil {
@@ -59,10 +59,7 @@ func readLineTerm(f *os.File, out io.Writer, hist *history, prompt string) (stri
 			default:
 				// Left/right and other escapes: not handled yet.
 			}
-		case b == 0x03: // Ctrl-C
-			ev = editEvent{kind: evCancel}
-			handled = true
-		case b == 0x04: // Ctrl-D
+		case b == 0x03 || b == 0x04: // Ctrl-C / Ctrl-D: quit
 			ev = editEvent{kind: evBreak}
 			handled = true
 		case b == 0x7f || b == 0x08: // Backspace / DEL

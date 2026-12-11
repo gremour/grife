@@ -41,13 +41,17 @@ func (rt *runtime) evalCall(n *model.Call, env *env) (*model.Value, error) {
 		if !ok {
 			return nil, rt.errorf(n.Pos, "object has no method %q", fr.Name)
 		}
-		return rt.callValue(n.Pos, rt.base, v, args)
+		return rt.callMethodValue(n.Pos, rt.base, fr.Name, v, args)
 	}
 
 	// A bare callee: a user function, a built-in, or an object/function value.
-	// A bare name that is a built-in (and not shadowed by a local, object or
-	// function) is dispatched directly.
+	// `super` is reserved: a call to it re-dispatches the enclosing method on
+	// its ancestor. A bare name that is a built-in (and not shadowed by a local,
+	// object or function) is dispatched directly.
 	if id, ok := n.Fn.(*model.Ident); ok {
+		if id.Name == "super" {
+			return rt.runSuper(n.Pos, args)
+		}
 		if v, found := env.lookup(id.Name); found {
 			return rt.callValue(n.Pos, rt.base, v, args)
 		}
@@ -91,40 +95,85 @@ func (rt *runtime) callMethod(n *model.Call, recv *model.Value, name string, arg
 		if !ok {
 			return nil, rt.errorf(n.Pos, "object %q has no member %q", recv.Ref, name)
 		}
-		return rt.callValue(n.Pos, obj, v, args)
+		return rt.callMethodValue(n.Pos, obj, name, v, args)
 	case model.KindDict:
 		v, ok := recv.Dict[name]
 		if !ok {
 			return nil, rt.errorf(n.Pos, "dictionary has no member %q", name)
 		}
-		return rt.callValue(n.Pos, rt.dictObject(recv), v, args)
+		return rt.callMethodValue(n.Pos, rt.dictObject(recv), name, v, args)
 	default:
 		return nil, rt.errorf(n.Pos, "cannot call method %q on a %s", name, recv.Kind)
 	}
 }
 
 // callValue invokes a function value (KindFunction) or, if the value is not a
-// function, reports an error. base is the receiver object bound to `.`.
+// function, reports an error. base is the receiver object bound to `.`. It is
+// used for bare calls (a plain `=>` function); a function invoked as a method
+// goes through callMethodValue so it gets its own `super()` context.
 func (rt *runtime) callValue(pos model.Pos, base *model.Object, v *model.Value, args []*model.Value) (*model.Value, error) {
+	return rt.runFunctionBody(pos, base, v, args, rt.supers)
+}
+
+// callMethodValue runs a field-stored function as a method of `name` on `recv`,
+// establishing a new `super()` frame so that `super()` inside the body
+// re-dispatches `name` on `recv`'s ancestors.
+func (rt *runtime) callMethodValue(pos model.Pos, recv *model.Object, name string, v *model.Value, args []*model.Value) (*model.Value, error) {
+	supers := append(append([]superFrame{}, rt.supers...), superFrame{name: name, recv: recv, where: recv, args: args})
+	return rt.runFunctionBody(pos, recv, v, args, supers)
+}
+
+// runFunctionBody is the shared core of callValue/callMethodValue. If v is not
+// a parsed function, calling it returns the value itself (so a field holding a
+// literal — `kitchen.title()` where `.title = "Кухня"` — yields its value rather
+// than an error). Otherwise it evaluates the body with `base` as the receiver
+// and `supers` as the super()-context, aggregating the child's debug and print
+// output into rt. On failure it annotates the error with this caller's owner
+// path so the message accumulates the full call chain.
+func (rt *runtime) runFunctionBody(pos model.Pos, base *model.Object, v *model.Value, args []*model.Value, supers []superFrame) (*model.Value, error) {
 	if v.Kind != model.KindFunction {
-		return nil, rt.errorf(pos, "value is not a function")
+		// A non-function value called with `()` yields its literal value.
+		return v, nil
 	}
 	if v.Fn.BodyAst == nil {
 		return nil, rt.errorf(pos, "function body not parsed")
 	}
-	// Evaluate the body with the receiver as base and the params bound. The
-	// read-only guard is transitive: a function invoked from a lazy template
-	// runs lazily too, so a lazy snippet cannot mutate state through a called
-	// `=>` function. If the body fails, prepend this caller's owner path so the
-	// error accumulates the full call chain `kitchen.desc -> myFn -> myFn2`
-	// (the deepest body's own path is already in the message).
-	val, dbg, prt, err := EvaluateArgs(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy)
+	val, dbg, prt, _, err := evaluate(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy, supers)
 	rt.dbg = append(rt.dbg, dbg...)
 	rt.prt = append(rt.prt, prt...)
 	if err != nil {
 		return nil, rt.annotate(pos, err)
 	}
 	return val, nil
+}
+
+// runSuper re-dispatches the enclosing method one step up the inheritance
+// chain: the same field name on the nearest ancestor that defines it. It is
+// invoked by a `super()` call. With no explicit arguments the method's original
+// arguments are forwarded; otherwise the given arguments win. The base body
+// runs against the inheritor (`recv`), so relative field reads still resolve
+// on the receiver.
+func (rt *runtime) runSuper(pos model.Pos, args []*model.Value) (*model.Value, error) {
+	if len(rt.supers) == 0 {
+		return nil, rt.errorf(pos, "super() used outside of a method")
+	}
+	f := rt.supers[len(rt.supers)-1]
+	callArgs := args
+	if len(args) == 0 {
+		callArgs = f.args
+	}
+	for _, p := range f.where.Parents {
+		par := rt.st.Get(p)
+		if par == nil {
+			continue
+		}
+		if v, ok := rt.st.Lookup(par, f.name); ok {
+			supers := append(append([]superFrame{}, rt.supers...),
+				superFrame{name: f.name, recv: f.recv, where: par, args: callArgs})
+			return rt.runFunctionBody(pos, f.recv, v, callArgs, supers)
+		}
+	}
+	return nil, rt.errorf(pos, "method %q has no `super` (no ancestor defines it)", f.name)
 }
 
 // annotate threads a nested runtime error up the call chain, prepending the

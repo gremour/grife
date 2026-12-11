@@ -49,7 +49,7 @@ func TestPlay(t *testing.T) {
 
 	var in bytes.Buffer
 	in.WriteString("идти восток\n")
-	in.WriteString("прыгать\n") // unknown verb -> [ERROR]
+	in.WriteString("прыгать\n") // unknown verb -> answered by the unknownVerb hook
 	in.WriteString("выход\n")   // the exit verb stops the loop
 	in.WriteString("летать\n")  // must not run (after exit)
 
@@ -60,7 +60,7 @@ func TestPlay(t *testing.T) {
 	got := out.String()
 
 	// The command after "выход" must not run: "летать" is an unknown verb, so
-	// if it had been executed it would produce an [ERROR] line. It must not.
+	// if it had been executed it would appear on stdout. It must not.
 	if strings.Contains(got, "летать") {
 		t.Fatalf("a command after exit must not run, got it on stdout:\n%s", got)
 	}
@@ -76,9 +76,9 @@ func TestPlay(t *testing.T) {
 	if !strings.Contains(got, "> ") {
 		t.Fatalf("stdout missing the '> ' prompt:\n%s", got)
 	}
-	// The unknown verb is an error, prefixed [ERROR], on stdout.
-	if !strings.Contains(got, "[ERROR] unknown verb: прыгать") {
-		t.Fatalf("stdout missing the [ERROR] unknown-verb message:\n%s", got)
+	// The unknown verb is answered by the game's unknownVerb hook (not an error).
+	if !strings.Contains(got, "Не понимаю глагол прыгать") {
+		t.Fatalf("stdout missing the unknownVerb hook's reply:\n%s", got)
 	}
 }
 
@@ -152,16 +152,33 @@ foo: __verb
 
 // TestPlayErrorColoring checks that command errors go to stdout with an
 // "[ERROR] " prefix, and that with color enabled they are wrapped in the dark
-// red ANSI sequence.
+// red ANSI sequence. A genuine error is used (a verb whose `.do` is not a
+// function or string); unknown-verb/subject replies now come from the game's
+// hooks, not from the executor.
 func TestPlayErrorColoring(t *testing.T) {
-	st, err := serializer.Unmarshal(loadGameState(t))
+	const src = `__verb:
+.do: cmd => "unimplemented"
+room0:
+
+__player:
+.location: @room0
+
+boom: __verb
+.name: бум
+.do: 123
+`
+	p := parser.New()
+	if err := p.AddFile("t.grife", []byte(src)); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	st, err := p.Finalize()
 	if err != nil {
-		t.Fatalf("unmarshal: %v", err)
+		t.Fatalf("finalize: %v", err)
 	}
 
 	feed := func(color bool) string {
 		var in bytes.Buffer
-		in.WriteString("прыгать\n") // unknown verb
+		in.WriteString("бум\n")
 		var out bytes.Buffer
 		if err := play(st, &in, &out, nil, false, color); err != nil {
 			t.Fatalf("play(color=%v): %v", color, err)
@@ -169,8 +186,9 @@ func TestPlayErrorColoring(t *testing.T) {
 		return out.String()
 	}
 
+	const wantErr = "[ERROR] verb 'do' must be a function or a string: бум"
 	plain := feed(false)
-	if !strings.Contains(plain, "[ERROR] unknown verb: прыгать") {
+	if !strings.Contains(plain, wantErr) {
 		t.Fatalf("error missing its [ERROR] prefix on stdout:\n%s", plain)
 	}
 	if strings.Contains(plain, "\x1b") {
@@ -178,7 +196,7 @@ func TestPlayErrorColoring(t *testing.T) {
 	}
 
 	col := feed(true)
-	if !strings.Contains(col, ansiRed+"[ERROR] unknown verb: прыгать"+ansiReset) {
+	if !strings.Contains(col, ansiRed+wantErr+ansiReset) {
 		t.Fatalf("error not colored dark red when color is on:\n%s", col)
 	}
 }

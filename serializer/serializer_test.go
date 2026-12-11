@@ -98,3 +98,61 @@ func TestRoundTripEmpty(t *testing.T) {
 		t.Fatalf("expected empty decoded state, got %d objects, %d functions", len(back.Objects()), len(back.Functions()))
 	}
 }
+
+// TestRoundTripTemplateBase checks that a declarative KindTemplate field — whose
+// Base points back at its declaring object, making the graph cyclic — survives
+// Marshal→Unmarshal with its Base restored. Before the serializer broke the
+// cycle on the wire, encoding such a state overflowed gob. The intro template
+// reads `.title` relative to its owner, so the restored Base is observable.
+func TestRoundTripTemplateBase(t *testing.T) {
+	src := `
+__game:
+.title: "база"
+.intro: {
+    "<b>{.title}</b>\nАвтор"
+}
+
+game: __game
+.title: "Игра"
+
+room:
+kitchen: room
+__player:
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	data, err := Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal (cyclic Base) overflowed/errored: %v", err)
+	}
+	back, err := Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+
+	// The template's owner (game, the inheritor) must be restored so `.title`
+	// resolves to the inheritor, not the base.
+	game := back.Get("game")
+	if game == nil {
+		t.Fatal("decoded state has no game object")
+	}
+	prog, err := parser.ParseProgram(`game.intro`, model.Pos{File: "t", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	val, _, _, err := interpreter.Evaluate(back, nil, prog, true)
+	if err != nil {
+		t.Fatalf("Evaluate game.intro: %v", err)
+	}
+	if val.Str != "<b>Игра</b>\nАвтор" {
+		t.Fatalf("game.intro on decoded state = %q, want the inheritor's title", val.Str)
+	}
+}

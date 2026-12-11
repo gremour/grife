@@ -5,15 +5,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
 )
 
-// gameAt writes a minimal game (with a __game object) to a .grifegm-style path
-// and returns the parsed state.
+// gameAt writes a minimal game (with a `game` object inheriting `__game`) to a
+// .grifegm-style path and returns the parsed state. The inheritor overrides the
+// base metadata, so the manifest must reflect the inheritor, not the stdlib
+// defaults.
 func gameState(t *testing.T) string {
 	t.Helper()
 	src := `
 __game:
+.title: "Базовое"
+.author: "база"
+.extra: "default"
+
+game: __game
 .title: "Тестовая"
 .author: "Gremour"
 .extra: "e-mail: x@y.ru"
@@ -52,6 +60,12 @@ func TestWriteManifest(t *testing.T) {
 			t.Errorf("manifest missing %q in:\n%s", sub, got)
 		}
 	}
+	// The inheritor's overrides must win over the base __game's defaults.
+	for _, sub := range []string{"Базовое", "база", "default"} {
+		if contains(got, sub) {
+			t.Errorf("manifest must use the inheritor's values, got the base default %q in:\n%s", sub, got)
+		}
+	}
 }
 
 func TestWriteManifestMissingGame(t *testing.T) {
@@ -83,6 +97,63 @@ __player:
 }
 
 func contains(s, sub string) bool { return len(s) >= len(sub) && indexOf(s, sub) >= 0 }
+
+// requireGameRootState parses src and returns Finalize's state.
+func requireGameRootState(t *testing.T, src string) *model.State {
+	t.Helper()
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	return st
+}
+
+// TestRequireGameRoot checks that grifec accepts a game with exactly one object
+// inheriting `__game` and rejects zero or multiple inheritors.
+func TestRequireGameRoot(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want bool // true => requireGameRoot should return nil
+	}{
+		{
+			"exactly one inheritor",
+			"__game:\n.turn: 0\ngame: __game\n__player:\n.location: @kitchen\nroom:\nkitchen: room",
+			true,
+		},
+		{
+			"no inheritor",
+			"__game:\n.turn: 0\nroom:\nkitchen: room\n__player:\n.location: @kitchen",
+			false,
+		},
+		{
+			"two inheritors",
+			"__game:\n.turn: 0\ngame: __game\ngame2: __game\nroom:\nkitchen: room\n__player:\n.location: @kitchen",
+			false,
+		},
+		{
+			"no __game at all",
+			"room:\nkitchen: room\n__player:\n.location: @kitchen",
+			false,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st := requireGameRootState(t, c.src)
+			err := requireGameRoot(st)
+			if c.want && err != nil {
+				t.Fatalf("requireGameRoot errored: %v", err)
+			}
+			if !c.want && err == nil {
+				t.Fatalf("requireGameRoot accepted a state with the wrong number of __game inheritors ")
+			}
+		})
+	}
+}
 
 func indexOf(s, sub string) int {
 	for i := 0; i+len(sub) <= len(s); i++ {

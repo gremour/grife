@@ -83,14 +83,20 @@ and does **not** own the game loop — that is the player's job.
   - `Debug` — separate debug output that grife code may have produced (via the
     `debug()` built-in). Kept apart from `Text` so the caller can route it
     wherever it wants; the console player prints it to stdout under `-v`.
-  - `Err` — a command that could not be executed (no matching verb, unknown
-    subject, no working `do`, a runtime error, ...). Printed to stdout, prefixed
+  - `Err` — a command that could not be executed (no working `do`, a runtime
+    error, or a missing `__game`/unknownVerb/unknownNoun hook so an unresolved
+    verb/subject fell back to an error, ...). Printed to stdout, prefixed
     `[ERROR]` (the player routes no errors to stderr).
   - `Exit` — set when the executed verb's code called the `exit` builtin (the
     game asked to end after this turn); the player stops the loop.
+  When a command's verb or subject is not found, the executor calls the game's
+  `__game.unknownVerb`/`__game.unknownNoun` hook (on the inheritor) so the game
+  phrases its own "I don't understand" message, falling back to a default `Err`
+  only when no hook exists.
 
 Current parsing is deliberately minimal: whitespace is compacted, the first word
-is the verb (looked up among `__verb` descendants by `name`), the rest are
+is the verb (looked up among `__verb` descendants by `name` or a `syn` alias),
+the rest are
 subjects (looked up among all objects by `name`). No conjunctions, prepositions,
 or grammatical cases yet.
 

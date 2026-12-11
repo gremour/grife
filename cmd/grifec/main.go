@@ -52,6 +52,9 @@ func main() {
 	if err := executor.Validate(st); err != nil {
 		fail("invalid game: %v", err)
 	}
+	if err := requireGameRoot(st); err != nil {
+		fail("invalid game: %v", err)
+	}
 
 	data, err := serializer.Marshal(st)
 	if err != nil {
@@ -61,17 +64,17 @@ func main() {
 		fail("%v", err)
 	}
 
-	// Write the game manifest next to the game file. It carries the `__game`
-	// metadata (title/author/extra) in a JSON file meant to travel with the game,
-	// e.g. so a future game library can list and describe games without loading
-	// the whole state.
+	// Write the game manifest next to the game file. It carries the game's
+	// metadata (title/author/extra) from its `__game` inheritor in a JSON file
+	// meant to travel with the game, e.g. so a future game library can list and
+	// describe games without loading the whole state.
 	if err := writeManifest(*out, st); err != nil {
 		fail("manifest: %v", err)
 	}
 	fmt.Printf("grifec: validated %d source file(s) and wrote %s\n", flag.NArg(), *out)
 }
 
-// manifest is the on-disk JSON shape: the `__game` metadata fields as plain
+// manifest is the on-disk JSON shape: the game metadata fields as plain
 // strings (field names with the leading dot dropped).
 type manifest struct {
 	Title  string `json:"title"`
@@ -102,13 +105,15 @@ func writeManifest(gamePath string, st *model.State) error {
 	return os.WriteFile(jsonPath, data, 0o644)
 }
 
-// readManifest extracts the `__game` metadata (title/author/extra) from the
-// state as plain strings. Each field is optional: a missing __game object or a
+// readManifest extracts the game metadata (title/author/extra) from the state
+// as plain strings, taken from the author's `__game` inheritor (see
+// executor.GameObject), so the overrides land in the manifest rather than the
+// stdlib defaults. Each field is optional: a missing game object or a
 // missing/none field yields "". A field whose value is not a string yields an
 // error, since the manifest cannot represent it faithfully.
 func readManifest(st *model.State) (*manifest, error) {
 	m := &manifest{}
-	g := st.Get("__game")
+	g := executor.GameObject(st)
 	if g == nil {
 		return m, nil
 	}
@@ -125,7 +130,7 @@ func readManifest(st *model.State) (*manifest, error) {
 			continue
 		}
 		if v.Kind != model.KindString {
-			return nil, fmt.Errorf("__game.%s must be a string to go in the manifest, got %s", f.field, v.Kind)
+			return nil, fmt.Errorf("game.%s must be a string to go in the manifest, got %s", f.field, v.Kind)
 		}
 		*f.dst = v.Str
 	}
@@ -135,6 +140,22 @@ func readManifest(st *model.State) (*manifest, error) {
 func fail(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "grifec: "+format+"\n", args...)
 	os.Exit(1)
+}
+
+// requireGameRoot checks that the state has exactly one object inheriting the
+// stdlib's `__game` root — the released game object. This is release-time
+// (compiler) validation only: the executor is deliberately lenient and falls
+// back to the base `__game` when no inheritor is present, but a released game
+// must name exactly one game object so the manifest and hooks are unambiguous.
+func requireGameRoot(st *model.State) error {
+	switch inh := executor.GameObjects(st); len(inh) {
+	case 0:
+		return fmt.Errorf("no object inherits __game; declare the game, e.g. 'game: __game'")
+	case 1:
+		return nil
+	default:
+		return fmt.Errorf("%d objects inherit __game; want exactly one", len(inh))
+	}
 }
 
 func usage() {

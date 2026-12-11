@@ -46,9 +46,10 @@ func Validate(st *model.State) error {
 type Result struct {
 	Text  string   // the text to show on stdout: the verb's result text.
 	Debug []string // debug() output collected from the executed grife code.
-	Err   error    // a command-level error to print on stderr: unknown verb,
-	// unknown subject, a verb without a working `do`, or a runtime error. When
-	// Err is non-nil, Text is empty.
+	Err   error    // a command-level error to print: a verb with no working `do`,
+	// a runtime error, or an unknown verb/subject that the game's
+	// unknownVerb/unknownNoun hooks did not answer. When Err is non-nil, Text
+	// is empty.
 	// Exit is set when the executed verb's code called the `exit` builtin: the
 	// player should end the game after this turn.
 	Exit bool
@@ -74,9 +75,11 @@ func Start(st *model.State) *Result {
 }
 
 // Step parses and executes one command line against st. It resolves the verb
-// ("unknown verb: <word>" when none matches), resolves each subject object by
-// name ("there's no <word> here" when one is missing), then calls the verb's
-// `do` function with those objects and renders its result.
+// (calling the `__game.unknownVerb` hook when none matches, so a game phrases
+// its own message), resolves each subject object by name (calling
+// `__game.unknownNoun` when one is missing), then calls the verb's `do` function
+// with those objects and renders its result. The two hooks fall back to the
+// executor's default errors when a game has no `__game`/hook.
 //
 // Resolution and run-time problems are reported through Result.Err (which the
 // player prints to stderr) rather than a Go-level fatal error, so the player's
@@ -92,7 +95,7 @@ func Step(st *model.State, line string) *Result {
 
 	verb := findVerb(st, words[0])
 	if verb == nil {
-		return &Result{Err: fmt.Errorf("unknown verb: %s", words[0])}
+		return fallbackHook(st, "unknownVerb", words[0], fmt.Errorf("unknown verb: %s", words[0]))
 	}
 
 	// The remaining words are the command's subjects; each must name an object.
@@ -102,7 +105,7 @@ func Step(st *model.State, line string) *Result {
 	for _, w := range words[1:] {
 		obj := findObjectByName(st, w)
 		if obj == nil {
-			return &Result{Err: fmt.Errorf("there's no %s here", w)}
+			return fallbackHook(st, "unknownNoun", w, fmt.Errorf("there's no %s here", w))
 		}
 		args = append(args, model.NewRef(obj.ID))
 	}
@@ -126,8 +129,9 @@ func Step(st *model.State, line string) *Result {
 	// Run the verb's `do` function through the existing interpreter boundary. The
 	// field value already carries the parsed body (BodyAst) and parameter list
 	// (Params); base is the verb object, lazy=false so a `do` may mutate state
-	// (e.g. move_player writes __player.location).
-	val, dbg, prt, exited, err := interpreter.EvaluateRun(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false)
+	// (e.g. move_player writes __player.location). It runs as method "do" on the
+	// verb, so an overridden verb can call `super()` to reuse its ancestor's body.
+	val, dbg, prt, exited, err := interpreter.EvaluateMethod(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false, "do")
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
@@ -158,7 +162,7 @@ func evalField(st *model.State, base *model.Object, name string, v *model.Value,
 	if v.Fn.BodyAst == nil {
 		return "", nil, fmt.Errorf("object %s '%s' function body not parsed", base.ID, name)
 	}
-	val, dbg, prt, err := interpreter.EvaluateArgs(st, base, v.Fn.BodyAst, v.Fn.Params, args, false)
+	val, dbg, prt, _, err := interpreter.EvaluateMethod(st, base, v.Fn.BodyAst, v.Fn.Params, args, false, name)
 	if err != nil {
 		return "", dbg, err
 	}
@@ -188,13 +192,15 @@ func prependText(text string, prt []string) string {
 	return head + "\n" + text
 }
 
-// runHook evaluates the optional lifecycle hook `field` on the game's `__game`
-// object (e.g. onStart, beforeTurn, afterTurn). Hooks are optional: a missing
-// `__game` object or a missing field is a silent no-op (empty text, no error);
-// a present field is evaluated like a verb's `do`, with args (if any) bound to
-// the hook function's parameters.
+// runHook evaluates the optional lifecycle hook `field` on the game's root
+// object (e.g. onStart, beforeTurn, afterTurn). The root is the author's
+// inheritor of the stdlib `__game` (see GameObject), so overrides take effect
+// and relative field reads such as `.title` resolve against it. Hooks are
+// optional: a missing root object or a missing field is a silent no-op (empty
+// text, no error); a present field is evaluated like a verb's `do`, with args
+// (if any) bound to the hook function's parameters.
 func runHook(st *model.State, field string, args ...*model.Value) (string, []string, error) {
-	game := st.Get("__game")
+	game := GameObject(st)
 	if game == nil {
 		return "", nil, nil
 	}
@@ -203,6 +209,23 @@ func runHook(st *model.State, field string, args ...*model.Value) (string, []str
 		return "", nil, nil
 	}
 	return evalField(st, game, field, v, args)
+}
+
+// fallbackHook runs an optional `__game` fallback hook (unknownVerb for an
+// unresolved verb, unknownNoun for an unresolved subject) with the unresolved
+// word bound to the hook's parameter, so a game phrases its own "I don't
+// understand" message instead of the executor's. When the hook is missing on
+// the game's root (raw states, older games) or yields no text, def is returned
+// so a bad command is still reported rather than silently swallowed.
+func fallbackHook(st *model.State, field, word string, def error) *Result {
+	text, dbg, err := runHook(st, field, model.NewString(word))
+	if err != nil {
+		return &Result{Debug: dbg, Err: err}
+	}
+	if text == "" {
+		return &Result{Debug: dbg, Err: def}
+	}
+	return &Result{Text: text, Debug: dbg}
 }
 
 // BeforeTurn runs the game's optional `__game.beforeTurn` hook, if any. It is
@@ -245,17 +268,61 @@ func ResolveVerb(st *model.State, word string) *model.Object {
 }
 
 // findVerb returns the first object that inherits (transitively) from __verb and
-// whose `name` matches word, or nil if no such verb exists.
+// whose `name` — or one of its `syn` synonyms — matches word, or nil if no such
+// verb exists.
 func findVerb(st *model.State, word string) *model.Object {
 	for _, o := range st.Objects() {
 		if !isDescendant(st, o, "__verb") {
 			continue
 		}
-		if objectNamed(st, o, word) {
+		if verbMatches(st, o, word) {
 			return o
 		}
 	}
 	return nil
+}
+
+// verbMatches reports whether word names the verb o: its `name` field directly,
+// or one of its `syn` synonyms.
+func verbMatches(st *model.State, o *model.Object, word string) bool {
+	if objectNamed(st, o, word) {
+		return true
+	}
+	return synMatches(st, o, word)
+}
+
+// synMatches reports whether word matches any of object o's `syn` synonyms. The
+// `syn` field holds a single value or an array of values; each synonym is either
+// a plain string (used for verbs which do not decline) or a reference (used when
+// a helper object is needed, e.g. for a noun that declines: the helper object
+// carries the declinable `.name`, and the reference resolves back to it).
+func synMatches(st *model.State, o *model.Object, word string) bool {
+	v, ok := st.Lookup(o, "syn")
+	if !ok {
+		return false
+	}
+	if v.Kind == model.KindArray {
+		for _, e := range v.Array {
+			if synValueMatches(st, e, word) {
+				return true
+			}
+		}
+		return false
+	}
+	return synValueMatches(st, v, word)
+}
+
+// synValueMatches reports whether a single synonym value matches word: a string
+// is matched literally; a reference resolves to the referenced object's `name`.
+func synValueMatches(st *model.State, v *model.Value, word string) bool {
+	switch v.Kind {
+	case model.KindString:
+		return v.Str == word
+	case model.KindRef:
+		ref := st.Get(v.Ref)
+		return ref != nil && objectNamed(st, ref, word)
+	}
+	return false
 }
 
 // findObjectByName returns the first object in the state whose `name` matches
@@ -287,4 +354,31 @@ func isDescendant(st *model.State, o *model.Object, ancestorID string) bool {
 		}
 	}
 	return false
+}
+
+// GameObjects returns the objects that inherit (transitively) from the stdlib's
+// `__game` root — the candidate game objects. A released game has exactly one;
+// grifec enforces that. The base `__game` object itself is not included.
+func GameObjects(st *model.State) []*model.Object {
+	var out []*model.Object
+	for _, o := range st.Objects() {
+		if isDescendant(st, o, "__game") {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// GameObject returns the game's root object — the author's inheritor of the
+// stdlib `__game` that carries the overrides for the manifest metadata
+// (title/author/extra) and the lifecycle hooks. Hooks and relative field
+// references (e.g. `.title`) must be resolved against this object rather than
+// the base `__game` for the overrides to take effect. It falls back to the base
+// `__game` when the state has no inheritor (raw states and tests), and to nil
+// when there is no `__game` object at all.
+func GameObject(st *model.State) *model.Object {
+	if objs := GameObjects(st); len(objs) > 0 {
+		return objs[0]
+	}
+	return st.Get("__game")
 }

@@ -4,6 +4,24 @@
 #
 # Объекты с префиксом __ знакомы executor, который управляет шагами игры.
 
+# Объект с информацией об игре и специальными действиями на всякие случаи.
+# Наследуйте этот объект и переопределите поля .title, .author и если надо .extra.
+# Остальные поля переопределяйте по необходимости.
+__game:
+.title: Неизвестная игра
+.author: неизвестный автор
+.onStart: => { .intro; look.do() }
+.intro: {
+    "<b>{.title}</b>\nАвтор: {.author}\n{ .extra? .extra+"\n": "" }"
+    'Если нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
+}
+.beforeTurn: verb => { }
+.afterTurn: verb => { if not verb.fast{ .turn++ } }
+.turn: 0
+.unknownVerb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
+.unknownNoun: name => { "Не вижу здесь { name }." }
+
+
 # Родительский объект для всех комнат.
 room:
 .title: "<комната>"
@@ -41,14 +59,6 @@ __verb:
 .do: => { "Этот глагол не реализован" }
 .fast: false
 
-intro: __verb
-.do: => {
-    if __game {
-        "<b>{__game.title}</b>\nАвтор: {__game.author}\n{ __game.extra? __game.extra+"\n": "" }"
-    }
-    'Если нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
-}
-
 exit: __verb
 .name: выход
 .do: => { builtin.exit() }
@@ -73,13 +83,17 @@ help: __verb
 # Осмотреться: отображает описание текущей комнаты.
 look: __verb
 .name: осм
+.syn: @lookAround
 .do: => { if not __player.location { "Твоё местоположение неизвестно" }; describe(__player.location)}
 .fast: true
+
+lookAround:
+.name: осмотреться
 
 # Глагол перемещения.
 go: __verb
 .name: идти
-.syn: [@idi, @poiti]
+.syn: [иди, пойти]
 .do: dir => {
     if not dir.field { return "Нет такого направления" }
     curLoc: __player.location
@@ -88,12 +102,6 @@ go: __verb
     if not target { return "Нет выхода в этом направлении" }
     move_player(target)
 }
-
-idi:
-.name: иди
-
-poiti:
-.name: пойти
 
 move_player: target => {
     __player.location = target
