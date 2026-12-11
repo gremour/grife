@@ -317,15 +317,35 @@ func TestEOLEscapingUnchanged(t *testing.T) {
 	assert.Equal(t, "a\nb", v.Str)
 }
 
-// TestEOLFoldingDataLayer verifies the multiline quoted-string folding at the
-// data layer: single EOL -> space (with surrounding whitespace trimmed), blank
-// line -> one EOL.
+// TestEOLFoldingDataLayer verifies the multistring folding at the data layer:
+// with the `m"..."` prefix a single EOL -> space (surrounding whitespace
+// trimmed) and a blank line -> one EOL. A plain `"..."` (raw) keeps everything.
 func TestEOLFoldingDataLayer(t *testing.T) {
-	s := mustParse(t, "kitchen:\n.para: \"Line one.\n                Line two of the same paragraph.\n\n                A new paragraph.\"\n")
+	s := mustParse(t, "kitchen:\n.para: m\"Line one.\n                Line two of the same paragraph.\n\n                A new paragraph.\"\n")
 	v, ok := s.Lookup(s.Get("kitchen"), "para")
 	require.True(t, ok)
 	require.Equal(t, model.KindString, v.Kind)
 	assert.Equal(t, "Line one. Line two of the same paragraph.\nA new paragraph.", v.Str)
+}
+
+// TestRawMultilineDataLayer verifies that a plain (raw) multi-line string keeps
+// physical line breaks and indentation verbatim, without folding.
+func TestRawMultilineDataLayer(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.para: \"Line one.\n                Line two.\n\n                Line three.\"\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "para")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "Line one.\n                Line two.\n\n                Line three.", v.Str)
+}
+
+// TestRawMultilineDataLayerInnerQuotes ensures a raw string may contain double
+// quotes (they are content, not delimiters) and still parses to its full text.
+func TestRawMultilineDataLayerInnerQuotes(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.desc: \"скажи \\\"привет\\\", или просто \\\"hi\\\"\"\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "скажи \"привет\", или просто \"hi\"", v.Str)
 }
 
 func TestUnknownParent(t *testing.T) {

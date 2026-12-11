@@ -91,9 +91,14 @@ kitchen.report: There are { .knives + .forks } utensils.
 # Reads as: "There are 13 utensils."
 
 # A string that spans several lines MUST be quoted (an unquoted EOL would end the
-# field). Inside the quotes, a single newline folds into a space; a blank line
-# becomes one newline:
-kitchen.para: "Line one.
+# field). By default the line breaks are kept verbatim (raw). To fold prose — a
+# single newline into a space, a blank line into one newline — prefix with `m`:
+kitchen.paraRaw: "Line one.
+                    Line two.
+                    Line three."
+# Reads as: "Line one.\n                    Line two.\n                    Line three."
+
+kitchen.para: m"Line one.
                     Line two of the same paragraph.
 
                     A new paragraph."

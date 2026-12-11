@@ -758,9 +758,16 @@ func parseValue(raw string, base Pos) (*model.Value, error) {
 		return model.NewFloat(f), nil
 	}
 
+	// Multistring literal: `m"..."` folds physical EOLs (single EOL -> space,
+	// blank line -> one EOL). A plain `"..."` keeps physical line breaks
+	// verbatim (raw).
+	if len(raw) >= 2 && raw[0] == 'm' && raw[1] == '"' {
+		return parseQuoted(raw[1:], base, true)
+	}
+
 	// Quoted string.
 	if raw[0] == '"' {
-		return parseQuoted(raw, base)
+		return parseQuoted(raw, base, false)
 	}
 
 	// Otherwise: unquoted string, possibly containing { ... } code blocks.
@@ -902,11 +909,27 @@ func splitTopLevel(s string) []elemSpan {
 // and yield `x`. A `{` (not escaped) may open an embedded snippet; that is left
 // for the interpreter stage, so for now a quoted string with an unescaped `{`
 // is produced as a plain string. Physical EOLs (real line breaks in the source)
-// are folded before unescaping: a single EOL -> space, a blank line (two EOLs)
-// -> one EOL. base is the position of raw's first byte.
-func parseQuoted(raw string, base Pos) (*model.Value, error) {
+// are folded before unescaping when fold is true: a single EOL -> space, a blank
+// line (two EOLs) -> one EOL; when fold is false the line breaks are preserved
+// verbatim. base is the position of raw's first byte. The `m` prefix before the
+// opening quote selects fold mode; a plain `"..."` is raw.
+func parseQuoted(raw string, base Pos, fold bool) (*model.Value, error) {
 	body := raw[1:]
-	end := strings.IndexByte(body, '"')
+	// Locate the closing quote — the first unescaped `"`. A `\"` inside the
+	// string is a literal quote (content) and does not close it. This lets a
+	// string contain quoted phrases and keeps the closing brace/quote detection
+	// correct; without it an inner `"` would terminate the literal early.
+	end := -1
+	for i := 0; i < len(body); i++ {
+		if body[i] == '\\' {
+			i++ // skip the escaped byte, e.g. `\"`
+			continue
+		}
+		if body[i] == '"' {
+			end = i
+			break
+		}
+	}
 	if end < 0 {
 		return nil, parseErrorf(base, "unterminated string literal")
 	}
@@ -915,15 +938,18 @@ func parseQuoted(raw string, base Pos) (*model.Value, error) {
 		pos.Col += end + 1 // just after the closing quote
 		return nil, parseErrorf(pos, "unexpected characters after closing quote")
 	}
-	body = foldEOLs(body[:end])
+	content := body[:end]
+	if fold {
+		content = foldEOLs(content)
+	}
 	var sb strings.Builder
-	for i := 0; i < len(body); i++ {
-		c := body[i]
+	for i := 0; i < len(content); i++ {
+		c := content[i]
 		if c == '\\' {
-			if i+1 >= len(body) {
+			if i+1 >= len(content) {
 				break
 			}
-			next := body[i+1]
+			next := content[i+1]
 			switch next {
 			case '\\':
 				sb.WriteByte('\\')

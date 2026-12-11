@@ -30,6 +30,8 @@ func (rt *runtime) evalExpr(e model.Expr, env *env) (*model.Value, error) {
 		return rt.evalIdent(n, env)
 	case *model.FieldRef:
 		return rt.evalFieldRef(n, env)
+	case *model.DotSelf:
+		return rt.evalDotSelf(n)
 	case *model.Select:
 		return rt.evalSelect(n, env)
 	case *model.Unary:
@@ -117,6 +119,16 @@ func (rt *runtime) evalFieldRef(n *model.FieldRef, env *env) (*model.Value, erro
 	// A field whose value is a template (an interpolated string) is folded into
 	// a finished string here, at read time, resolved against this object.
 	return rt.resolveTemplate(v, rt.base)
+}
+
+// evalDotSelf is a bare `.`: a reference to the object in whose context this
+// snippet runs. It is how a snippet refers to its own object as a value (e.g. a
+// direction verb's `.do: => { go.do(.) }` passes itself to the go verb).
+func (rt *runtime) evalDotSelf(n *model.DotSelf) (*model.Value, error) {
+	if rt.base == nil {
+		return nil, rt.errorf(n.Pos, "no base object for `.`")
+	}
+	return model.NewRef(rt.base.ID), nil
 }
 
 // evalSelect is `obj.field`: field access on a base expression.

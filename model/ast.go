@@ -111,6 +111,13 @@ type FieldRef struct {
 	Name string
 }
 
+// DotSelf is a bare `.`: the object in whose context the snippet executes (the
+// current base object), used as a value. E.g. a direction verb's `.do` calls
+// `go.do(.)` to pass itself as the movement target.
+type DotSelf struct {
+	Pos Pos
+}
+
 // Select is `obj.field`: a qualified field access on an arbitrary expression
 // (object). X is the base expression, Name the selected field.
 type Select struct {
@@ -240,6 +247,7 @@ func (*NoneLit) exprNode()   {}
 func (*ObjectLit) exprNode() {}
 func (*Ident) exprNode()     {}
 func (*FieldRef) exprNode()  {}
+func (*DotSelf) exprNode()   {}
 func (*Select) exprNode()    {}
 func (*Unary) exprNode()     {}
 func (*Binary) exprNode()    {}
@@ -257,6 +265,7 @@ func (n *NoneLit) PosOf() Pos   { return n.Pos }
 func (n *ObjectLit) PosOf() Pos { return n.Pos }
 func (n *Ident) PosOf() Pos     { return n.Pos }
 func (n *FieldRef) PosOf() Pos  { return n.Pos }
+func (n *DotSelf) PosOf() Pos   { return n.Pos }
 func (n *Select) PosOf() Pos    { return n.Pos }
 func (n *Unary) PosOf() Pos     { return n.Pos }
 func (n *Binary) PosOf() Pos    { return n.Pos }
