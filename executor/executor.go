@@ -49,34 +49,28 @@ type Result struct {
 	Err   error    // a command-level error to print on stderr: unknown verb,
 	// unknown subject, a verb without a working `do`, or a runtime error. When
 	// Err is non-nil, Text is empty.
-	Exit bool // the command was the special "exit" command.
+	// Exit is set when the executed verb's code called the `exit` builtin: the
+	// player should end the game after this turn.
+	Exit bool
 }
 
 // Start reports what a game should show when it begins: the value of the
-// `__intro` verb's `do` (a welcome text) followed by the `__look` verb's `do`
-// (the starting location's description). Both are optional — a missing one is
-// skipped. It is called by the player once, before the command loop.
+// game's `__game.onStart` hook. The hook is written in grife and is the single
+// point through which a game composes its startup output — e.g. it calls
+// `__intro.do()` for the welcome (the resulting string is printed automatically)
+// and returns `__look.do()` for the starting location's description. The executor hard-codes no `__intro`/`__look`
+// startup verbs, so a game is free to welcome the player however it likes. A
+// missing `__game` object or `onStart` field is a silent no-op. It is called by
+// the player once, before the command loop.
 func Start(st *model.State) *Result {
 	if err := Validate(st); err != nil {
 		return &Result{Err: err}
 	}
-	var parts []string
-	var dbg []string
-	for _, id := range []string{"__intro", "__look"} {
-		o := st.Get(id)
-		if o == nil {
-			continue
-		}
-		text, d, err := runDo(st, o)
-		dbg = append(dbg, d...)
-		if err != nil {
-			return &Result{Debug: dbg, Err: err}
-		}
-		if text != "" {
-			parts = append(parts, text)
-		}
+	text, dbg, err := runHook(st, "onStart")
+	if err != nil {
+		return &Result{Debug: dbg, Err: err}
 	}
-	return &Result{Text: strings.Join(parts, "\n"), Debug: dbg}
+	return &Result{Text: text, Debug: dbg}
 }
 
 // Step parses and executes one command line against st. It resolves the verb
@@ -95,9 +89,6 @@ func Step(st *model.State, line string) *Result {
 		return &Result{}
 	}
 	words := strings.Fields(line)
-	if words[0] == "exit" {
-		return &Result{Exit: true}
-	}
 
 	verb := findVerb(st, words[0])
 	if verb == nil {
@@ -136,45 +127,121 @@ func Step(st *model.State, line string) *Result {
 	// field value already carries the parsed body (BodyAst) and parameter list
 	// (Params); base is the verb object, lazy=false so a `do` may mutate state
 	// (e.g. move_player writes __player.location).
-	val, dbg, err := interpreter.EvaluateArgs(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false)
+	val, dbg, prt, exited, err := interpreter.EvaluateRun(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false)
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
+	// The verb's code called the `exit` builtin: the game ends after this turn.
+	if exited {
+		return &Result{Exit: true, Debug: dbg}
+	}
 	if val == nil {
-		return &Result{Debug: dbg}
+		return &Result{Text: strings.Join(prt, "\n"), Debug: dbg}
 	}
 	text, err := interpreter.ToString(val)
+	if err != nil {
+		return &Result{Debug: dbg, Err: err}
+	}
+	return &Result{Text: prependText(text, prt), Debug: dbg}
+}
+
+// evalField evaluates a field value that is either a plain string (rendered
+// verbatim) or a `=>` function (called with the given args) on the given base
+// object, and renders its result text. `name` is used only for error messages.
+func evalField(st *model.State, base *model.Object, name string, v *model.Value, args []*model.Value) (string, []string, error) {
+	if v.Kind == model.KindString {
+		return v.Str, nil, nil
+	}
+	if v.Kind != model.KindFunction {
+		return "", nil, fmt.Errorf("object %s '%s' must be a function or a string", base.ID, name)
+	}
+	if v.Fn.BodyAst == nil {
+		return "", nil, fmt.Errorf("object %s '%s' function body not parsed", base.ID, name)
+	}
+	val, dbg, prt, err := interpreter.EvaluateArgs(st, base, v.Fn.BodyAst, v.Fn.Params, args, false)
+	if err != nil {
+		return "", dbg, err
+	}
+	// A hook that returns `none` produced no output text (e.g. one that only
+	// calls debug(...)); render nothing rather than the string "none".
+	if val == nil || val.Kind == model.KindNone {
+		return strings.Join(prt, "\n"), dbg, nil
+	}
+	text, err := interpreter.ToString(val)
+	if err != nil {
+		return "", dbg, err
+	}
+	return prependText(text, prt), dbg, err
+}
+
+// prependText returns printed-output lines joined and placed in front of text,
+// separated by a newline when both are present. print()/bare-string output
+// always precedes the command's result text.
+func prependText(text string, prt []string) string {
+	if len(prt) == 0 {
+		return text
+	}
+	head := strings.Join(prt, "\n")
+	if text == "" {
+		return head
+	}
+	return head + "\n" + text
+}
+
+// runHook evaluates the optional lifecycle hook `field` on the game's `__game`
+// object (e.g. onStart, beforeTurn, afterTurn). Hooks are optional: a missing
+// `__game` object or a missing field is a silent no-op (empty text, no error);
+// a present field is evaluated like a verb's `do`, with args (if any) bound to
+// the hook function's parameters.
+func runHook(st *model.State, field string, args ...*model.Value) (string, []string, error) {
+	game := st.Get("__game")
+	if game == nil {
+		return "", nil, nil
+	}
+	v, ok := st.Lookup(game, field)
+	if !ok {
+		return "", nil, nil
+	}
+	return evalField(st, game, field, v, args)
+}
+
+// BeforeTurn runs the game's optional `__game.beforeTurn` hook, if any. It is
+// called by the player once before each real (non-blank) turn. The resolved
+// verb object (or nil when the command has no matching verb) is passed to the
+// hook as its `verb` parameter.
+func BeforeTurn(st *model.State, verb *model.Object) *Result {
+	text, dbg, err := runHook(st, "beforeTurn", verbArg(verb))
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
 	return &Result{Text: text, Debug: dbg}
 }
 
-// runDo invokes an object's `do` function with no arguments and renders its
-// result text. It is used by Start to evaluate the optional `__intro`/`__look`
-// startup verbs. A nil or non-callable `do` yields an error (the object is
-// expected to be a verb).
-func runDo(st *model.State, obj *model.Object) (string, []string, error) {
-	do, ok := st.Lookup(obj, "do")
-	if !ok {
-		return "", nil, fmt.Errorf("object %s has no 'do'", obj.ID)
-	}
-	// A `.do` that holds a plain string is a static response.
-	if do.Kind == model.KindString {
-		return do.Str, nil, nil
-	}
-	if do.Kind != model.KindFunction {
-		return "", nil, fmt.Errorf("object %s 'do' must be a function or a string", obj.ID)
-	}
-	if do.Fn.BodyAst == nil {
-		return "", nil, fmt.Errorf("object %s 'do' function body not parsed", obj.ID)
-	}
-	val, dbg, err := interpreter.EvaluateArgs(st, obj, do.Fn.BodyAst, do.Fn.Params, nil, false)
+// AfterTurn runs the game's optional `__game.afterTurn` hook, if any. It is
+// called by the player after each real (non-blank) turn. The resolved verb
+// object (or nil when the command has no matching verb) is passed to the hook
+// as its `verb` parameter.
+func AfterTurn(st *model.State, verb *model.Object) *Result {
+	text, dbg, err := runHook(st, "afterTurn", verbArg(verb))
 	if err != nil {
-		return "", dbg, err
+		return &Result{Debug: dbg, Err: err}
 	}
-	text, err := interpreter.ToString(val)
-	return text, dbg, err
+	return &Result{Text: text, Debug: dbg}
+}
+
+// verbArg builds the hook argument value for the resolved verb: a reference to
+// the verb object, or `none` when there is no verb.
+func verbArg(v *model.Object) *model.Value {
+	if v == nil {
+		return model.NewValueNone()
+	}
+	return model.NewRef(v.ID)
+}
+
+// ResolveVerb returns the verb object (a descendant of `__verb`) whose `name`
+// matches word, or nil when no verb matches.
+func ResolveVerb(st *model.State, word string) *model.Object {
+	return findVerb(st, word)
 }
 
 // findVerb returns the first object that inherits (transitively) from __verb and

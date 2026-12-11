@@ -6,7 +6,8 @@
 // resulting value, driving the interpreter's single documented boundary:
 //
 //   - runtime errors are reported one at a time (the engine stops on the first),
-//   - `debug(...)` messages are collected as a []string,
+//   - `debug(...)` messages are collected as a []string, and `print(...)` /
+//     bare-string statements are collected as a separate []string of output,
 //   - explicit `=>` functions may mutate the state, lazy templates may not.
 //
 // There is no persistent Interpreter object: evaluation is a pure function of
@@ -22,20 +23,35 @@ import (
 
 // Evaluate runs a parsed snippet body against st with base as the object in
 // whose field the snippet appears. It returns the snippet's value, all debug
-// messages emitted during evaluation, and the first runtime error (nil on
-// success). Lazy templates must not write to the state; pass lazy=true for
-// them.
-func Evaluate(st *model.State, base *model.Object, prog *model.Program, lazy bool) (*model.Value, []string, error) {
+// messages, all printed output lines (`print(...)` and bare-string statements),
+// and the first runtime error (nil on success). Lazy templates must not write
+// to the state; pass lazy=true for them.
+func Evaluate(st *model.State, base *model.Object, prog *model.Program, lazy bool) (*model.Value, []string, []string, error) {
 	return EvaluateArgs(st, base, prog, "", nil, lazy)
 }
 
 // EvaluateArgs is Evaluate with a set of arguments bound to the function's
 // parameters (for `=>` functions). params is the raw parameter list text (a
 // comma-separated string); when nil, no parameters are bound.
-func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, error) {
+func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, error) {
+	v, dbg, prt, _, err := evaluate(st, base, prog, params, args, lazy)
+	return v, dbg, prt, err
+}
+
+// EvaluateRun evaluates like EvaluateArgs but also reports whether the program
+// requested the game to end (the `exit` builtin was called). The executor uses
+// it to run a verb's `do`; the exit request is what tells the player to stop.
+func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, bool, error) {
+	return evaluate(st, base, prog, params, args, lazy)
+}
+
+// evaluate is the shared evaluation core. It returns the snippet value, the
+// debug and print buffers, whether `exit()` was requested, and the first error.
+func evaluate(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, bool, error) {
 	rt := &runtime{
 		st:   st,
 		dbg:  make([]string, 0),
+		prt:  make([]string, 0),
 		lazy: lazy,
 	}
 	if prog != nil {
@@ -45,7 +61,7 @@ func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, para
 	if params != "" {
 		names := splitParams(params)
 		if len(args) > len(names) {
-			return nil, rt.dbg, rt.errorf(model.Pos{}, "too many arguments: expected %d, got %d", len(names), len(args))
+			return nil, rt.dbg, rt.prt, rt.exited, rt.errorf(model.Pos{}, "too many arguments: expected %d, got %d", len(names), len(args))
 		}
 		for i, name := range names {
 			if i < len(args) {
@@ -65,14 +81,14 @@ func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, para
 			case sigReturn:
 				// `return` reached the top of the evaluation, which only happens
 				// if the body is a function body; its value is the result.
-				return fe.val, rt.dbg, nil
+				return fe.val, rt.dbg, rt.prt, rt.exited, nil
 			default:
-				return nil, rt.dbg, rt.errorf(model.Pos{}, "break/continue outside a loop")
+				return nil, rt.dbg, rt.prt, rt.exited, rt.errorf(model.Pos{}, "break/continue outside a loop")
 			}
 		}
-		return nil, rt.dbg, err
+		return nil, rt.dbg, rt.prt, rt.exited, err
 	}
-	return v, rt.dbg, nil
+	return v, rt.dbg, rt.prt, rt.exited, nil
 }
 
 func splitParams(s string) []string {
@@ -123,11 +139,13 @@ func (e *env) lookup(name string) (*model.Value, bool) {
 
 // runtime carries everything evaluation needs that is not part of the AST.
 type runtime struct {
-	st   *model.State
-	base *model.Object
-	dbg  []string
-	lazy bool
-	path string // owner snippet/function path (kitchen.desc) labeling errors.
+	st     *model.State
+	base   *model.Object
+	dbg    []string
+	prt    []string
+	lazy   bool
+	path   string // owner snippet/function path (kitchen.desc) labeling errors.
+	exited bool   // set when the `exit` builtin requests the game to end.
 }
 
 // errorf records the first error, formatting a message with the position and,

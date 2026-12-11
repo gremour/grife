@@ -2,6 +2,7 @@ package interpreter
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/gremour/grife/model"
 )
@@ -25,12 +26,35 @@ type flowErr struct {
 
 func (e *flowErr) Error() string { return "flow control" }
 
+// isBareStringStmt reports whether s is an expression statement carrying a
+// string literal (plain or interpolated). It is the AST-side guard for the
+// bare-string print sugar, so only string *literals* written as standalone
+// statements print — a call or an `if` returning a string keeps that value.
+// isAssignStmt reports whether s is an assignment (x: v, .field: v, obj.k = v,
+// obj["k"] = v). An assignment's value is consumed by the assignment itself, so
+// it is never a candidate for the implicit-print sugar: only genuinely
+// *unassigned* string values print.
+func isAssignStmt(s model.Stmt) bool {
+	_, ok := s.(*model.Assign)
+	return ok
+}
+
 // evalStmts evaluates a statement list and returns its trailing value. Loop and
 // return signals are propagated as *flowErr so the innermost handler can act;
 // the top-level caller translates them (see EvaluateArgs).
+//
+// An intermediate statement whose value is a string and is not assigned anywhere
+// is treated as a `print(...)` call: its text is appended to the printed output
+// rather than silently discarded. This is sugar for "echo this string" — it
+// covers a bare string literal, a call that returns a string (e.g.
+// `__intro.do()`), and an `if` branch whose value is a string, but never an
+// assignment. The final statement keeps its role as the implicit return value
+// (so a final string is returned, not printed). Assignment statements never
+// print. Sugared statements that jump the flow (return/break/continue) are
+// skipped.
 func (rt *runtime) evalStmts(stmts []model.Stmt, env *env) (*model.Value, error) {
 	var last *model.Value
-	for _, s := range stmts {
+	for i, s := range stmts {
 		v, err := rt.evalStmt(s, env)
 		if err != nil {
 			if fe, ok := err.(*flowErr); ok {
@@ -41,6 +65,13 @@ func (rt *runtime) evalStmts(stmts []model.Stmt, env *env) (*model.Value, error)
 				return nil, err
 			}
 			return nil, err
+		}
+		// Implicit-print sugar: an intermediate statement that evaluates to a
+		// string and is not an assignment is printed rather than silently
+		// discarded. (The final string is the implicit return value instead.)
+		if i < len(stmts)-1 && v != nil && v.Kind == model.KindString && !isAssignStmt(s) {
+			rt.prt = append(rt.prt, v.Str)
+			continue
 		}
 		if v != nil {
 			last = v
@@ -259,6 +290,15 @@ func (rt *runtime) evalForCond(n *model.ForCond, env *env) (*model.Value, error)
 }
 
 func (rt *runtime) evalAssign(n *model.Assign, env *env) (*model.Value, error) {
+	// `++` / `--`: require an int lvalue, mutate it by ±1, return no value.
+	if n.Op == "++" || n.Op == "--" {
+		return rt.evalIncDec(n, env)
+	}
+	// Compound assignment: combine the lvalue with the RHS in place.
+	if n.Op == "+=" || n.Op == "-=" || n.Op == "*=" || n.Op == "/=" {
+		return rt.evalCompound(n, env)
+	}
+	// Plain `=` / `:`.
 	val, err := rt.evalExpr(n.Value, env)
 	if err != nil {
 		return nil, err
@@ -270,42 +310,158 @@ func (rt *runtime) evalAssign(n *model.Assign, env *env) (*model.Value, error) {
 		} else if !rt.mutateLocal(env, t.Name, val) {
 			return nil, rt.errorf(n.Pos, "cannot assign to undeclared local %q", t.Name)
 		}
-	case *model.FieldRef:
-		if rt.base == nil {
-			return nil, rt.errorf(n.Pos, "no base object to write field %q to", t.Name)
-		}
-		if err := rt.guardWrite(n.Pos); err != nil {
-			return nil, err
-		}
-		rt.base.Fields[t.Name] = val
-	case *model.Select:
-		recv, err := rt.evalExpr(t.X, env)
-		if err != nil {
-			return nil, err
-		}
-		if err := rt.writeField(recv, t.Name, val); err != nil {
-			return nil, rt.errorf(n.Pos, "%s", err.Error())
-		}
-	case *model.Index:
-		// `obj["k"] = v` / `arr[i] = v`: resolve the base and index, then write.
-		if t.IsSlice {
-			return nil, rt.errorf(n.Pos, "cannot assign to a slice")
-		}
-		base, err := rt.evalExpr(t.X, env)
-		if err != nil {
-			return nil, err
-		}
-		idx, err := rt.evalExpr(t.Index, env)
-		if err != nil {
-			return nil, err
-		}
-		if err := rt.indexSet(base, idx, val); err != nil {
-			return nil, rt.errorf(n.Pos, "%s", err.Error())
-		}
 	default:
-		return nil, rt.errorf(t.PosOf(), "cannot assign to %T", n.Target)
+		if err := rt.writeLValue(n.Target, env, val); err != nil {
+			return nil, err
+		}
 	}
 	return val, nil
+}
+
+// evalIncDec implements `++` and `--` on an int lvalue. The operators mutate the
+// lvalue in place and, like Go, produce no value (they are statements, not
+// expressions).
+func (rt *runtime) evalIncDec(n *model.Assign, env *env) (*model.Value, error) {
+	cur, err := rt.readLValue(n.Target, env)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Kind != model.KindInt {
+		return nil, rt.errorf(n.Pos, "'%s' requires an int field, got %s", n.Op, cur.Kind)
+	}
+	delta := int64(1)
+	if n.Op == "--" {
+		delta = -1
+	}
+	if err := rt.writeLValue(n.Target, env, model.NewInt(cur.Int+delta)); err != nil {
+		return nil, err
+	}
+	return model.NewValueNone(), nil
+}
+
+// evalCompound implements the compound assignments `+=` / `-=` / `*=` / `/=`.
+// It reads the lvalue, applies the operator to it and the RHS, writes the result
+// back and returns that result.
+func (rt *runtime) evalCompound(n *model.Assign, env *env) (*model.Value, error) {
+	cur, err := rt.readLValue(n.Target, env)
+	if err != nil {
+		return nil, err
+	}
+	r, err := rt.evalExpr(n.Value, env)
+	if err != nil {
+		return nil, err
+	}
+	var res *model.Value
+	switch n.Op {
+	case "+=":
+		res, err = rt.binaryAdd(&model.Binary{Pos: n.Pos, Op: "+", L: n.Target, R: n.Value}, cur, r)
+	case "-=", "*=":
+		// binaryArith picks `-` or `*` from the Op; hand it the trimmed operator.
+		bop := strings.TrimSuffix(n.Op, "=")
+		res, err = rt.binaryArith(&model.Binary{Pos: n.Pos, Op: bop, L: n.Target, R: n.Value}, cur, r)
+	case "/=":
+		res, err = rt.binaryDiv(n.Pos, cur, r)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := rt.writeLValue(n.Target, env, res); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// readLValue evaluates an lvalue target to its current value.
+func (rt *runtime) readLValue(t model.Expr, env *env) (*model.Value, error) {
+	switch x := t.(type) {
+	case *model.Ident:
+		if v, ok := env.lookup(x.Name); ok {
+			return v, nil
+		}
+		return nil, rt.errorf(x.Pos, "cannot read undeclared local %q", x.Name)
+	case *model.FieldRef:
+		if rt.base == nil {
+			return nil, rt.errorf(x.Pos, "no base object to read field %q from", x.Name)
+		}
+		v, ok := rt.st.Lookup(rt.base, x.Name)
+		if !ok {
+			// A missing field on the current object reads as `none`.
+			return model.NewValueNone(), nil
+		}
+		return rt.resolveTemplate(v, rt.base)
+	case *model.Select:
+		recv, err := rt.evalExpr(x.X, env)
+		if err != nil {
+			return nil, err
+		}
+		return rt.readField(recv, x.Name)
+	case *model.Index:
+		if x.IsSlice {
+			return nil, rt.errorf(x.Pos, "cannot read a slice")
+		}
+		base, err := rt.evalExpr(x.X, env)
+		if err != nil {
+			return nil, err
+		}
+		if base.Kind == model.KindString {
+			return nil, rt.errorf(x.Pos, "cannot update an immutable string index")
+		}
+		idx, err := rt.evalExpr(x.Index, env)
+		if err != nil {
+			return nil, err
+		}
+		return rt.indexGet(base, idx)
+	default:
+		return nil, rt.errorf(x.PosOf(), "cannot read %T as an lvalue", t)
+	}
+}
+
+// writeLValue writes val to an lvalue target. It mirrors the non-declare write
+// logic of the plain `=` path.
+func (rt *runtime) writeLValue(t model.Expr, env *env, val *model.Value) error {
+	switch x := t.(type) {
+	case *model.Ident:
+		if !rt.mutateLocal(env, x.Name, val) {
+			return rt.errorf(x.Pos, "cannot assign to undeclared local %q", x.Name)
+		}
+		return nil
+	case *model.FieldRef:
+		if rt.base == nil {
+			return rt.errorf(x.Pos, "no base object to write field %q to", x.Name)
+		}
+		if err := rt.guardWrite(x.Pos); err != nil {
+			return err
+		}
+		rt.base.Fields[x.Name] = val
+		return nil
+	case *model.Select:
+		recv, err := rt.evalExpr(x.X, env)
+		if err != nil {
+			return err
+		}
+		if err := rt.writeField(recv, x.Name, val); err != nil {
+			return rt.errorf(x.Pos, "%s", err.Error())
+		}
+		return nil
+	case *model.Index:
+		if x.IsSlice {
+			return rt.errorf(x.Pos, "cannot assign to a slice")
+		}
+		base, err := rt.evalExpr(x.X, env)
+		if err != nil {
+			return err
+		}
+		idx, err := rt.evalExpr(x.Index, env)
+		if err != nil {
+			return err
+		}
+		if err := rt.indexSet(base, idx, val); err != nil {
+			return rt.errorf(x.Pos, "%s", err.Error())
+		}
+		return nil
+	default:
+		return rt.errorf(t.PosOf(), "cannot assign to %T", t)
+	}
 }
 
 // mutateLocal updates an existing local binding wherever it was declared

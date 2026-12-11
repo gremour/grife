@@ -28,7 +28,7 @@ east:
 .field: "e"
 
 # Игрок — камера в мир. `__player.location` указывает на текущую комнату.
-# Скрипт игры ОБЯЗАТЕЛЬНО должен объявить обхект __player определить .location
+# Скрипт игры ОБЯЗАТЕЛЬНО должен объявить объект __player определить .location
 # указывающий на стартовую комнату.
 #__player:
 #.location: @startingRoom
@@ -39,11 +39,22 @@ east:
 # Этот объект наследуют другие глаголы.
 __verb:
 .do: => { "Этот глагол не реализован" }
+.fast: false
 
-__intro: __verb
-.do: => { 'Если нужна помощь по игре, набери команду "помощь" (без кавычек).' }
+intro: __verb
+.do: => {
+    if __game {
+        "<b>{__game.title}</b>\nАвтор: {__game.author}\n{ __game.extra? __game.extra+"\n": "" }"
+    }
+    'Если нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
+}
 
-__help: __verb
+exit: __verb
+.name: выход
+.do: => { builtin.exit() }
+.fast: true
+
+help: __verb
 .name: помощь
 .do: "Это интерактивная игра. Пиши команды текстом, например:
 
@@ -51,18 +62,22 @@ __help: __verb
 
 осмотреться -- покажет описание локации, в которой ты находишься;
 
-идти восток -- перейти в другую локацию на востоке
+идти восток -- перейти в другую локацию на востоке;
+
+выход       -- завершить игру.
 
 ... TODO 
 "
+.fast: true
 
 # Осмотреться: отображает описание текущей комнаты.
-__look: __verb
+look: __verb
 .name: осм
-.do: => { if not __player.location { "Твоё местоположение неизвестно" }; __describe(__player.location)}
+.do: => { if not __player.location { "Твоё местоположение неизвестно" }; describe(__player.location)}
+.fast: true
 
 # Глагол перемещения.
-__go: __verb
+go: __verb
 .name: идти
 .syn: [@idi, @poiti]
 .do: dir => {
@@ -82,10 +97,10 @@ poiti:
 
 move_player: target => {
     __player.location = target
-    __describe(target)
+    describe(target)
 }
 
-__describe: what => {
+describe: what => {
     exits: []
     if what.n { exits.append("север") }
     if what.s { exits.append("юг") }

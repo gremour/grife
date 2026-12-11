@@ -39,8 +39,8 @@ func loadGameState(t *testing.T) []byte {
 }
 
 // TestPlay drives the game loop end to end over a decoded GOB, checking that
-// normal output and debug go to stdout, errors to stderr, and that "exit" stops
-// the loop.
+// normal output and errors (prefixed [ERROR]) go to stdout, and that the exit
+// verb stops the loop.
 func TestPlay(t *testing.T) {
 	st, err := serializer.Unmarshal(loadGameState(t))
 	if err != nil {
@@ -49,35 +49,36 @@ func TestPlay(t *testing.T) {
 
 	var in bytes.Buffer
 	in.WriteString("идти восток\n")
-	in.WriteString("прыгать\n") // unknown verb -> stderr
-	in.WriteString("exit\n")    // stop the loop
+	in.WriteString("прыгать\n") // unknown verb -> [ERROR]
+	in.WriteString("выход\n")   // the exit verb stops the loop
 	in.WriteString("летать\n")  // must not run (after exit)
 
-	var out, errOut bytes.Buffer
-	if err := play(st, &in, &out, &errOut, nil, false, false); err != nil {
+	var out bytes.Buffer
+	if err := play(st, &in, &out, nil, false, false); err != nil {
 		t.Fatalf("play: %v", err)
 	}
+	got := out.String()
 
-	// The command after "exit" must not run: "летать" is an unknown verb, so if
-	// it had been executed it would show up on stderr. It must not.
-	if strings.Contains(errOut.String(), "летать") {
-		t.Fatalf("a command after exit must not run, got it on stderr:\n%s", errOut.String())
+	// The command after "выход" must not run: "летать" is an unknown verb, so
+	// if it had been executed it would produce an [ERROR] line. It must not.
+	if strings.Contains(got, "летать") {
+		t.Fatalf("a command after exit must not run, got it on stdout:\n%s", got)
 	}
 	// A valid move's description goes to stdout.
-	if !strings.Contains(out.String(), "Погреб кухни") {
-		t.Fatalf("stdout missing the cellar description:\n%s", out.String())
+	if !strings.Contains(got, "Погреб кухни") {
+		t.Fatalf("stdout missing the cellar description:\n%s", got)
 	}
 	// Startup text appears on stdout before the loop.
-	if !strings.Contains(out.String(), "нужна помощь") {
-		t.Fatalf("stdout missing the __intro startup text:\n%s", out.String())
+	if !strings.Contains(got, "нужна помощь") {
+		t.Fatalf("stdout missing the __intro startup text:\n%s", got)
 	}
 	// The prompt is shown before each command.
-	if !strings.Contains(out.String(), "> ") {
-		t.Fatalf("stdout missing the '> ' prompt:\n%s", out.String())
+	if !strings.Contains(got, "> ") {
+		t.Fatalf("stdout missing the '> ' prompt:\n%s", got)
 	}
-	// The unknown verb is an error on stderr.
-	if !strings.Contains(errOut.String(), "unknown verb: прыгать") {
-		t.Fatalf("stderr missing the unknown-verb error:\n%s", errOut.String())
+	// The unknown verb is an error, prefixed [ERROR], on stdout.
+	if !strings.Contains(got, "[ERROR] unknown verb: прыгать") {
+		t.Fatalf("stdout missing the [ERROR] unknown-verb message:\n%s", got)
 	}
 }
 
@@ -109,28 +110,28 @@ foo: __verb
 		t.Fatalf("finalize: %v", err)
 	}
 
-	feed := func(verbose, color bool) (string, string) {
+	feed := func(verbose, color bool) string {
 		var in bytes.Buffer
 		in.WriteString("тест\n")
-		var out, errOut bytes.Buffer
-		if err := play(st, &in, &out, &errOut, nil, verbose, color); err != nil {
+		var out bytes.Buffer
+		if err := play(st, &in, &out, nil, verbose, color); err != nil {
 			t.Fatalf("play(verbose=%v): %v", verbose, err)
 		}
-		return out.String(), errOut.String()
+		return out.String()
 	}
 
-	outOff, errOff := feed(false, false)
+	outOff := feed(false, false)
 	if !strings.Contains(outOff, "done") {
 		t.Fatalf("normal result must be on stdout in non-verbose mode:\n%s", outOff)
 	}
 	if strings.Contains(outOff, "hooked") {
 		t.Fatalf("debug line leaked to stdout without -v:\n%s", outOff)
 	}
-	if errOff != "" {
-		t.Fatalf("no command errors expected, got %q", errOff)
+	if strings.Contains(outOff, "[ERROR]") {
+		t.Fatalf("no command errors expected, got %q", outOff)
 	}
 
-	outOn, _ := feed(true, false)
+	outOn := feed(true, false)
 	if !strings.Contains(outOn, "[DEBUG] hooked") {
 		t.Fatalf("debug line missing its [DEBUG] prefix on stdout with -v:\n%s", outOn)
 	}
@@ -140,11 +141,44 @@ foo: __verb
 
 	// With color enabled the debug line is wrapped in ANSI brown/escape codes,
 	// and the verb's plain result is left uncolored.
-	outCol, _ := feed(true, true)
+	outCol := feed(true, true)
 	if !strings.Contains(outCol, ansiBrown+"[DEBUG] hooked"+ansiReset) {
 		t.Fatalf("debug line not colored when color is on:\n%s", outCol)
 	}
 	if strings.Contains(outCol, "[DEBUG] done") {
 		t.Fatalf("the verb's normal result must not be debug-colored:\n%s", outCol)
+	}
+}
+
+// TestPlayErrorColoring checks that command errors go to stdout with an
+// "[ERROR] " prefix, and that with color enabled they are wrapped in the dark
+// red ANSI sequence.
+func TestPlayErrorColoring(t *testing.T) {
+	st, err := serializer.Unmarshal(loadGameState(t))
+	if err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	feed := func(color bool) string {
+		var in bytes.Buffer
+		in.WriteString("прыгать\n") // unknown verb
+		var out bytes.Buffer
+		if err := play(st, &in, &out, nil, false, color); err != nil {
+			t.Fatalf("play(color=%v): %v", color, err)
+		}
+		return out.String()
+	}
+
+	plain := feed(false)
+	if !strings.Contains(plain, "[ERROR] unknown verb: прыгать") {
+		t.Fatalf("error missing its [ERROR] prefix on stdout:\n%s", plain)
+	}
+	if strings.Contains(plain, "\x1b") {
+		t.Fatalf("no ANSI codes expected without color:\n%q", plain)
+	}
+
+	col := feed(true)
+	if !strings.Contains(col, ansiRed+"[ERROR] unknown verb: прыгать"+ansiReset) {
+		t.Fatalf("error not colored dark red when color is on:\n%s", col)
 	}
 }

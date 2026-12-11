@@ -38,7 +38,7 @@ func evalDriver(st *model.State, src string) (*model.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, _, err := interpreter.Evaluate(st, nil, prog, false)
+	v, _, _, err := interpreter.Evaluate(st, nil, prog, false)
 	return v, err
 }
 

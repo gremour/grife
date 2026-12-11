@@ -24,7 +24,7 @@ func TestInterpolatedStringEvaluation(t *testing.T) {
 			t.Fatalf("ParseProgram: %v", err)
 		}
 		st := model.NewState()
-		v, _, err := Evaluate(st, nil, prog, false)
+		v, _, _, err := Evaluate(st, nil, prog, false)
 		if err != nil {
 			t.Fatalf("Evaluate(%q): %v", tc.src, err)
 		}
@@ -41,7 +41,7 @@ func evalDriver(st *model.State, src string) (*model.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, _, err := Evaluate(st, nil, prog, false)
+	v, _, _, err := Evaluate(st, nil, prog, false)
 	return v, err
 }
 

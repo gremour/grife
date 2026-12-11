@@ -118,8 +118,9 @@ func (rt *runtime) callValue(pos model.Pos, base *model.Object, v *model.Value, 
 	// `=>` function. If the body fails, prepend this caller's owner path so the
 	// error accumulates the full call chain `kitchen.desc -> myFn -> myFn2`
 	// (the deepest body's own path is already in the message).
-	val, dbg, err := EvaluateArgs(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy)
+	val, dbg, prt, err := EvaluateArgs(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy)
 	rt.dbg = append(rt.dbg, dbg...)
+	rt.prt = append(rt.prt, prt...)
 	if err != nil {
 		return nil, rt.annotate(pos, err)
 	}
