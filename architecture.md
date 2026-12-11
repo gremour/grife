@@ -253,10 +253,18 @@ parse-time error. `wantArray` only widens reads that opt in.
   An unquoted multiline value in the declarative layer cannot be parsed reliably,
   because an EOL would otherwise terminate the field. So any string containing an
   EOL forces the quoted form.
-- A quoted string is read **up to the closing quote**; it may contain EOLs. A
-  single EOL inside a string is folded into a **space**; a blank line (two
-  consecutive EOLs) becomes a **single EOL**. This keeps soft-wrapped prose
-  readable as a flowing paragraph, while allowing explicit paragraph breaks.
+- A quoted string is read **up to the closing quote** — the first unescaped
+  `"`; a `\"` inside the string is a literal quote (content) and does not close
+  it, so a string may contain quoted phrases.
+- By default a multi-line string is **raw**: physical EOLs, blank lines and the
+  indentation of continuation lines are preserved verbatim. This suits code and
+  free-form text (e.g. a help screen) that should keep its literal layout.
+- Prefix the opening quote with `m` (`m"..."`) for the **multistring** mode:
+  physical EOLs are folded — a single EOL becomes a **space** and a blank line
+  (two consecutive EOLs) becomes a **single EOL**, with surrounding whitespace
+  trimmed. This keeps soft-wrapped prose readable as a flowing paragraph while
+  allowing explicit paragraph breaks, and is the right tool for long narrative
+  descriptions.
 - The backslash `\` provides C-style escaping inside strings. An escaped
   `\{` is a literal brace, **not** the start of a snippet, so you can write text
   that contains a real `{`. For example `"Hello \{ not \}"` renders as
@@ -303,8 +311,11 @@ parse-time error. `wantArray` only widens reads that opt in.
   - object dictionaries (`kitchen.items`, `table.items`);
   - functions (built-in and user-defined);
   - all fields of the object in whose field the snippet appears.
-- A bare `.` means **the object itself** in whose field the snippet is declared
-  (for example `kitchen`, if the snippet lives in `kitchen.desc`).
+- A bare `.` is **the object itself** in whose field the snippet is declared
+  (for example `kitchen`, if the snippet lives in `kitchen.desc`). It is a value
+  and may be passed as an argument or stored — e.g. a direction verb whose
+  `.do` calls `go.do(.)` to hand itself to the movement verb. It evaluates to a
+  reference to the base object at run time.
 - A snippet is bound to a base object (`BaseObj`) so that `.` resolves correctly.
 - Arrays support indexing `arr[0]`.
 
@@ -1061,10 +1072,10 @@ lookAround:          # helper object, NOT a verb
 | Logic | uniform truthiness (only `none` and `false` are falsy; any other value — `0`, `""`, arrays, objects, ... — is truthy), used in `if`, ternary `cond ? a : b`, `for cond`, and `and`/`or`/`not` (word forms only — no `&&`/`||`); comparisons `== != < > <= >=`; `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
-| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multiline folds single EOL→space, blank line→one EOL; escapes `\\` `\"` `\'` `\n` `\{` `\}`; unrecognized escape `\x` → `x`; interchangeable `"`/`'` delimiters; code-layer `{...}` interpolation splices evaluated expressions |
+| String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multi-line strings are raw by default, `m"..."` folds EOLs (single EOL→space, blank line→one EOL); escapes `\\` `\"` `\'` `\n` `\{` `\}`; unrecognized escape `\x` → `x`; interchangeable `"`/`'` delimiters; code-layer `{...}` interpolation splices evaluated expressions |
 | Morphology | declinable words carry `_case` forms (`rod/dat/vin/tv/pr`); `name` is the nominative (no `name_im`); adjectives `adj` + numbered `adj1/adj2/…`; `name_format` is a plain space-separated string of field names (`name adj adj1`) fixing the word order — deliberately not `{...}` snippets. Render via the built-in `render_name(obj, format, case)` which substitutes each field's case form (`name`→`name_rod`, `adj`→`adj_rod`, …). Russian generation stays in the engine as the Go built-in `decline_ru`; the surrounding scheme (filling missing forms) is stdlib grife, run by a post-parse hook over the sources. Authors can override any form or support another language |
 | Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy; `super()` in an overridden method re-dispatches it on the nearest ancestor |
-| Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multiline string folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
+| Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multi-line string is raw by default, `m"..."` folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
 | Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
 | Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1, none → empty loop; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
 | Functions | `=>` is a separator; **no closures** (a function sees only its parameters + the global surface; out of scope); short or block body; `return` optional — result is the last evaluated expression, or the last assigned value if the trailing statement is an assignment (meaningful for object fields, pointless for locals) |

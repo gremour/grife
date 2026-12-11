@@ -609,6 +609,26 @@ func TestEvalDeepEquals(t *testing.T) {
 	expect(t, got, "false") // reference equality for arrays
 }
 
+// TestEvalDotSelf locks in the behaviour of a bare `.`: within a snippet/function
+// running on an object it evaluates to a reference to that object, so it can be
+// passed as a value (e.g. a direction verb passing itself to go.do).
+func TestEvalDotSelf(t *testing.T) {
+	grife := "verb:\n.field: n\n.id: \"north\"\nsub: what => what.field + what.id\n"
+	// `.` inside a snippet whose base is `verb` is a reference to `verb`.
+	got, _, err := evalState(t, grife, "verb", `sub(.)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "nnorth")
+
+	// `.` is a reference: it can be indexed like any object field.
+	got, _, err = evalState(t, grife, "verb", `.["id"]`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "north")
+}
+
 func TestEvalCallLiteralField(t *testing.T) {
 	// A field holding a literal (not a function) can be called with `()`: the
 	// call yields the literal value itself.

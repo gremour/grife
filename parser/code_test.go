@@ -234,11 +234,14 @@ func TestParseStringEscapes(t *testing.T) {
 }
 
 func TestParseStringEOLFolding(t *testing.T) {
-	// Single physical EOL -> space (surrounding whitespace trimmed); a blank
-	// line -> one EOL. Explicit `\n` stays a hard break.
+	// Raw (default): physical EOLs are preserved verbatim, including blank lines.
+	// Multistring (`m"..."`): a single EOL -> space, a blank line -> one EOL.
+	// Explicit `\n` stays a hard break in both modes.
 	cases := []struct{ src, want string }{
-		{"\"a\nb\"", "a b"},
-		{"\"a\n\nb\"", "a\nb"},
+		{"\"a\nb\"", "a\nb"},
+		{"\"a\n\nb\"", "a\n\nb"},
+		{"m\"a\nb\"", "a b"},
+		{"m\"a\n\nb\"", "a\nb"},
 		{"\"x\\ny\"", "x\ny"},
 	}
 	for _, tc := range cases {
@@ -250,6 +253,32 @@ func TestParseStringEOLFolding(t *testing.T) {
 		if s.Val != tc.want {
 			t.Fatalf("parseOne(%q).Val = %q, want %q", tc.src, s.Val, tc.want)
 		}
+	}
+}
+
+func TestParseMultistringEOLFolding(t *testing.T) {
+	// Fold only trims trailing whitespace, skips continuation indentation and
+	// collapses runs of blank lines — mirroring the data-layer foldEOLs.
+	x := parseOne(t, "m\"line one\n    line two\n\n\n    line three\"")
+	s, ok := x.(*model.StrLit)
+	if !ok {
+		t.Fatalf("expected StrLit, got %T", x)
+	}
+	if s.Val != "line one line two\nline three" {
+		t.Fatalf("folded = %q, want 'line one line two\\nline three'", s.Val)
+	}
+}
+
+func TestParseMultistringSingleQuote(t *testing.T) {
+	// The `m` prefix works with the single-quote delimiter too, and raw text may
+	// contain double quotes untouched.
+	x := parseOne(t, "m'one\ntwo'")
+	s, ok := x.(*model.StrLit)
+	if !ok {
+		t.Fatalf("expected StrLit, got %T", x)
+	}
+	if s.Val != "one two" {
+		t.Fatalf("folded = %q, want 'one two'", s.Val)
 	}
 }
 
@@ -604,5 +633,21 @@ func TestParseSemicolonSeparator(t *testing.T) {
 	prog2 := parseProg(t, "a + 1;")
 	if len(prog2.Body) != 1 {
 		t.Fatalf("trailing semicolon should not add a statement, got %d", len(prog2.Body))
+	}
+}
+
+// TestParseDotSelf ensures a bare `.` (a dot not followed by a field name, e.g.
+// `go.do(.)`) parses as the self-reference expression DotSelf.
+func TestParseDotSelf(t *testing.T) {
+	x := parseOne(t, `go.do(.)`)
+	call, ok := x.(*model.Call)
+	if !ok || call.Fn == nil {
+		t.Fatalf("expected Call, got %#v", x)
+	}
+	if len(call.Args) != 1 {
+		t.Fatalf("expected 1 argument, got %d", len(call.Args))
+	}
+	if _, ok := call.Args[0].(*model.DotSelf); !ok {
+		t.Fatalf("argument should be DotSelf, got %T", call.Args[0])
 	}
 }

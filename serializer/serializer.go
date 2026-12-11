@@ -42,6 +42,7 @@ func registerAST() {
 		gob.Register(&model.ObjectLit{})
 		gob.Register(&model.Ident{})
 		gob.Register(&model.FieldRef{})
+		gob.Register(&model.DotSelf{})
 		gob.Register(&model.Select{})
 		gob.Register(&model.Unary{})
 		gob.Register(&model.Binary{})

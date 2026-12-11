@@ -29,21 +29,53 @@ room:
 
 # Части света.
 
-north:
-.name: "север"
-.field: "n"
+north: __verb
+.name: север
+.syn: с
+.do: => { go.do(.) }
+.field: n
 
-south:
-.name: "юг"
-.field: "s"
+south: __verb
+.name: юг
+.syn: ю
+.do: => { go.do(.) }
+.field: s
 
-west:
-.name: "запад"
-.field: "w"
+west: __verb
+.name: запад
+.syn: з
+.do: => { go.do(.) }
+.field: w
 
-east:
-.name: "восток"
-.field: "e"
+east: __verb
+.name: восток
+.syn: в
+.do: => { go.do(.) }
+.field: e
+
+northwest: __verb
+.name: северозапад
+.syn: [сз, северо-запад]
+.do: => { go.do(.) }
+.field: nw
+
+northeast: __verb
+.name: северовосток
+.syn: [св, северо-восток]
+.do: => { go.do(.) }
+.field: ne
+
+southwest: __verb
+.name: югозапад
+.syn: [юз, юго-запад]
+.do: => { go.do(.) }
+.field: sw
+
+southeast: __verb
+.name: юговосток
+.syn: [юв, юго-восток]
+.do: => { go.do(.) }
+.field: se
 
 # Игрок — камера в мир. `__player.location` указывает на текущую комнату.
 # Скрипт игры ОБЯЗАТЕЛЬНО должен объявить объект __player определить .location
@@ -56,7 +88,7 @@ east:
 # введённому игроком, и исполняет его функцию do.
 # Этот объект наследуют другие глаголы.
 __verb:
-.do: => { "Этот глагол не реализован" }
+.do: "Этот глагол не реализован"
 .fast: false
 
 exit: __verb
@@ -67,15 +99,10 @@ exit: __verb
 help: __verb
 .name: помощь
 .do: "Это интерактивная игра. Пиши команды текстом, например:
-
-помощь      -- покажет эту подсказку;
-
-осмотреться -- покажет описание локации, в которой ты находишься;
-
-идти восток -- перейти в другую локацию на востоке;
-
-выход       -- завершить игру.
-
+помощь: покажет эту подсказку;
+осмотреться: покажет описание локации, в которой ты находишься;
+идти восток: (или просто \"восток\", или \"в\"): перейти в другую локацию на востоке;
+выход: завершить игру.
 ... TODO 
 "
 .fast: true
@@ -95,11 +122,11 @@ go: __verb
 .name: идти
 .syn: [иди, пойти]
 .do: dir => {
-    if not dir.field { return "Нет такого направления" }
+    if not dir.field { return "Нет такого направления." }
     curLoc: __player.location
-    if not curLoc { return "Твоё местоположение неизвестно" }
+    if not curLoc { return "Твоё местоположение неизвестно." }
     target: curLoc[dir.field]
-    if not target { return "Нет выхода в этом направлении" }
+    if not target { return "Нет выхода в этом направлении." }
     move_player(target)
 }
 

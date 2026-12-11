@@ -301,9 +301,9 @@ func (lx *codeLexer) scanOne() error {
 	case '!':
 		return lx.scanBang()
 	case '"':
-		return lx.scanString('"')
+		return lx.scanString('"', false)
 	case '\'':
-		return lx.scanString('\'')
+		return lx.scanString('\'', false)
 	case ':':
 		lx.advance()
 		lx.emit(tokColon, ":")
@@ -311,6 +311,13 @@ func (lx *codeLexer) scanOne() error {
 		lx.advance()
 		lx.emit(tokSemi, ";")
 	default:
+		// A standalone `m` immediately before a quote (`m"..."`, `m'...'`) is the
+		// multistring prefix: physical EOLs are folded into prose. Without the
+		// prefix a string is raw and keeps physical line breaks verbatim.
+		if c == 'm' && (lx.peekAt(1) == '"' || lx.peekAt(1) == '\'') {
+			lx.advance() // consume 'm'; scanString advances the opening quote
+			return lx.scanString(lx.peek(), true)
+		}
 		if isDigit(c) {
 			return lx.scanNumber()
 		}
@@ -465,13 +472,17 @@ func (lx *codeLexer) scanIdent() error {
 // scanString reads a quoted string literal, processing the C-style escapes the
 // language recognises (`\\`, `\"`/`\'`, `\n`, `\{`, `\}`); any other escape drops
 // the backslash. quote is the opening delimiter (`"` or `'`, interchangeable).
+// fold selects the mode for physical EOLs inside a multi-line string: when true
+// (the `m` multistring prefix) a single EOL folds into a space and a blank line
+// into one EOL; when false (raw, the default) physical line breaks are preserved
+// verbatim.
 //
 // An unescaped `{` opens an interpolation: an embedded code expression whose
 // value is rendered and spliced into the string. The literal runs and each
 // `{ ... }` expression become the parts of a tokString token (see StrPart), so
 // the parser builds a StrInterp node. An escaped `\{` is a literal brace and is
 // not interpolation. An unterminated string is an error.
-func (lx *codeLexer) scanString(quote byte) error {
+func (lx *codeLexer) scanString(quote byte, fold bool) error {
 	lx.advance() // opening quote
 	var sb strings.Builder
 	var parts []model.StrPart
@@ -545,11 +556,18 @@ func (lx *codeLexer) scanString(quote byte) error {
 			continue
 		}
 		if c == '\n' {
-			// A physical EOL inside the string: fold prose the same way the data
-			// layer does (foldEOLs) — trim trailing whitespace of the current
-			// line, skip leading whitespace of the next, fold a single EOL to a
-			// space and a blank line to one EOL. The explicit `\n` escape above
-			// is a hard break and is never folded.
+			if !fold {
+				// Raw mode: keep the physical line break and the following
+				// line's indentation exactly as written. No folding.
+				sb.WriteByte('\n')
+				lx.advance()
+				continue
+			}
+			// Multistring (fold) mode: fold prose the same way the data layer
+			// does (foldEOLs) — trim trailing whitespace of the current line,
+			// skip leading whitespace of the next, fold a single EOL to a space
+			// and a blank line to one EOL. The explicit `\n` escape above is a
+			// hard break and is never folded.
 			trimTrailing(&sb)
 			blank := false
 			for {
@@ -1329,6 +1347,9 @@ func (p *codeParser) parsePrimary() (model.Expr, error) {
 	case tokIdent:
 		p.advance()
 		return &model.Ident{Pos: t.pos, Name: t.text}, nil
+	case tokDot: // a bare `.`: the object in whose context this snippet runs.
+		p.advance()
+		return &model.DotSelf{Pos: t.pos}, nil
 	case tokField:
 		p.advance()
 		return &model.FieldRef{Pos: t.pos, Name: t.text}, nil
