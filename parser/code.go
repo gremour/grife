@@ -46,20 +46,26 @@ const (
 	tokStar
 	tokSlash
 	tokPercent
-	tokEq       // ==
-	tokNeq      // !=
-	tokLt       // <
-	tokGt       // >
-	tokLe       // <=
-	tokGe       // >=
-	tokQuestion // ?
-	tokAnd      // and (word)
-	tokOr       // or (word)
-	tokNot      // not (word)
-	tokTrue     // true
-	tokFalse    // false
-	tokNone     // none
-	tokIn       // in (used by `for x in seq`)
+	tokInc         // ++
+	tokDec         // --
+	tokPlusAssign  // +=
+	tokMinusAssign // -=
+	tokStarAssign  // *=
+	tokSlashAssign // /=
+	tokEq          // ==
+	tokNeq         // !=
+	tokLt          // <
+	tokGt          // >
+	tokLe          // <=
+	tokGe          // >=
+	tokQuestion    // ?
+	tokAnd         // and (word)
+	tokOr          // or (word)
+	tokNot         // not (word)
+	tokTrue        // true
+	tokFalse       // false
+	tokNone        // none
+	tokIn          // in (used by `for x in seq`)
 	tokIf
 	tokElse
 	tokFor
@@ -233,15 +239,51 @@ func (lx *codeLexer) scanOne() error {
 	case '.':
 		return lx.scanDot()
 	case '+':
+		switch lx.peekAt(1) {
+		case '+':
+			lx.advance()
+			lx.advance()
+			lx.emit(tokInc, "++")
+			return nil
+		case '=':
+			lx.advance()
+			lx.advance()
+			lx.emit(tokPlusAssign, "+=")
+			return nil
+		}
 		lx.advance()
 		lx.emit(tokPlus, "+")
 	case '-':
+		switch lx.peekAt(1) {
+		case '-':
+			lx.advance()
+			lx.advance()
+			lx.emit(tokDec, "--")
+			return nil
+		case '=':
+			lx.advance()
+			lx.advance()
+			lx.emit(tokMinusAssign, "-=")
+			return nil
+		}
 		lx.advance()
 		lx.emit(tokMinus, "-")
 	case '*':
+		if lx.peekAt(1) == '=' {
+			lx.advance()
+			lx.advance()
+			lx.emit(tokStarAssign, "*=")
+			return nil
+		}
 		lx.advance()
 		lx.emit(tokStar, "*")
 	case '/':
+		if lx.peekAt(1) == '=' {
+			lx.advance()
+			lx.advance()
+			lx.emit(tokSlashAssign, "/=")
+			return nil
+		}
 		lx.advance()
 		lx.emit(tokSlash, "/")
 	case '%':
@@ -726,6 +768,26 @@ func (p *codeParser) parseBlock(close tokenKind, _ bool) ([]model.Stmt, error) {
 	return stmts, nil
 }
 
+// assignOpText maps an assignment operator token to the Op string carried by an
+// Assign node. Plain `=` and `:` carry "" (distinguished by Declare); compound
+// and update tokens keep their own text.
+func assignOpText(k tokenKind) string {
+	switch k {
+	case tokAssign, tokColon:
+		return ""
+	case tokPlusAssign:
+		return "+="
+	case tokMinusAssign:
+		return "-="
+	case tokStarAssign:
+		return "*="
+	case tokSlashAssign:
+		return "/="
+	default:
+		return ""
+	}
+}
+
 // parseStmt parses a single statement.
 func (p *codeParser) parseStmt() (model.Stmt, error) {
 	switch p.cur().kind {
@@ -758,13 +820,14 @@ func (p *codeParser) parseStmt() (model.Stmt, error) {
 		return nil, err
 	}
 
-	// An assignment / declaration: the parsed expression must be a valid lvalue
-	// and be followed by `=` (mutate) or `:` (declare). Anything else is a plain
-	// expression statement.
+	// An assignment / declaration / update: the parsed expression must be a
+	// valid lvalue and be followed by `=` (mutate), `:` (declare), a compound
+	// operator (`+=`, `-=`, `*=`, `/=`) or `++`/`--` (which carry no RHS).
+	// Anything else is a plain expression statement.
 	switch x.(type) {
 	case *model.Ident, *model.FieldRef, *model.Select:
 		switch p.cur().kind {
-		case tokAssign, tokColon:
+		case tokAssign, tokColon, tokPlusAssign, tokMinusAssign, tokStarAssign, tokSlashAssign:
 			op := p.advance()
 			value, err := p.parseExpr()
 			if err != nil {
@@ -774,25 +837,27 @@ func (p *codeParser) parseStmt() (model.Stmt, error) {
 				Pos:     pos,
 				Target:  x,
 				Declare: op.kind == tokColon,
+				Op:      assignOpText(op.kind),
 				Value:   value,
 			}, nil
+		case tokInc, tokDec:
+			op := p.advance()
+			return &model.Assign{Pos: pos, Target: x, Op: op.text}, nil
 		}
 	case *model.Index:
-		// `obj["k"] = v` / `arr[i] = v`: an index target only supports mutation,
-		// never `:`-declaration.
+		// `obj["k"] = v` / `arr[i] = v` (and their compound/update forms): an
+		// index target only supports mutation, never `:`-declaration.
 		switch p.cur().kind {
-		case tokAssign:
+		case tokAssign, tokPlusAssign, tokMinusAssign, tokStarAssign, tokSlashAssign:
 			op := p.advance()
 			value, err := p.parseExpr()
 			if err != nil {
 				return nil, err
 			}
-			return &model.Assign{
-				Pos:     pos,
-				Target:  x,
-				Declare: op.kind == tokColon,
-				Value:   value,
-			}, nil
+			return &model.Assign{Pos: pos, Target: x, Op: assignOpText(op.kind), Value: value}, nil
+		case tokInc, tokDec:
+			op := p.advance()
+			return &model.Assign{Pos: pos, Target: x, Op: op.text}, nil
 		}
 	}
 

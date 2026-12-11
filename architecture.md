@@ -339,6 +339,19 @@ parse-time error. `wantArray` only widens reads that opt in.
   outlives the scope; assigning then discarding a local variable is pointless, so
   `a = a + b` followed by a trailing `a` is just written `a + b`. An explicit
   `return` may appear anywhere, e.g. as an early exit mid-function.
+- Assignment has compound and increment/decrement forms, mirroring Go:
+  - `+=`, `-=`, `*=`, `/=`: read the lvalue, apply the operator with the RHS,
+    write the result back, and yield that result as the statement's value
+    (`total += 3` adds 3 to `total`). The operator follows the same type rules
+    and error messages as its binary form.
+  - `++`, `--`: add or subtract one from an **integer** lvalue and store it back.
+    Like Go, they are statements, not expressions — they return no value. The
+    operand must be an integer; `++`/`--` on a non-int lvalue is a runtime error.
+  - Compound and `++`/`--` accept any lvalue: a local (`n++`), a current-object
+    field (`.turn++`), a qualified field (`ship.hold -= 1`) or an indexed target
+    (`arr[i]++`). A `.field` written as a bare name is **not** an implicit
+    reference to the current object, so an increment must be spelled with the
+    dot (`.turn++`), exactly like a plain `.field = ...` assignment.
 
 ### Booleans, comparisons, and logical operators
 
@@ -415,6 +428,12 @@ object-dictionary field.
 - `clone(obj)` — a built-in that creates a **deep copy** of an object (including
   an inherited one) at the moment of its execution. This is the explicit way to
   snapshot an object's state, as opposed to implicit reference-inheritance.
+- `exit()` — requests the game to end after the current command finishes. The
+  interpreter records the request (surfaced to the executor, which sets its
+  result's exit flag); the player then stops the loop. It yields no value.
+  Because `exit` is a shadowable name, an author who also has an object called
+  `exit` calls the built-in as `builtin.exit()` (the standard library's exit
+  verb does exactly this).
 
 ### Visibility of built-ins across layers
 
@@ -557,8 +576,10 @@ The engine is split into distinct components along a pipeline:
 6. **Player** — an executable (its own `main`, under `cmd/`) that plays the game.
    It **owns the game loop**: reads a state file (GOB), validates it, reads each
    input line and passes it **verbatim** to the executor, then routes the result
-   to the user — normal output to stdout, debug lines to stdout (with `-v`), and
-   command/runtime errors to stderr. It also handles the special "exit" command.
+   to the user — normal output to stdout, debug lines to stdout (with `-v`),
+   and command/runtime errors to stdout as `[ERROR]` lines (dark red on a
+   terminal), with no separate stderr stream. It stops when a result asks it to
+   end (the executed verb called the `exit` builtin).
    The console player is `cmd/congrife`; a web player would be another `cmd/`.
 7. **Serializer** — converts a `State` to/from GOB bytes in memory. It does **no**
    file I/O; where the bytes are stored (file, database, network) is the player's
@@ -573,7 +594,10 @@ The engine is split into distinct components along a pipeline:
    sources into a release `.grifegm` game (a GOB-serialized state). It parses the sources, then runs the same
    game validation the executor performs when a game starts (so a game that would
    break at runtime is rejected at build time), and finally writes the
-   serialized state to a file. It is the release-time gate between the author's
+   serialized state to a file. It also writes a **game manifest**: the `__game`
+   metadata (`title`/`author`/`extra`) as a `.json` file next to the game
+   (`game.grifegm` → `game.json`), so a game can be listed and described without
+   loading the whole state. It is the release-time gate between the author's
    sources and a shipped game.
 
 ### State API
@@ -647,12 +671,31 @@ snippet path (`kitchen.desc` -> `table.items[3]`), as required by "Interpreter:
 two kinds of errors" below. The parser's job is to catch the static subset early,
 not to fully type-check code ahead of execution.
 
-### Debug built-in
+### Output built-ins: `debug` and `print`
 
 - `debug(string)` — a built-in that emits a message to wherever its concrete
   implementation decides (by default `stdout`). The engine core stays abstract:
   it only knows there is a `debug` built-in. This is a cross-cutting debugging
-  facility, alongside diagnostics and the readable state dump.
+  facility, alongside diagnostics and the readable state dump. Debug lines are
+  collected as a `[]string` separate from the result text, so the caller can
+  route them (e.g. stdout only with `-v`).
+- `print(string, ...)` — a built-in that appends to the **printed-output**
+  `[]string`, also kept separately from the result text. Unlike `debug`, printed
+  output is meant for the **player** (normal output), not diagnostics: the
+  executor prepares it in front of the command's result text. `print` lets helper
+  functions emit text without returning it as their value.
+- **Implicit-print sugar for unassigned strings.** Any intermediate (non-final)
+  statement that evaluates to a *string* and does not assign it anywhere is sugar
+  for `print(...)`: it is appended to the printed-output buffer instead of being
+  silently discarded. This covers a bare string literal, a call that returns a
+  string (e.g. `__intro.do()` in a hook), and an `if` branch whose value is a
+  string. It **never** fires for an assignment (`x: "..."`, `.field: "..."`),
+  because an assignment's value is consumed by the assignment itself. The
+  **final** statement keeps its role as the implicit return value (so a final
+  string is returned, not printed) — `=> { "intro"; doThings() }` prints `intro`
+  and returns `doThings()`'s value. Printed lines are collected across nested
+  function calls (a helper's prints propagate to its caller) and are placed in
+  front of the command's result text by the executor.
 
 ---
 
@@ -679,7 +722,8 @@ the raw command string.
 > per-command step**: it takes one command line and returns `(result, debug,
 > error)`. The player reads a line, hands it verbatim to the executor, routes the
 > three outputs (result→stdout, debug→stdout with `-v`, error→stderr), and stops
-> on the special "exit" command. This keeps the library reusable (a web player
+> when the executed command requested an end (the `exit` builtin was called).
+> This keeps the library reusable (a web player
 > wants its own event-driven loop) and the executor free of I/O. (An earlier
 > draft put `Run` inside the executor; it was moved to the player so the player
 > feeds input *to* the executor rather than the other way round.)
@@ -697,18 +741,22 @@ morphology-driven design below is the long-term goal, not yet implemented):
 3. **Subject resolution**: each remaining word is looked up among **all** objects
    by `name`. (No conjunctions "and"/"и", no grammatical cases/prepositions yet.)
 4. **Invoke the verb's `do`** function with the subject objects as arguments; the
-   returned string is the result text.
-5. **Special commands** (`exit`) are handled directly, without calling grife.
+   returned string is the result text. If that code calls the `exit` builtin, the
+   result carries an exit request and the player stops the loop. There is no
+   special "exit" command — ending the game is an ordinary verb like any other.
 
 Each of these outcomes is returned as an ordinary value, not a fatal error, so the
 player's loop can continue after a bad command: a command-level problem (unknown
 verb, no such subject, no working `do`) or a runtime error is reported via
-`error` (printed to stderr), while the verb's output text goes to stdout and
-`debug()` lines are collected separately.
+`error` (printed to stdout by the player, prefixed `[ERROR]` and dark red on a
+terminal), while the verb's output text goes to stdout and
+`debug()` lines are collected separately (printed output via `print()`/bare-string
+sugar is joined into the text shown to the player).
 
 So `action` is the **single point where a command reaches grife**. There is no
-separate `output()` built-in: the string returned by `action` is what the executor
-returns for the player to print. There is no `input()` built-in in grife either:
+separate `output()` built-in: the string returned by `action` — plus any
+`print()`/bare-string output — is what the executor returns for the player to
+print. There is no `input()` built-in in grife either:
 the executor handles text input and hands `action` ready-made arguments.
 
 ### Tokenization and command parsing live in the executor
@@ -819,10 +867,10 @@ the executor handles text input and hands `action` ready-made arguments.
 
 ### Visibility, reachability, and turn hooks
 
-- **The `__` prefix is a convention on service identifiers** (state: `__hooks`,
-  `__visible`, `__reachable`). It is stylistic and also resolves name collisions:
-  a game might well contain an ordinary item called `hooks`, so the executor-owned
-  service uses `__hooks`. The double underscore signals the author "the executor
+- **The `__` prefix is a convention on service identifiers** (state: `__game`,
+  `__player`, `__visible`, `__reachable`). It is stylistic and also resolves name collisions:
+  a game might well contain an ordinary item called `game`, so the executor-owned
+  service uses `__game`. The double underscore signals the author "the executor
   uses this"; authors should not declare `__`-prefixed identifiers themselves,
   except when redefining the standard library (e.g. a `__verb`). The executor does
   not reserve `__` mechanically — it is sugar, not enforced magic.
@@ -837,19 +885,33 @@ the executor handles text input and hands `action` ready-made arguments.
   transparent containers, the user's inventory, other characters' inventories,
   "omnipresent" things (the sky, etc.) — whatever the game's standard-library model
   dictates.
-- To run that computation at the right moments, the state exposes **turn hooks**:
-  arrays of grife functions registered to run at the start and finish of a turn.
-  This is itself just state, written in grife:
-
+- **Lifecycle hooks live on the `__game` object.** The engine recognizes three
+  optional `__game` hooks, each evaluated like a verb's `do` (a `=>` function
+  (or a plain string) rendered to text) by the executor:
+  - `onStart` — runs once during startup, before the very first turn. It is the
+    single point through which a game composes its startup output; the executor
+    hard-codes no startup verbs (the author typically calls `print(__intro.do())`
+    for the welcome and returns `__look.do()` for the starting location);
+  - `beforeTurn` — runs before each real (non-blank) turn, once the line's verb
+    is known;
+  - `afterTurn` — runs after each real (non-blank) turn.
+  `beforeTurn` and `afterTurn` receive a single `verb` argument: a reference to
+  the resolved verb object for the current command (or `none` when the command
+  has no matching verb). The executor resolves it with the same verb lookup as
+  the command step, so a hook can inspect it — e.g. `verb.name`, or a `.fast`
+  hint to skip the turn counter:
+  ```grife
+  .afterTurn: verb => { if not verb.fast { .turn++ } }
   ```
-  __hooks:
-  .onTurnStart: []
-  .onTurnFinish: [ buildVisibleItems, buildReachableItems ]
-  ```
+  A missing `__game` object or a missing hook is a silent no-op. A hook whose
+  function returns `none` (e.g. one that only calls `debug(...)`) produces no
+  output text. So the game's `__game` object is ordinary state described in
+  grife, and the executor merely invokes the three hooks at the appropriate
+  points of a turn.
 
-- So the service objects `__hooks`, `__visible`, `__reachable` are ordinary state,
-  described in grife; the executor merely invokes the registered functions at the
-  appropriate points of the turn.
+- To run the visibility/reachability computation at the right moments, a game may
+  do so from its `beforeTurn`/`afterTurn` hooks (or fold it into a verb), rather
+  than any machinery built into the executor.
 
 ### Location and moving between rooms
 
@@ -920,6 +982,7 @@ the executor handles text input and hands `action` ready-made arguments.
 | Errors | parse (static, `file:line:col + source line + cause`, Rust-style caret with `file:line:column` in the margin) and runtime (dynamic, with snippet path trace; optional source excerpt via the state's debug info) |
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
 | Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
-| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops on "exit"; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input`/`output` built-ins; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; turn hooks via `__hooks.onTurnStart/onTurnFinish`; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
-| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `__player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
+| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops when a verb calls the `exit` builtin; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input()` built-in; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; lifecycle hooks on `__game.onStart/beforeTurn/afterTurn`, invoked by the executor/player around startup and each turn; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
+| Output | `print()` built-in and unassigned-string sugar emit text into a printed-output `[]string`, collected separately from `debug()` and prepended to the command's result text by the executor; any non-final statement that evaluates to a string and does not assign it (literal, call result, `if` branch) is sugar for `print(...)` |
+| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game plus a `.json` manifest of the `__game` metadata (`title`/`author`/`extra`) beside it; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `__player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
 | Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds, `cmd/congrife` for playing |

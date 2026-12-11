@@ -73,7 +73,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseProgram: %v", err)
 	}
-	val, _, err := interpreter.Evaluate(back, nil, prog, false)
+	val, _, _, err := interpreter.Evaluate(back, nil, prog, false)
 	if err != nil {
 		t.Fatalf("Evaluate on decoded state: %v", err)
 	}

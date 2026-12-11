@@ -242,20 +242,28 @@ func (c *codeChecker) checkForIn(n *model.ForIn) {
 }
 
 func (c *codeChecker) checkAssign(n *model.Assign) {
-	// A mutation target cannot be a statically-known value; but a target that is
-	// not an lvalue would already have been rejected by the parser.
-	//
 	// In a lazy template snippet no object mutation is allowed: assigning to a
-	// `.field` or `obj.field` writes to an object.
+	// `.field` or `obj.field` writes to an object. This also covers `++`/`--`
+	// and the compound assignments on object fields.
 	if c.lazy {
-		if _, isField := n.Target.(*model.FieldRef); isField {
+		switch n.Target.(type) {
+		case *model.FieldRef, *model.Select:
 			c.fail(n.Pos, "cannot assign to an object field in a lazy template; only explicit `=>` functions may mutate")
 			return
 		}
-		if _, isSel := n.Target.(*model.Select); isSel {
-			c.fail(n.Pos, "cannot assign to an object field in a lazy template; only explicit `=>` functions may mutate")
-			return
+	}
+
+	// `++` / `--` carry no RHS expression to type-check; only the lvalue matters.
+	// The lvalue must be a declared local (bare `: x`-bound) or a field target.
+	if n.Op == "++" || n.Op == "--" {
+		if ident, ok := n.Target.(*model.Ident); ok {
+			if _, declared := c.lookupLocal(ident.Name); !declared {
+				c.fail(n.Pos, "cannot %s undeclared local %q", n.Op, ident.Name)
+			}
+		} else {
+			c.checkExpr(n.Target)
 		}
+		return
 	}
 
 	vt := c.checkExpr(n.Value)
@@ -277,8 +285,8 @@ func (c *codeChecker) checkAssign(n *model.Assign) {
 		return
 	}
 
-	// FieldRef (current-object) / Select (qualified) targets: their type is not
-	// statically known, so nothing more to check here.
+	// FieldRef (current-object) / Select (qualified) / Index targets: their type
+	// is not statically known, so nothing more to check here.
 	c.checkExpr(n.Target)
 }
 

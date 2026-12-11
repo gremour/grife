@@ -25,7 +25,7 @@ func evalString(t *testing.T, src string) (string, []string, error) {
 	t.Helper()
 	st := model.NewState()
 	prog := parseProg(t, src)
-	v, dbg, err := Evaluate(st, nil, prog, true)
+	v, dbg, _, err := Evaluate(st, nil, prog, true)
 	if err != nil {
 		return "", dbg, err
 	}
@@ -58,11 +58,34 @@ func evalState(t *testing.T, grife string, obj string, snippet string, lazy bool
 		base = st.Get(obj)
 	}
 	prog := parseProg(t, snippet)
-	v, dbg, err := Evaluate(st, base, prog, lazy)
+	v, dbg, _, err := Evaluate(st, base, prog, lazy)
 	if err != nil {
 		return "", dbg, err
 	}
 	return fmtValue(v), dbg, nil
+}
+
+// evalStatePrint is evalState returning the printed-output buffer too.
+func evalStatePrint(t *testing.T, grife, obj, snippet string, lazy bool) (string, []string, error) {
+	t.Helper()
+	p := parser.New()
+	if err := p.AddFile("game.grife", []byte(grife)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	var base *model.Object
+	if obj != "" {
+		base = st.Get(obj)
+	}
+	prog := parseProg(t, snippet)
+	v, _, prt, err := Evaluate(st, base, prog, lazy)
+	if err != nil {
+		return "", prt, err
+	}
+	return fmtValue(v), prt, nil
 }
 
 func expect(t *testing.T, got, want string) {
@@ -154,23 +177,23 @@ func TestEvalTernary(t *testing.T) {
 
 func TestEvalTruthiness(t *testing.T) {
 	for src, want := range map[string]string{
-		`if none { "a" } else { "b" }`:          "b",
-		`if false { "a" } else { "b" }`:         "b",
-		`if true { "a" } else { "b" }`:          "a",
-		`if 5 { "a" } else { "b" }`:             "a",
-		`if 0 { "a" } else { "b" }`:             "a", // non-zero/non-empty not needed: 0 is truthy too
-		`if "text" { "a" } else { "b" }`:        "a",
-		`if "" { "a" } else { "b" }`:            "a", // empty string is truthy (not none/false)
-		`5 ? "a" : "b"`:                         "a",
-		`false ? "a" : "b"`:                     "b",
-		`not none`:                              "true",
-		`not false`:                             "true",
-		`not 5`:                                 "false",
-		`not "x"`:                               "false",
-		`none and true`:                         "false",
-		`5 and 7`:                               "true",
-		`none or 7`:                             "true",
-		`false or "hello"`:                      "true",
+		`if none { "a" } else { "b" }`:   "b",
+		`if false { "a" } else { "b" }`:  "b",
+		`if true { "a" } else { "b" }`:   "a",
+		`if 5 { "a" } else { "b" }`:      "a",
+		`if 0 { "a" } else { "b" }`:      "a", // non-zero/non-empty not needed: 0 is truthy too
+		`if "text" { "a" } else { "b" }`: "a",
+		`if "" { "a" } else { "b" }`:     "a", // empty string is truthy (not none/false)
+		`5 ? "a" : "b"`:                  "a",
+		`false ? "a" : "b"`:              "b",
+		`not none`:                       "true",
+		`not false`:                      "true",
+		`not 5`:                          "false",
+		`not "x"`:                        "false",
+		`none and true`:                  "false",
+		`5 and 7`:                        "true",
+		`none or 7`:                      "true",
+		`false or "hello"`:               "true",
 	} {
 		got, _, err := evalString(t, src)
 		if err != nil {
@@ -430,6 +453,119 @@ builtin.len(len)`)
 	expect(t, got, "3")
 }
 
+// evalPrintString is evalString that also returns the printed-output buffer.
+func evalPrintString(t *testing.T, src string) (string, []string, error) {
+	t.Helper()
+	st := model.NewState()
+	prog := parseProg(t, src)
+	v, _, prt, err := Evaluate(st, nil, prog, true)
+	if err != nil {
+		return "", prt, err
+	}
+	return fmtValue(v), prt, nil
+}
+
+func TestEvalPrint(t *testing.T) {
+	// The print() built-in feeds the printed-output buffer (unlike debug()).
+	got, prt, err := evalPrintString(t, `print("one")
+print("two")
+"final"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "final")
+	if len(prt) != 2 || prt[0] != "one" || prt[1] != "two" {
+		t.Fatalf("print buffer = %v, want [one two]", prt)
+	}
+}
+
+func TestEvalBareStringPrint(t *testing.T) {
+	// A bare string literal statement (not the trailing return) is sugar for
+	// print(): it lands in the printed buffer instead of being discarded.
+	got, prt, err := evalPrintString(t, `"first line"
+"second line"
+result: "this is returned"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "this is returned")
+	if len(prt) != 2 || prt[0] != "first line" || prt[1] != "second line" {
+		t.Fatalf("print buffer = %v, want [first line second line]", prt)
+	}
+}
+
+func TestEvalBareStringIsReturnWhenLast(t *testing.T) {
+	// The final bare string is the implicit return value, not a print.
+	got, prt, err := evalPrintString(t, `"the result"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "the result")
+	if len(prt) != 0 {
+		t.Fatalf("print buffer = %v, want empty", prt)
+	}
+}
+
+func TestEvalPrintFromHelperFunction(t *testing.T) {
+	// A bare string inside a `=>` helper (not its return value) is collected as
+	// printed output and propagates up through a call, even though the helper's
+	// value is what its caller sees.
+	grife := "room:\n.d: => {\n  \"helper line\"\n  \"helper result\"\n}\n"
+	got, prt, err := evalStatePrint(t, grife, "room", "room.d()", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "helper result")
+	if len(prt) != 1 || prt[0] != "helper line" {
+		t.Fatalf("print buffer = %v, want [helper line]", prt)
+	}
+}
+
+func TestEvalCallResultPrints(t *testing.T) {
+	// An intermediate *call* that returns a string (not just a string literal)
+	// is printed: the value is unassigned, so it is sugar for print(...).
+	grife := "room:\n.d: => { \"called result\" }\n"
+	got, prt, err := evalStatePrint(t, grife, "room", `room.d()
+"final"`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "final")
+	if len(prt) != 1 || prt[0] != "called result" {
+		t.Fatalf("print buffer = %v, want [called result]", prt)
+	}
+}
+
+func TestEvalAssignmentDoesNotPrint(t *testing.T) {
+	// An assignment's string value is consumed by the assignment, so it must
+	// not be printed by the implicit-print sugar.
+	grife := "room:\nroom0: room\n"
+	got, prt, err := evalStatePrint(t, grife, "room", `x: "assigned"
+"final"`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "final")
+	if len(prt) != 0 {
+		t.Fatalf("print buffer = %v, want empty (assignment must not print)", prt)
+	}
+}
+
+func TestEvalIfBranchStringPrints(t *testing.T) {
+	// An `if` whose chosen branch value is a string prints in a non-final
+	// position (it is an unassigned string value).
+	grife := "room:\nroom0: room\n"
+	got, prt, err := evalStatePrint(t, grife, "room", `if room0 { "branch note" }
+"final"`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "final")
+	if len(prt) != 1 || prt[0] != "branch note" {
+		t.Fatalf("print buffer = %v, want [branch note]", prt)
+	}
+}
+
 func TestEvalClone(t *testing.T) {
 	grife := "room:\n.name: \"before\"\n"
 	got, _, err := evalState(t, grife, "", `s: clone(room)
@@ -677,7 +813,7 @@ func TestEvalErrorCarriesOwnerPath(t *testing.T) {
 	st := model.NewState()
 	prog := parseProg(t, `undefined_thing + 1`)
 	prog.Path = "kitchen.desc"
-	_, _, err := Evaluate(st, nil, prog, true)
+	_, _, _, err := Evaluate(st, nil, prog, true)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -747,5 +883,97 @@ func TestEvalMissingFieldReadsNone(t *testing.T) {
 			continue
 		}
 		expect(t, got, c.want)
+	}
+}
+
+// TestEvalIncDec runs a state-eval harness over explicit `=>` bodies that
+// mutate a base-object field with `++` / `--` and the compound assignments.
+// It verifies both the returned value and the post-mutation field value.
+func TestEvalIncDecAndCompound(t *testing.T) {
+	const game = "__game:\n.turn: 0\n.counter: 5\n"
+
+	p := parser.New()
+	if err := p.AddFile("game.grife", []byte(game)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	base := st.Get("__game")
+
+	// eval evaluates snippet against the shared state/base (mutable context).
+	eval := func(snippet string) string {
+		prog := parseProg(t, snippet)
+		v, _, _, err := Evaluate(st, base, prog, false)
+		if err != nil {
+			t.Fatalf("eval %q: %v", snippet, err)
+		}
+		return fmtValue(v)
+	}
+	// expectErr checks that evaluating snippet yields an error.
+	expectErr := func(snippet string) {
+		prog := parseProg(t, snippet)
+		if _, _, _, err := Evaluate(st, base, prog, false); err == nil {
+			t.Errorf("eval %q: expected error, got none", snippet)
+		}
+	}
+
+	// `++` / `--` produce no value but mutate the int field.
+	expect(t, eval(`.turn`), "0")
+	expect(t, eval(`.turn++`), "none")
+	expect(t, eval(`.turn`), "1")
+	expect(t, eval(`.turn--`), "none")
+	expect(t, eval(`.turn`), "0")
+
+	// Compound assignments return the new value.
+	expect(t, eval(`.turn += 4`), "4")
+	expect(t, eval(`.turn`), "4")
+	expect(t, eval(`.turn -= 1`), "3")
+	expect(t, eval(`.turn *= 3`), "9")
+	expect(t, eval(`.turn /= 4`), "2")
+	expect(t, eval(`.counter`), "5")
+	expect(t, eval(`.counter += .turn`), "7")
+	expect(t, eval(`.counter`), "7")
+
+	// The operators work on locals too.
+	expect(t, eval(`n: 10; n--; n`), "9")
+	expect(t, eval(`n: 2; n *= 5; n += 1; n`), "11")
+
+	// `++`/`--` require an int lvalue and a declared local.
+	st.Get("__game").Fields["label"] = model.NewString("x")
+	expectErr(`.label++ `)     // string field: not int
+	expectErr(`.turn += "s" `) // mixed compound add
+	expectErr(`undeclared++ `) // unknown local
+}
+
+// TestEvalExitBuiltin checks that the `exit` builtin requests game end, surfaced
+// through EvaluateRun (not Evaluate, whose signature has no exit slot), and
+// yields no value.
+func TestEvalExitBuiltin(t *testing.T) {
+	prog := parseProg(t, `"done"; builtin.exit() `)
+	v, _, prt, exit, err := EvaluateRun(model.NewState(), nil, prog, "", nil, true)
+	if err != nil {
+		t.Fatalf("EvaluateRun: %v", err)
+	}
+	if !exit {
+		t.Fatal("expected exit=true after builtin.exit()")
+	}
+	if v != nil && v.Kind != model.KindNone {
+		t.Fatalf("exit() should yield no value, got %v", fmtValue(v))
+	}
+	// The statement before exit() still ran (its printed string is buffered).
+	if len(prt) != 1 || prt[0] != "done" {
+		t.Fatalf("prt = %v, want the pre-exit statement's output", prt)
+	}
+
+	// Without calling exit, EvaluateRun reports exit=false.
+	prog2 := parseProg(t, `1 + 1 `)
+	_, _, _, exit2, err := EvaluateRun(model.NewState(), nil, prog2, "", nil, true)
+	if err != nil {
+		t.Fatalf("EvaluateRun: %v", err)
+	}
+	if exit2 {
+		t.Fatal("a normal program must not request exit")
 	}
 }

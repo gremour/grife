@@ -27,7 +27,7 @@ func (rt *runtime) renderTemplate(v *model.Value, base *model.Object) (*model.Va
 		if part.Block.Ast == nil {
 			return nil, &rtError{msg: "template snippet not parsed"}
 		}
-		res, dbg, err := Evaluate(rt.st, base, part.Block.Ast, true)
+		res, dbg, _, err := Evaluate(rt.st, base, part.Block.Ast, true)
 		rt.dbg = append(rt.dbg, dbg...)
 		if err != nil {
 			return nil, err

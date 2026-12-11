@@ -8,12 +8,15 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gremour/grife/executor"
+	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
 	"github.com/gremour/grife/serializer"
 )
@@ -57,7 +60,76 @@ func main() {
 	if err := os.WriteFile(*out, data, 0o644); err != nil {
 		fail("%v", err)
 	}
+
+	// Write the game manifest next to the game file. It carries the `__game`
+	// metadata (title/author/extra) in a JSON file meant to travel with the game,
+	// e.g. so a future game library can list and describe games without loading
+	// the whole state.
+	if err := writeManifest(*out, st); err != nil {
+		fail("manifest: %v", err)
+	}
 	fmt.Printf("grifec: validated %d source file(s) and wrote %s\n", flag.NArg(), *out)
+}
+
+// manifest is the on-disk JSON shape: the `__game` metadata fields as plain
+// strings (field names with the leading dot dropped).
+type manifest struct {
+	Title  string `json:"title"`
+	Author string `json:"author"`
+	Extra  string `json:"extra"`
+}
+
+// writeManifest derives the manifest path from the game's own path — the same
+// directory and base name, with a `.json` extension (game.grifegm ->
+// game.json) — and writes the `__game` metadata there. It is an error only if
+// reading the metadata fails; a game without a `__game` object simply yields an
+// empty manifest.
+func writeManifest(gamePath string, st *model.State) error {
+	dir := filepath.Dir(gamePath)
+	base := filepath.Base(gamePath)
+	ext := filepath.Ext(base)
+	jsonPath := filepath.Join(dir, strings.TrimSuffix(base, ext)+".json")
+
+	m, err := readManifest(st)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	return os.WriteFile(jsonPath, data, 0o644)
+}
+
+// readManifest extracts the `__game` metadata (title/author/extra) from the
+// state as plain strings. Each field is optional: a missing __game object or a
+// missing/none field yields "". A field whose value is not a string yields an
+// error, since the manifest cannot represent it faithfully.
+func readManifest(st *model.State) (*manifest, error) {
+	m := &manifest{}
+	g := st.Get("__game")
+	if g == nil {
+		return m, nil
+	}
+	for _, f := range []struct {
+		field string
+		dst   *string
+	}{
+		{"title", &m.Title},
+		{"author", &m.Author},
+		{"extra", &m.Extra},
+	} {
+		v, ok := st.Lookup(g, f.field)
+		if !ok || v == nil || v.Kind == model.KindNone {
+			continue
+		}
+		if v.Kind != model.KindString {
+			return nil, fmt.Errorf("__game.%s must be a string to go in the manifest, got %s", f.field, v.Kind)
+		}
+		*f.dst = v.Str
+	}
+	return m, nil
 }
 
 func fail(format string, args ...any) {

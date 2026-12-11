@@ -84,8 +84,10 @@ and does **not** own the game loop — that is the player's job.
     `debug()` built-in). Kept apart from `Text` so the caller can route it
     wherever it wants; the console player prints it to stdout under `-v`.
   - `Err` — a command that could not be executed (no matching verb, unknown
-    subject, no working `do`, a runtime error, ...). Printed to stderr.
-  - `Exit` — true for the special `exit` command; the player stops the loop.
+    subject, no working `do`, a runtime error, ...). Printed to stdout, prefixed
+    `[ERROR]` (the player routes no errors to stderr).
+  - `Exit` — set when the executed verb's code called the `exit` builtin (the
+    game asked to end after this turn); the player stops the loop.
 
 Current parsing is deliberately minimal: whitespace is compacted, the first word
 is the verb (looked up among `__verb` descendants by `name`), the rest are
@@ -103,7 +105,7 @@ parsed snippet and returns the snippet's return value.
 
 Implementations of the **built-in functions** — those that are exported by
 default and available in grife (`len`, `clone`, `get`, `set`, `keys`,
-`contains`, `typeOf`, `isArray`, conversions, `debug`, `findByAncestor`, ...).
+`contains`, `typeOf`, `isArray`, conversions, `debug`, `print`, `findByAncestor`, ...).
 The engine core stays abstract about how a built-in works; it only knows that the
 name exists.
 
@@ -136,7 +138,7 @@ new game / saved game --(serializer.Unmarshal)--> State <-----------------------
                           |  Result{Text, Debug, Err, Exit}                  |
                           v                                                  |
               stdout: Text (+ Debug when -v)                  stderr: Err    |
-              congrife stops on Exit                                        |
+              congrife stops when the command called `exit`                 |
                           |                                                  v
                           |                                           interpreter (state, snippet) --> return value
                           |                                           builtin (backed by the same state)

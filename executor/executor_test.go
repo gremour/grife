@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -85,11 +86,11 @@ func TestStepUnknownSubject(t *testing.T) {
 	}
 }
 
-// TestStepExit checks that the "exit" command stops the loop without producing
-// output or an error.
+// TestStepExit checks that the exit verb (which calls the `exit` builtin) stops
+// the loop after the turn, without producing output or an error.
 func TestStepExit(t *testing.T) {
 	st := loadGame(t)
-	res := Step(st, "exit")
+	res := Step(st, "выход")
 	if !res.Exit {
 		t.Fatalf("expected Exit=true, got %+v", res)
 	}
@@ -126,12 +127,184 @@ func TestStepStringDo(t *testing.T) {
 	}
 }
 
+// hookGameState builds a small game with a `__game` object carrying all three
+// lifecycle hooks, so Start/BeforeTurn/AfterTurn can be exercised in isolation.
+func hookGameState(t *testing.T) *model.State {
+	t.Helper()
+	src := `
+room:
+kitchen: room
+
+__game:
+.title: "Тест"
+.onStart: => { "СТАРТ" }
+.beforeTurn: verb => { debug("BEFORE") ; "ПРЕД" }
+.afterTurn: verb => { debug("AFTER") ; "ПОСЛЕ" }
+
+__player:
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	return st
+}
+
+// TestLifecycleHooks checks that __game.onStart runs as part of startup (via
+// Start) and that beforeTurn/afterTurn run around each turn. Their text and
+// debug output are surfaced like any other result.
+func TestLifecycleHooks(t *testing.T) {
+	st := hookGameState(t)
+
+	// onStart is appended to the startup output (before the first turn).
+	start := Start(st)
+	if start.Err != nil {
+		t.Fatalf("Start error: %v", start.Err)
+	}
+	if start.Text != "СТАРТ" {
+		t.Fatalf("Start text = %q, want the onStart output", start.Text)
+	}
+
+	// beforeTurn runs before a turn, after onStart.
+	bt := BeforeTurn(st, nil)
+	if bt.Err != nil {
+		t.Fatalf("BeforeTurn error: %v", bt.Err)
+	}
+	if bt.Text != "ПРЕД" {
+		t.Fatalf("BeforeTurn text = %q, want %q", bt.Text, "ПРЕД")
+	}
+	if len(bt.Debug) != 1 || bt.Debug[0] != "BEFORE" {
+		t.Fatalf("BeforeTurn debug = %v, want [BEFORE]", bt.Debug)
+	}
+
+	// afterTurn runs after a turn.
+	at := AfterTurn(st, nil)
+	if at.Err != nil {
+		t.Fatalf("AfterTurn error: %v", at.Err)
+	}
+	if at.Text != "ПОСЛЕ" {
+		t.Fatalf("AfterTurn text = %q, want %q", at.Text, "ПОСЛЕ")
+	}
+	if len(at.Debug) != 1 || at.Debug[0] != "AFTER" {
+		t.Fatalf("AfterTurn debug = %v, want [AFTER]", at.Debug)
+	}
+}
+
+// TestTurnHooksReceiveVerb checks that beforeTurn/afterTurn receive the resolved
+// verb object as their `verb` argument, so a hook can inspect it (e.g. `verb.fast`).
+func TestTurnHooksReceiveVerb(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+__verb:
+
+__game:
+.turn: 0
+.beforeTurn: verb => { "before " + verb.name }
+.afterTurn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
+
+__player:
+.location: @kitchen
+
+wait: __verb
+.name: ждать
+.do: "жду"
+
+go: __verb
+.name: идти
+.fast: true
+.do: "пошёл"
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	turn := func() string {
+		v, _ := st.Lookup(st.Get("__game"), "turn")
+		return fmt.Sprintf("%d", v.Int)
+	}
+
+	// A non-fast verb increments .turn in afterTurn.
+	at := AfterTurn(st, ResolveVerb(st, "ждать"))
+	if at.Err != nil {
+		t.Fatalf("AfterTurn error: %v", at.Err)
+	}
+	if got := turn(); got != "1" {
+		t.Fatalf("after non-fast turn .turn = %s, want 1", got)
+	}
+
+	// A `.fast: true` verb does not increment .turn.
+	at = AfterTurn(st, ResolveVerb(st, "идти"))
+	if at.Err != nil {
+		t.Fatalf("AfterTurn error: %v", at.Err)
+	}
+	if got := turn(); got != "1" {
+		t.Fatalf("after fast turn .turn = %s, want 1", got)
+	}
+
+	// beforeTurn sees the verb object's name too.
+	bt := BeforeTurn(st, ResolveVerb(st, "ждать"))
+	if bt.Err != nil {
+		t.Fatalf("BeforeTurn error: %v", bt.Err)
+	}
+	if bt.Text != "before ждать" {
+		t.Fatalf("BeforeTurn text = %q, want %q", bt.Text, "before ждать")
+	}
+}
+
 // TestStepEmptyLine checks that a blank line is a no-op.
 func TestStepEmptyLine(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "   ")
 	if res.Text != "" || res.Exit || res.Err != nil {
 		t.Fatalf("blank line should be a no-op, got %+v", res)
+	}
+}
+
+// TestStartRunsOnlyOnStart checks that executor.Start does not hard-code the
+// __intro/__look startup verbs: their text appears only if the author's onStart
+// hook invokes them. Start's sole job is to run the onStart hook.
+func TestStartRunsOnlyOnStart(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+__verb:
+__intro: __verb
+.do: "WELCOME"
+__look: __verb
+.do: "DESC"
+
+__game:
+.onStart: => { "ONSTART" }
+
+__player:
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	res := Start(st)
+	if res.Err != nil {
+		t.Fatalf("Start error: %v", res.Err)
+	}
+	if res.Text != "ONSTART" {
+		t.Fatalf("Start text = %q, want only the onStart output (welcome/desc must not be auto-added)", res.Text)
 	}
 }
 

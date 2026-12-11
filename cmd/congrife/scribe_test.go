@@ -24,11 +24,11 @@ func TestScribeRecordsSessionPlain(t *testing.T) {
 
 	var in bytes.Buffer
 	in.WriteString("идти восток\n") // valid move
-	in.WriteString("прыгать\n")     // unknown verb -> stderr
-	in.WriteString("exit\n")
+	in.WriteString("прыгать\n")     // unknown verb -> [ERROR]
+	in.WriteString("выход\n")
 
-	var out, errOut bytes.Buffer
-	if err := play(st, &in, &out, &errOut, scr, false, false); err != nil {
+	var out bytes.Buffer
+	if err := play(st, &in, &out, scr, false, false); err != nil {
 		t.Fatalf("play: %v", err)
 	}
 	if err := scr.close(); err != nil {
@@ -46,7 +46,7 @@ func TestScribeRecordsSessionPlain(t *testing.T) {
 		"Погреб кухни",    // the move's result
 		"<b>",             // markup is kept in the transcript
 		"<i>",
-		"unknown verb: прыгать", // stderr row
+		"unknown verb: прыгать", // [ERROR] row
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("transcript missing %q:\n%s", want, got)
@@ -73,10 +73,10 @@ func TestScribeCommentRecordedNotExecuted(t *testing.T) {
 	var in bytes.Buffer
 	in.WriteString("невалидная команда\n") // would error if executed (stays a mystery)
 	in.WriteString("> замечание ревьювера\n")
-	in.WriteString("exit\n")
+	in.WriteString("выход\n")
 
-	var out, errOut bytes.Buffer
-	if err := play(st, &in, &out, &errOut, scr, false, false); err != nil {
+	var out bytes.Buffer
+	if err := play(st, &in, &out, scr, false, false); err != nil {
 		t.Fatalf("play: %v", err)
 	}
 	if err := scr.close(); err != nil {
@@ -95,8 +95,8 @@ func TestScribeCommentRecordedNotExecuted(t *testing.T) {
 		t.Fatalf("comment was echoed as a command in the transcript:\n%s", got)
 	}
 	// And it must never reach the executor: an unknown verb would error out.
-	if strings.Contains(errOut.String(), "замечание") {
-		t.Fatalf("comment leaked into executor stderr: %q", errOut.String())
+	if strings.Contains(out.String(), "замечание") {
+		t.Fatalf("comment leaked into the executor output: %q", out.String())
 	}
 }
 

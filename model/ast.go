@@ -212,14 +212,21 @@ type Return struct {
 	Value Expr
 }
 
-// Assign is an assignment or declaration. When Declare is true the operator was
-// `:` (new binding); otherwise `=` (mutation). Target is the lvalue: an Ident
-// (local var), FieldRef (current-object field) or Select (qualified field).
+// Assign is an assignment, a compound assignment or an increment/decrement.
+// Declare is true for `:` (new binding). Target is the lvalue: an Ident (local
+// var), FieldRef (current-object field), Select (qualified field) or Index.
+//
+// Op distinguishes the plain ops from the update operators:
+//
+//	""          plain  `=`  or  `:`  (Declare)
+//	"+=", "-=", "*=", "/="  compound assignment, with Value as the RHS
+//	"++", "--"              increment/decrement; Value is nil, no value returned
 type Assign struct {
 	Pos     Pos
 	Target  Expr
 	Declare bool
 	Value   Expr
+	Op      string
 }
 
 // Marker and position implementations keep the AST sealed to these types.

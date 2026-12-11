@@ -42,24 +42,7 @@ func (rt *runtime) evalBinary(n *model.Binary, env *env) (*model.Value, error) {
 	case "-", "*":
 		return rt.binaryArith(n, l, r)
 	case "/":
-		if lt, rt2 := l.Kind, r.Kind; lt == rt2 {
-			switch lt {
-			case model.KindInt:
-				if r.Int == 0 {
-					return nil, rt.errorf(n.Pos, "division by zero")
-				}
-				return model.NewInt(l.Int / r.Int), nil
-			case model.KindFloat:
-				if r.Float == 0 {
-					return nil, rt.errorf(n.Pos, "division by zero")
-				}
-				return model.NewFloat(l.Float / r.Float), nil
-			}
-		}
-		if l.Kind != r.Kind {
-			return nil, rt.errorf(n.Pos, "mixed arithmetic: cannot divide %s by %s", l.Kind, r.Kind)
-		}
-		return nil, rt.errorf(n.Pos, "division requires numbers, got %s", l.Kind)
+		return rt.binaryDiv(n.Pos, l, r)
 	case "%":
 		if l.Kind != model.KindInt || r.Kind != model.KindInt {
 			return nil, rt.errorf(n.Pos, "'%%' requires int operands, got %s and %s", l.Kind, r.Kind)
@@ -126,6 +109,29 @@ func (rt *runtime) binaryArith(n *model.Binary, l, r *model.Value) (*model.Value
 	default:
 		return nil, rt.errorf(n.Pos, "cannot use %q on %s values", n.Op, l.Kind)
 	}
+}
+
+// binaryDiv implements `/` for two same-typed numbers (int division truncates
+// toward zero, like Go).
+func (rt *runtime) binaryDiv(pos model.Pos, l, r *model.Value) (*model.Value, error) {
+	if lt, rt2 := l.Kind, r.Kind; lt == rt2 {
+		switch lt {
+		case model.KindInt:
+			if r.Int == 0 {
+				return nil, rt.errorf(pos, "division by zero")
+			}
+			return model.NewInt(l.Int / r.Int), nil
+		case model.KindFloat:
+			if r.Float == 0 {
+				return nil, rt.errorf(pos, "division by zero")
+			}
+			return model.NewFloat(l.Float / r.Float), nil
+		}
+	}
+	if l.Kind != r.Kind {
+		return nil, rt.errorf(pos, "mixed arithmetic: cannot divide %s by %s", l.Kind, r.Kind)
+	}
+	return nil, rt.errorf(pos, "division requires numbers, got %s", l.Kind)
 }
 
 // arrayConcat builds a NEW array from l and r (at least one is an array).

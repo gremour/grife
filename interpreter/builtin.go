@@ -24,7 +24,8 @@ var builtinNames = map[string]bool{
 	"len": true, "sum": true, "clone": true, "deepEquals": true,
 	"isArray": true, "typeOf": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
-	"contains": true, "debug": true, "findByAncestor": true, "wantArray": true,
+	"contains": true, "debug": true, "print": true, "findByAncestor": true,
+	"wantArray": true, "exit": true,
 }
 
 // IsBuiltin reports whether name is a built-in function.
@@ -119,6 +120,23 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 			return nil, rt.errorf(pos, "%s", err.Error())
 		}
 		rt.dbg = append(rt.dbg, s)
+		return model.NewValueNone(), nil
+	case "print":
+		if len(args) == 0 {
+			return model.NewValueNone(), nil
+		}
+		s, err := rt.toString(args[0])
+		if err != nil {
+			return nil, rt.errorf(pos, "%s", err.Error())
+		}
+		rt.prt = append(rt.prt, s)
+		return model.NewValueNone(), nil
+	case "exit":
+		// Request the game to end after the current command finishes. It signals
+		// via the runtime flag (flushed through EvaluateRun); the verb that calls
+		// it typically ends up with Exit=true in the executor's Result and the
+		// player stops the loop. exit() itself yields no value.
+		rt.exited = true
 		return model.NewValueNone(), nil
 	case "findByAncestor":
 		if len(args) != 1 {
