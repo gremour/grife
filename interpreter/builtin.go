@@ -22,7 +22,7 @@ func strq(s string) string { return fmt.Sprintf("%q", s) }
 // 3 in name resolution).
 var builtinNames = map[string]bool{
 	"len": true, "sum": true, "clone": true, "deepEquals": true,
-	"isArray": true, "typeOf": true, "int": true, "float": true,
+	"isArray": true, "isFunction": true, "typeOf": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "findByAncestor": true,
 	"wantArray": true, "exit": true,
@@ -60,6 +60,11 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 			return nil, rt.errorf(pos, "isArray expects 1 argument")
 		}
 		return model.NewBool(args[0].Kind == model.KindArray), nil
+	case "isFunction":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "isFunction expects 1 argument")
+		}
+		return model.NewBool(args[0].Kind == model.KindFunction), nil
 	case "wantArray":
 		if len(args) != 1 {
 			return nil, rt.errorf(pos, "wantArray expects 1 argument")

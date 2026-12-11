@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/gremour/grife/executor"
@@ -89,8 +90,8 @@ func main() {
 // as clearly as any other message (there is no separate error stream). A "> "
 // prompt is written to out before each command. When scr is non-nil the whole
 // session (commands, output, errors) is also recorded there in plain text with
-// no ANSI colors. play returns when a verb calls the `exit` builtin or the
-// input is exhausted.
+// no ANSI colors. play returns when a verb calls the `exit` builtin, the input
+// is exhausted, or the user interrupts the process (Ctrl-C).
 func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, color bool) error {
 	debug := func(line string) {
 		if !verbose {
@@ -139,6 +140,27 @@ func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, co
 	// during the session.
 	hist := newHistory(defaultHistoryLimit)
 	interactive, inputFile := terminalInput(in)
+
+	// Interrupt (Ctrl-C) quits the game. On a raw-mode terminal under Unix the
+	// terminal's ISIG is switched off, so the key arrives as a literal 0x03 byte
+	// and is handled inside the line editor (readLineTerm returns io.EOF); the
+	// handler below never fires there and the loop unwinds through the normal
+	// path, restoring the terminal and closing the transcript. On Windows and
+	// on piped or fallback input the key is delivered as an interrupt *signal*
+	// instead, so this goroutine closes the transcript and stops the process.
+	done := make(chan struct{})
+	defer close(done)
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	go func() {
+		select {
+		case <-interrupt:
+			scr.close()
+			os.Exit(0)
+		case <-done:
+		}
+	}()
 
 	var sc *bufio.Scanner
 	if !interactive {

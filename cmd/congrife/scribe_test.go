@@ -24,7 +24,7 @@ func TestScribeRecordsSessionPlain(t *testing.T) {
 
 	var in bytes.Buffer
 	in.WriteString("идти восток\n") // valid move
-	in.WriteString("прыгать\n")     // unknown verb -> [ERROR]
+	in.WriteString("прыгать\n")     // unknown verb -> unknownVerb hook
 	in.WriteString("выход\n")
 
 	var out bytes.Buffer
@@ -46,7 +46,7 @@ func TestScribeRecordsSessionPlain(t *testing.T) {
 		"Погреб кухни",    // the move's result
 		"<b>",             // markup is kept in the transcript
 		"<i>",
-		"unknown verb: прыгать", // [ERROR] row
+		"Не понимаю глагол прыгать", // the unknownVerb hook's reply row
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("transcript missing %q:\n%s", want, got)
@@ -94,7 +94,8 @@ func TestScribeCommentRecordedNotExecuted(t *testing.T) {
 	if strings.Contains(got, "\n> > замечание") {
 		t.Fatalf("comment was echoed as a command in the transcript:\n%s", got)
 	}
-	// And it must never reach the executor: an unknown verb would error out.
+	// And it must never reach the executor: an unknown verb would be answered
+	// (or error), not treated as a comment.
 	if strings.Contains(out.String(), "замечание") {
 		t.Fatalf("comment leaked into the executor output: %q", out.String())
 	}

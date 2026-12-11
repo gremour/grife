@@ -609,6 +609,48 @@ func TestEvalDeepEquals(t *testing.T) {
 	expect(t, got, "false") // reference equality for arrays
 }
 
+func TestEvalCallLiteralField(t *testing.T) {
+	// A field holding a literal (not a function) can be called with `()`: the
+	// call yields the literal value itself.
+	grife := "room:\nkitchen: room\n.title: \"Кухня\"\n.count: 5\n"
+	got, _, err := evalState(t, grife, "kitchen", `kitchen.title()`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "Кухня")
+	got, _, err = evalState(t, grife, "kitchen", `kitchen.count()`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "5")
+}
+
+func TestEvalIsFunction(t *testing.T) {
+	grife := "obj:\n.f: x => x\n.t: \"text\"\n"
+	// A `=>` field is a function; a literal field is not; missing is not.
+	got, _, err := evalState(t, grife, "obj", `isFunction(obj.f)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true")
+	got, _, err = evalState(t, grife, "obj", `isFunction(obj.t)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false")
+	got, _, err = evalState(t, grife, "obj", `isFunction(obj.missing)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false")
+	// isArray composes with isFunction: a string stays a non-function.
+	got, _, err = evalState(t, grife, "obj", `isFunction("a string")`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false")
+}
+
 func TestEvalTypeTools(t *testing.T) {
 	for src, want := range map[string]string{
 		`typeOf(3)`:      "int",
@@ -807,6 +849,23 @@ func TestEvalTemplateViaObjectFieldUsesOwner(t *testing.T) {
 	expect(t, got, "You are in The Den.")
 }
 
+// TestEvalTemplateSurfacesBlockPrint checks that a template whose snippet block
+// prints a bare intermediate string surfaces that line as printed output (on top
+// of the block's final returned value), instead of silently dropping it. This is
+// what lets an `intro` field made of two strings show the title line as well as
+// the returned help text.
+func TestEvalTemplateSurfacesBlockPrint(t *testing.T) {
+	grife := "kitchen:\n.title: XX\n.intro: {\n    \"<b>{.title}</b>\"\n    \"help\"\n}\n"
+	text, prt, err := evalStatePrint(t, grife, "kitchen", `.intro`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, text, "help")
+	if len(prt) != 1 || prt[0] != "<b>XX</b>" {
+		t.Fatalf("block print output = %v, want the intermediate bare string surfaced", prt)
+	}
+}
+
 func TestEvalErrorCarriesOwnerPath(t *testing.T) {
 	// A runtime error inside a snippet whose compiling produced a path is
 	// labelled with that path, in addition to the source position.
@@ -886,6 +945,25 @@ func TestEvalMissingFieldReadsNone(t *testing.T) {
 	}
 }
 
+// TestEvalReadFieldOfNone locks in the §3 contract extension: reading a field of
+// the value `none` yields `none` (a chained optional path never errors), rather
+// than a runtime error.
+func TestEvalReadFieldOfNone(t *testing.T) {
+	cases := []struct{ code, want string }{
+		{"none.name", "none"},
+		{"none.name == none", "true"},
+		{"none.a.b.c", "none"}, // deep chain stays none
+	}
+	for _, c := range cases {
+		got, _, err := evalState(t, "", "/dev/null", c.code, true)
+		if err != nil {
+			t.Errorf("%s: unexpected error: %v", c.code, err)
+			continue
+		}
+		expect(t, got, c.want)
+	}
+}
+
 // TestEvalIncDec runs a state-eval harness over explicit `=>` bodies that
 // mutate a base-object field with `++` / `--` and the compound assignments.
 // It verifies both the returned value and the post-mutation field value.
@@ -945,6 +1023,104 @@ func TestEvalIncDecAndCompound(t *testing.T) {
 	expectErr(`.label++ `)     // string field: not int
 	expectErr(`.turn += "s" `) // mixed compound add
 	expectErr(`undeclared++ `) // unknown local
+}
+
+// evalMethod rounds up a grife source into a State and evaluates the named
+// field of `obj` as a method, so `super()` inside re-dispatches up the
+// receiver's parent chain.
+func evalMethod(t *testing.T, grife, obj, name string, args []*model.Value) (string, []string, error) {
+	t.Helper()
+	p := parser.New()
+	if err := p.AddFile("game.grife", []byte(grife)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	base := st.Get(obj)
+	v, ok := st.Lookup(base, name)
+	if !ok || v.Kind != model.KindFunction {
+		t.Fatalf("object %q has no method %q", obj, name)
+	}
+	val, dbg, prt, _, err := EvaluateMethod(st, base, v.Fn.BodyAst, v.Fn.Params, args, false, name)
+	if err != nil {
+		return "", dbg, err
+	}
+	if val == nil || val.Kind == model.KindNone {
+		return strings.Join(prt, "\n"), dbg, nil
+	}
+	return fmtValue(val), dbg, nil
+}
+
+// TestSuperDispatchesToParent locks in the `super()` mechanic: an override that
+// calls super() re-runs the same method name on the nearest ancestor defining
+// it, with the inheritor as the receiver so relative field reads resolve on it.
+func TestSuperDispatchesToParent(t *testing.T) {
+	const game = "__game:\n.greet: name => \"hi { name }!\"\ngame: __game\n.greet: name => super() + \" (extended)\"\n"
+	got, _, err := evalMethod(t, game, "game", "greet", []*model.Value{model.NewString("world")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "hi world! (extended)")
+}
+
+// TestSuperRunsOnReceiver checks that the parent body still resolves relative
+// reads (`.turn`) against the inheritor, not against the ancestor where the
+// body is declared.
+func TestSuperRunsOnReceiver(t *testing.T) {
+	const game = "__game:\n.turn: 1\n.step: () => .turn + 1\ngame: __game\n.turn: 10\n.step: () => super() + 1\n"
+	got, _, err := evalMethod(t, game, "game", "step", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "12") // parent reads .turn on the inheritor (10) + 1, then + 1
+}
+
+// TestSuperForwardsOriginalArgs checks that a bare super() forwards the method's
+// original arguments to the ancestor; explicit arguments at the call site win.
+const superGame = "__game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: __game\n.fmt: a, b => \"[\" + super(b, a) + \"]\"\n"
+
+func TestSuperForwardsOriginalArgs(t *testing.T) {
+	// Bare super(): original args forwarded.
+	game2 := "__game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: __game\n.fmt: a, b => \"[\" + super() + \"]\"\n"
+	got, _, err := evalMethod(t, game2, "game", "fmt", []*model.Value{model.NewString("1"), model.NewString("2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "[1|2]")
+}
+
+func TestSuperExplicitArgsWin(t *testing.T) {
+	// Explicit arguments override the forwarded ones.
+	got, _, err := evalMethod(t, superGame, "game", "fmt", []*model.Value{model.NewString("1"), model.NewString("2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "[2|1]")
+}
+
+func TestSuperOutsideMethodErrors(t *testing.T) {
+	// A bare call to super() outside any method context is a runtime error.
+	_, _, err := evalString(t, `super()`)
+	if err == nil {
+		t.Fatal("expected an error for super() outside a method")
+	}
+	if !strings.Contains(err.Error(), "super") {
+		t.Fatalf("error %q does not mention super", err.Error())
+	}
+}
+
+func TestSuperNoAncestorErrors(t *testing.T) {
+	// An override whose parent chain has no definition of the method errors.
+	const game = "__game:\ngame: __game\n.greet: () => super()\n"
+	_, _, err := evalMethod(t, game, "game", "greet", nil)
+	if err == nil {
+		t.Fatal("expected an error when no ancestor defines the method")
+	}
+	if !strings.Contains(err.Error(), "super") {
+		t.Fatalf("error %q does not mention super", err.Error())
+	}
 }
 
 // TestEvalExitBuiltin checks that the `exit` builtin requests game end, surfaced

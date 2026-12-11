@@ -34,7 +34,21 @@ func loadGame(t *testing.T) *model.State {
 	return st
 }
 
-// TestStepSuccess runs a couple of valid commands through Step and checks the
+// buildState parses an inline grife snippet into a State (used for small,
+// self-contained executor cases that do not need the stdlib).
+func buildState(t *testing.T, src string) *model.State {
+	t.Helper()
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	return st
+}
+
 // reported text (the verb result) on stdout, with no Err and no Exit.
 func TestStepSuccess(t *testing.T) {
 	st := loadGame(t)
@@ -52,37 +66,62 @@ func TestStepSuccess(t *testing.T) {
 	}
 }
 
-// TestStepUnknownVerb checks a single command that matches no verb.
+// TestStepUnknownVerb checks that a command matching no verb is answered by the
+// game's `__game.unknownVerb` hook (from the stdlib) instead of a hard-coded
+// error, and that it does not stop the loop.
 func TestStepUnknownVerb(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "полететь")
-	if res.Err == nil {
-		t.Fatalf("expected an Err, got %+v", res)
+	if res.Err != nil {
+		t.Fatalf("expected no Err (the hook answers), got %v", res.Err)
 	}
-	if !strings.Contains(res.Err.Error(), "unknown verb") {
-		t.Fatalf("Err = %q, want it to mention 'unknown verb'", res.Err)
-	}
-	if res.Text != "" {
-		t.Fatalf("an error must leave Text empty, got %q", res.Text)
+	if !strings.Contains(res.Text, "Не понимаю глагол") {
+		t.Fatalf("Text = %q, want the unknownVerb hook's message", res.Text)
 	}
 	if res.Exit {
 		t.Fatal("unknown verb must not stop the loop")
 	}
 }
 
-// TestStepUnknownSubject checks a command whose verb exists but whose subject
-// names no object.
+// TestStepUnknownVerbFallback checks a state with no __game (hence no
+// unknownVerb hook) still reports an unknown verb rather than going silent.
+func TestStepUnknownVerbFallback(t *testing.T) {
+	st := buildState(t, "room:\n__player:\n.location: @room")
+	res := Step(st, "полететь")
+	if res.Err == nil {
+		t.Fatalf("expected an Err without a __game hook, got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "unknown verb") {
+		t.Fatalf("Err = %q, want it to mention 'unknown verb'", res.Err)
+	}
+}
+
+// TestStepUnknownSubject checks that a command whose verb exists but whose
+// subject names no object is answered by the `__game.unknownNoun` hook.
 func TestStepUnknownSubject(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "идти подвал")
-	if res.Err == nil {
-		t.Fatalf("expected an Err, got %+v", res)
+	if res.Err != nil {
+		t.Fatalf("expected no Err (the hook answers), got %v", res.Err)
 	}
-	if !strings.Contains(res.Err.Error(), "no подвал here") {
-		t.Fatalf("Err = %q, want it to mention the missing subject", res.Err)
+	if !strings.Contains(res.Text, "Не вижу здесь") {
+		t.Fatalf("Text = %q, want the unknownNoun hook's message", res.Text)
 	}
 	if res.Exit {
 		t.Fatal("unknown subject must not stop the loop")
+	}
+}
+
+// TestStepUnknownNounFallback checks a state with no __game hook still reports
+// a missing subject.
+func TestStepUnknownNounFallback(t *testing.T) {
+	st := buildState(t, "__verb:\nfoo: __verb\n.name: фы\nroom:\n__player:\n.location: @room")
+	res := Step(st, "фы подвал")
+	if res.Err == nil {
+		t.Fatalf("expected an Err without a __game hook, got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "no подвал here") {
+		t.Fatalf("Err = %q, want it to mention the missing subject", res.Err)
 	}
 }
 
@@ -262,12 +301,146 @@ go: __verb
 	}
 }
 
+// TestTurnHooksUnknownVerb checks that when a command matches no verb, the
+// beforeTurn/afterTurn hooks still run with `verb` == none without erroring:
+// reading a field of none (e.g. `verb.fast`) is `none`, not a runtime error.
+func TestTurnHooksUnknownVerb(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+__verb:
+
+__game:
+.turn: 0
+.afterTurn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
+
+__player:
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	// ResolveVerb of an unknown word is nil; the hook must still run.
+	at := AfterTurn(st, nil)
+	if at.Err != nil {
+		t.Fatalf("AfterTurn(unknown verb) errored: %v", at.Err)
+	}
+	if at.Text != "state 1" {
+		t.Fatalf("AfterTurn text = %q, want %q", at.Text, "state 1")
+	}
+}
+
 // TestStepEmptyLine checks that a blank line is a no-op.
 func TestStepEmptyLine(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "   ")
 	if res.Text != "" || res.Exit || res.Err != nil {
 		t.Fatalf("blank line should be a no-op, got %+v", res)
+	}
+}
+
+// TestResolveVerbSynonyms checks that a verb matches not only by its `name`
+// field but also by its `syn` synonyms, which may be a single value or an array
+// of strings and references.
+func TestResolveVerbSynonyms(t *testing.T) {
+	st := loadGame(t)
+
+	// `go` matches by its `.name: идти` ...
+	if v := ResolveVerb(st, "идти"); v == nil || v.ID != "go" {
+		t.Fatalf("ResolveVerb(идти) = %v, want the go verb", v)
+	}
+	// ... and by each string synonym in its `.syn: [иди, пойти]` array.
+	for _, w := range []string{"иди", "пойти"} {
+		if v := ResolveVerb(st, w); v == nil || v.ID != "go" {
+			t.Fatalf("ResolveVerb(%q) = %v, want the go verb", w, v)
+		}
+	}
+
+	// `look` matches by its reference synonym `.syn: @lookAround`, resolving
+	// through the helper object's `.name: осмотреться`.
+	if v := ResolveVerb(st, "осмотреться"); v == nil || v.ID != "look" {
+		t.Fatalf("ResolveVerb(осмотреться) = %v, want the look verb", v)
+	}
+
+	// The helper synonym object is not itself a verb: it does not resolve as a
+	// command by its own name via findVerb (it does not inherit __verb).
+	if v := findVerb(st, "осмотреться"); v == nil || v.ID != "look" {
+		t.Fatalf("findVerb(осмотреться) should resolve to the look verb, got %v", v)
+	}
+
+	// A word matching nobody's name or synonym resolves to nothing.
+	if v := ResolveVerb(st, "несуществующий"); v != nil {
+		t.Fatalf("ResolveVerb(несуществующий) = %v, want nil", v)
+	}
+}
+
+// TestResolveVerbSynForms exercises helper synonym objects and single-value
+// (non-array) `syn` fields on an inline game, independent of the stdlib's shape.
+func TestResolveVerbSynForms(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+__verb:
+
+# A verb whose syn is a single string (not an array).
+stop: __verb
+.name: стоп
+.syn: стой
+
+# A verb whose syn holds a single reference.
+goNorth: __verb
+.name: идти
+.syn: @northward
+northward:
+.name: на север
+
+# A verb whose syn is an array of references.
+gather: __verb
+.name: собрать
+.syn: [@collect, @grab]
+collect:
+.name: подобрать
+grab:
+.name: хватай
+
+__player:
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	cases := []struct {
+		word string
+		want string // verb id, or "" for nil
+	}{
+		{"стоп", "stop"}, {"стой", "stop"},
+		{"идти", "goNorth"}, {"на север", "goNorth"},
+		{"собрать", "gather"}, {"подобрать", "gather"}, {"хватай", "gather"},
+		{"неттакого", ""},
+	}
+	for _, c := range cases {
+		v := ResolveVerb(st, c.word)
+		got := ""
+		if v != nil {
+			got = v.ID
+		}
+		if got != c.want {
+			t.Errorf("ResolveVerb(%q) = %q, want %q", c.word, got, c.want)
+		}
 	}
 }
 
@@ -305,6 +478,58 @@ __player:
 	}
 	if res.Text != "ONSTART" {
 		t.Fatalf("Start text = %q, want only the onStart output (welcome/desc must not be auto-added)", res.Text)
+	}
+}
+
+// TestHooksRunOnInheritor checks that the lifecycle hooks resolve against the
+// author's inheritor of `__game` rather than the stdlib base: onStart and
+// beforeTurn called on `game` pick up `game`'s overrides, and a relative field
+// read (`.title`) inside a hook returns the inheritor's value.
+func TestHooksRunOnInheritor(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+__game:
+.title: "Баз"
+.onStart: => { "BASE" }
+.beforeTurn: verb => { "BASE BEFORE " + .title }
+
+game: __game
+.title: "Игра"
+.onStart: => { "СТАРТ " + .title }
+.beforeTurn: verb => { "ПРЕД " + .title }
+.turn: 0
+
+__player:
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	// onStart comes from the inheritor (not the base's "BASE"), and its relative
+	// .title resolves to the inheritor's value.
+	start := Start(st)
+	if start.Err != nil {
+		t.Fatalf("Start error: %v", start.Err)
+	}
+	if start.Text != "СТАРТ Игра" {
+		t.Fatalf("Start text = %q, want the inheritor's onStart output", start.Text)
+	}
+
+	// beforeTurn likewise runs on the inheritor and sees its .title.
+	bt := BeforeTurn(st, nil)
+	if bt.Err != nil {
+		t.Fatalf("BeforeTurn error: %v", bt.Err)
+	}
+	if bt.Text != "ПРЕД Игра" {
+		t.Fatalf("BeforeTurn text = %q, want the inheritor's override with .title resolved", bt.Text)
 	}
 }
 

@@ -1,11 +1,9 @@
-__game:
+game: __game
 .title: Тестовая игра
 .author: Gremour
 .extra: e-mail: gremour@mail.ru
-.onStart: => { intro.do(); look.do() }
 .beforeTurn: verb => { debug("Начало хода {.turn}") }
-.afterTurn: verb => { debug("Конец хода {.turn}"); if not verb.fast{ .turn++ } }
-.turn: 0
+.afterTurn: verb => { debug("Конец хода {.turn}"); super()}
 
 kitchen: room
 .title: "Кухня"

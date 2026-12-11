@@ -66,11 +66,19 @@ func registerAST() {
 // equivalent state, including the parsed code-layer ASTs.
 func Marshal(st *model.State) ([]byte, error) {
 	registerAST()
+	// Every declarative template field carries a Base pointer back to its
+	// declaring object, which would make the object graph cyclic (and
+	// ungob-able). We snapshot those pointers, nil them for the wire, and
+	// restore them afterwards so Marshal is a no-op on st.
+	bases := snapshotBases(st)
+	clearBases(st)
 	var buf bytes.Buffer
 	enc := gob.NewEncoder(&buf)
 	if err := enc.Encode(st); err != nil {
+		restoreBases(bases)
 		return nil, err
 	}
+	restoreBases(bases)
 	return buf.Bytes(), nil
 }
 
@@ -84,5 +92,101 @@ func Unmarshal(data []byte) (*model.State, error) {
 	if err := dec.Decode(st); err != nil {
 		return nil, err
 	}
+	// The decoded state has no Base pointers (they were dropped on the wire):
+	// restore each template's owner from the object that declares its field,
+	// exactly as the parser stamped them at load time.
+	for _, o := range st.Objects() {
+		for _, v := range o.Fields {
+			stampBase(v, o)
+		}
+	}
 	return st, nil
+}
+
+// baseRef records a template value and the owner its Base must point at, so the
+// cyclic Base back-reference can be dropped for gob and restored afterwards.
+type baseRef struct {
+	v    *model.Value
+	base *model.Object
+}
+
+// snapshotBases collects every KindTemplate value reachable from the state's
+// objects together with its current Base owner.
+func snapshotBases(st *model.State) []baseRef {
+	var out []baseRef
+	var rec func(v *model.Value)
+	rec = func(v *model.Value) {
+		switch v.Kind {
+		case model.KindTemplate:
+			out = append(out, baseRef{v: v, base: v.Base})
+		case model.KindArray:
+			for _, e := range v.Array {
+				rec(e)
+			}
+		case model.KindDict:
+			for _, e := range v.Dict {
+				rec(e)
+			}
+		}
+	}
+	for _, o := range st.Objects() {
+		for _, v := range o.Fields {
+			rec(v)
+		}
+	}
+	return out
+}
+
+// restoreBases re-attaches each recorded Base owner, undoing clearBases.
+func restoreBases(refs []baseRef) {
+	for _, r := range refs {
+		r.v.Base = r.base
+	}
+}
+
+// clearBases nils the Base owner on every KindTemplate value reachable from the
+// state's objects, breaking the cycle that would otherwise overflow gob.
+func clearBases(st *model.State) {
+	for _, o := range st.Objects() {
+		for _, v := range o.Fields {
+			clearValueBase(v)
+		}
+	}
+}
+
+func clearValueBase(v *model.Value) {
+	switch v.Kind {
+	case model.KindTemplate:
+		v.Base = nil
+	case model.KindArray:
+		for _, e := range v.Array {
+			clearValueBase(e)
+		}
+	case model.KindDict:
+		for _, e := range v.Dict {
+			clearValueBase(e)
+		}
+	}
+}
+
+// stampBase records the owning object on every KindTemplate reached through a
+// field value, so a template's bare `.` resolves against its owner even after
+// the value is copied (e.g. clone'd into a dict). It mirrors the parser's
+// stampBase and is used by Unmarshal to rebuild the Base pointers that were
+// dropped on the wire.
+func stampBase(v *model.Value, owner *model.Object) {
+	switch v.Kind {
+	case model.KindTemplate:
+		if v.Base == nil {
+			v.Base = owner
+		}
+	case model.KindArray:
+		for _, e := range v.Array {
+			stampBase(e, owner)
+		}
+	case model.KindDict:
+		for _, e := range v.Dict {
+			stampBase(e, owner)
+		}
+	}
 }

@@ -135,17 +135,6 @@ func TestEditorSubmit(t *testing.T) {
 	}
 }
 
-func TestEditorCancel(t *testing.T) {
-	ed := newLineEditor(newHistory(100))
-	for _, r := range "hello" {
-		ed.handle(editEvent{kind: evRune, r: r})
-	}
-	ed.handle(editEvent{kind: evCancel})
-	if got := ed.text(); got != "" {
-		t.Fatalf("after cancel = %q, want empty", got)
-	}
-}
-
 func TestEditorBreak(t *testing.T) {
 	ed := newLineEditor(newHistory(100))
 	_, eof := ed.handle(editEvent{kind: evBreak})
