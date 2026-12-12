@@ -37,6 +37,9 @@ func (rt *runtime) evalCall(n *model.Call, env *env) (*model.Value, error) {
 		if rt.base == nil {
 			return nil, rt.errorf(n.Pos, "no base object for method %q", fr.Name)
 		}
+		if handled, v, err := rt.refMethod(fr.Name, rt.base, args); handled {
+			return v, err
+		}
 		v, ok := rt.st.Lookup(rt.base, fr.Name)
 		if !ok {
 			return nil, rt.errorf(n.Pos, "object has no method %q", fr.Name)
@@ -90,6 +93,9 @@ func (rt *runtime) callMethod(n *model.Call, recv *model.Value, name string, arg
 		obj := rt.st.Get(recv.Ref)
 		if obj == nil {
 			return nil, rt.errorf(n.Pos, "unknown object %q", recv.Ref)
+		}
+		if handled, v, err := rt.refMethod(name, obj, args); handled {
+			return v, err
 		}
 		v, ok := rt.st.Lookup(obj, name)
 		if !ok {
@@ -317,6 +323,33 @@ func (rt *runtime) stringMethod(name string, s *model.Value, args []*model.Value
 	default:
 		return nil, &rtError{msg: "unknown string method " + strq(name)}
 	}
+}
+
+// refMethod dispatches built-in object methods (the object analogue of
+// arrayMethod/stringMethod). It returns handled=true when name is a reserved
+// object method; the method is dispatched before any field lookup, so a field of
+// the same name cannot shadow it (matching how array/string methods behave).
+func (rt *runtime) refMethod(name string, obj *model.Object, args []*model.Value) (handled bool, v *model.Value, err error) {
+	switch name {
+	case "inherits":
+		v, err := rt.builtinInherits(obj, args)
+		return true, v, err
+	default:
+		return false, nil, nil
+	}
+}
+
+// builtinInherits implements `obj.inherits(proto)`: true when obj (transitively)
+// inherits from the object proto, i.e. proto is an ancestor of obj.
+func (rt *runtime) builtinInherits(obj *model.Object, args []*model.Value) (*model.Value, error) {
+	if len(args) != 1 {
+		return nil, &rtError{msg: "inherits expects 1 argument (an object)"}
+	}
+	p := args[0]
+	if p.Kind != model.KindRef {
+		return nil, &rtError{msg: "inherits expects an object"}
+	}
+	return model.NewBool(rt.isDescendantOf(obj, p.Ref)), nil
 }
 
 func asIndex(v *model.Value) (int, error) {

@@ -971,6 +971,11 @@ lookAround:          # helper object, NOT a verb
   executor uses the same function (e.g. `find_by_ancestor(verb)`). It does **not**
   restrict results to visible/reachable objects; that filtering is applied
   separately against `__visible` / `__reachable` when needed.
+- For a **per-object** check, grife has the reserved object method
+  `obj.inherits(proto)`, returning `true`/`false` whether `obj`'s ancestor chain
+  includes `proto` (the reverse direction of `find_by_ancestor`, on a pair of
+  objects). Like array/string methods it is a built-in dispatch before field
+  lookup, so a field named `inherits` cannot shadow it.
 
 ### Visibility, reachability, and turn hooks
 
@@ -1092,7 +1097,7 @@ lookAround:          # helper object, NOT a verb
 | Topic | Decision |
 |-------|----------|
 | Types | static, inferred from value at declaration; `int` (`4`) and `float` (`4.0`) as separate Go-backed types; `bool` (`true`/`false`); `none` compatible with any type (type preserved); homogeneous arrays (rejected otherwise); string quotes optional in the declarative layer (YAML-like), mandatory in the code layer |
-| Type tools | `type_of(x)` returns element type (for arrays too); `is_array(x)`; `is_function(x)`; `want_array(x)` (array unchanged, single value -> one-element array, none -> none); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deep_equals(a,b)` for deep comparison; `find_by_ancestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
+| Type tools | `type_of(x)` returns element type (for arrays too); `is_array(x)`; `is_function(x)`; `want_array(x)` (array unchanged, single value -> one-element array, none -> none); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deep_equals(a,b)` for deep comparison; `find_by_ancestor(proto)` returns all objects inheriting from `proto`; `obj.inherits(proto)` (reserved object method) returns `true`/`false` whether `obj` inherits `proto` (Go fn exported to grife; no visibility filter) |
 | Logic | uniform truthiness (only `none` and `false` are falsy; any other value — `0`, `""`, arrays, objects, ... — is truthy), used in `if`, ternary `cond ? a : b`, `for cond`, and `and`/`or`/`not` (word forms only — no `&&`/`||`); comparisons `== != < > <= >=`; `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |

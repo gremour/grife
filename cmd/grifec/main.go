@@ -56,6 +56,15 @@ func main() {
 		fail("invalid game: %v", err)
 	}
 
+	// Compile-time hook: fill in derived data (case forms, etc.) before the
+	// state is frozen into the release binary.
+	if _, dbg, err := executor.OnCompile(st); err != nil {
+		for _, d := range dbg {
+			fmt.Fprintf(os.Stderr, "%s\n", d)
+		}
+		fail("on_compile: %v", err)
+	}
+
 	data, err := serializer.Marshal(st)
 	if err != nil {
 		fail("serialize: %v", err)

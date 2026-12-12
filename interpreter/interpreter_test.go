@@ -719,11 +719,62 @@ func TestEvalFindByAncestor(t *testing.T) {
 	}
 }
 
+// TestEvalInherits checks the reserved object method `obj.inherits(proto)`.
+func TestEvalInherits(t *testing.T) {
+	grife := `room:
+kitchen: room
+surface:
+table: surface
+`
+	cases := []struct{ snippet, want string }{
+		{`table.inherits(surface)`, "true"},  // direct parent
+		{`kitchen.inherits(room)`, "true"},   // inherited via one level
+		{`table.inherits(room)`, "false"},    // unrelated class
+		{`room.inherits(room)`, "false"},     // an object does not inherit itself
+	}
+	for _, c := range cases {
+		got, _, err := evalState(t, grife, "", c.snippet, true)
+		if err != nil {
+			t.Fatalf("eval %q: %v", c.snippet, err)
+		}
+		expect(t, got, c.want)
+	}
+}
+
 func TestEvalStringifyErrors(t *testing.T) {
 	// Mixed arithmetic is a runtime error (static check not applied here).
 	_, _, err := evalString(t, `4 / 5.0`)
 	if err == nil {
 		t.Fatal("expected error for mixed arithmetic at runtime")
+	}
+}
+
+// TestEvalGetAllObjects checks get_all_objects returns every object as a ref.
+func TestEvalGetAllObjects(t *testing.T) {
+	grife := "room:\nkitchen: room\nsurface:\ntable: surface\n"
+	got, _, err := evalState(t, grife, "", `get_all_objects()`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"room", "kitchen", "surface", "table"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("get_all_objects result = %q, want it to contain %q", got, want)
+		}
+	}
+}
+
+// TestEvalDeclineRuStub checks the current decline_ru stub returns its word
+// unchanged, so on_compile-style wiring already works before real morphology.
+func TestEvalDeclineRuStub(t *testing.T) {
+	grife := "room:\nkitchen: room\n.name: кухня\n"
+	for _, src := range []string{`decline_ru("кухня", "rod")`, `decline_ru(kitchen.name, "rod")`} {
+		got, _, err := evalState(t, grife, "", src, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "кухня" {
+			t.Fatalf("decline_ru(%q) = %q, want the stub declension \"кухня\"", src, got)
+		}
 	}
 }
 

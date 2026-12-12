@@ -345,14 +345,25 @@ The grife script chooses which case to render depending on the sentence.
   `decline_ru(word)` produces the case forms. It stays in Go because full Russian
   morphology is far too complex to reimplement in the mini language, and a
   hand-tuned Go function is the only sane way to get it right.
+- **Its signature is `decline_ru(word: string, case: code) -> string`.** `word`
+  is a **single string** — the whole nominative name (`.name` is always one
+  string, never an array; only the marker/synonym fields like `.names` are
+  arrays). `case` is one of the software case codes `rod`/`dat`/`vin`/`tv`/`pr`;
+  the nominative is `word` itself (there is no `.name_im`, §7.2), so declination
+  never re-derives the nominative. The result is the inflected form of the whole
+  word phrase, also a single string. *(Currently a stub: it returns `word`
+  unchanged; the real morphology is the next milestone.)*
 - **Everything around it (which forms to fill, `name_format` resolution) is stdlib
   grife.** This lets an author override the scheme or support another language on
   top of the same `render_name` mechanism.
 - A **post-parse pass** fills in the missing forms: after all objects are parsed,
-  a grife hook walks the objects and populates the missing `name_rod … name_pr`
-  (and `adj_*`) fields — only where the author did not define them explicitly —
-  and resolves/validates `name_format`. This keeps the authored file concise
-  while still letting the author override any specific form.
+  grifec runs the `__game.on_compile` hook, which walks the objects and populates
+  the missing `name_rod … name_pr` (and `adj_*`) fields — only where the author
+  did not define them explicitly — and resolves/validates `name_format`. Because
+  this runs before the state is serialized, the filled forms are baked into the
+  released game. This keeps the authored file concise while still letting the
+  author override any specific form. Each of `name_*`/`adj_*` is a single string,
+  like `name` itself.
 - The **executor** looks up an object mentioned by the user not only via `name`
   but also via the `name_*` forms, so the player can address an object in any
   case ("возьми ключа" from the genitive still resolves the key).
@@ -361,13 +372,14 @@ The grife script chooses which case to render depending on the sentence.
 
 ## 8. The designed verb/template model (roles)
 
-> **Status.** The model below is the **designed** long-term direction for the
-> executor's command parsing (per `architecture.md` §11.5, the morphology-driven
-> design is the goal, not yet implemented). The current executor implements the
-> minimal model of §6. This section records the design so the stdlib data shape
-> is settled before implementation. Nothing here is hard-coded in the engine: the
-> full description lives in the verb's data, and the executor stays a small,
-> generic interpreter of that data.
+> **Status.** The executor already interprets a verb's `.template`/roles: the
+> stdlib's verb data lives in grife and is parsed generically, with nothing
+> hard-coded in the engine. Still designed-but-not-implemented within the model
+> below are the parts marked as future: case-based disambiguation among multiple
+> bare roles (§8.6 pt. 4) and the case-driven correction phrasing at the end of
+> §8.6 (the current executor echoes a simpler, marker-based correction, see
+> §8.6). The full description lives in the verb's data, and the executor stays a
+> small, generic interpreter of that data.
 
 ### 8.1 Design axioms
 
@@ -479,15 +491,17 @@ Binding rules:
 ### 8.5 Optional roles
 
 `.optional` lists the roles (a single ref or array, via `asList`) that may be
-**omitted** by the player. Roles not listed are required; a missed required role
-is a diagnostic ("чего забить?").
+**omitted** by the player. Roles not listed are required. The executor does **not**
+hard-code a "required role missed" diagnostic: a missing role (required or
+optional) is materialized as a `none` argument and passed to `do`, so the verb
+itself phrases the "чего/куда" message (e.g. `go` answers "Нет такого
+направления.").
 
 Because `do` binds positionally, an omitted role **in the middle** must be
 materialized as an explicit `none` argument so later roles do not shift. The
 `evaluate` path already turns trailing missing parameters into `none`
 (see `architecture.md`); the executor fills the interior gaps to keep positional
-alignment. Inside the `do` body, a missing optional role reads as `none` and is
-falsy:
+alignment. Inside the `do` body, a missing role reads as `none` and is falsy:
 
 ```grife
 .do: what, into, with => {
@@ -516,11 +530,23 @@ specific verbs, prepositions or classes hard-coded:
    of the `do` call (the `do` parameter names are just author hints), filling
    missing optional roles with `none` (§8.5).
 
+**Forgotten-marker echo.** A marked role may be filled by a bare token that
+satisfies the role's `.of` class even when its marker is absent — the author
+"forgot" the preposition. In that case the executor reconstructs the command it
+understood and echoes it **in parentheses as the first printed line**, before the
+game's own output:
+`(идти на восток)` for input "идти восток". When every marker was written out
+explicitly ("идти на восток"), no echo is produced. Roles that resolve to no
+object at all, or to an object of the wrong class, are left unmatched and
+reported via the `unknown_noun` hook.
+
 Correction falls out of the data itself: a slot whose role has a marker but no
 matching input (e.g. a second bare argument that a marked `onto` role expects) is
 rephrased by the executor using the role's `.case` — the data knows "this slot
 wants a marker + a class", so "положить стакан стол" can be offered as
-"положить стакан **на** стол".
+"положить стакан **на** стол". *(This case-driven phrasing is the designed,
+richer form; the currently-implemented executor echoes the simpler
+marker-based correction described above.)*
 
 ### 8.7 Expressive examples
 

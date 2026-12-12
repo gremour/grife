@@ -98,16 +98,28 @@ func Step(st *model.State, line string) *Result {
 		return fallbackHook(st, "unknown_verb", words[0], fmt.Errorf("unknown verb: %s", words[0]))
 	}
 
-	// The remaining words are the command's subjects; each must name an object.
-	// They are bound left to right to the verb's `do` parameters. (The copulative
-	// conjunction "и" and grammatical cases are not handled yet.)
-	args := make([]*model.Value, 0, len(words)-1)
-	for _, w := range words[1:] {
-		obj := findObjectByName(st, w)
-		if obj == nil {
+	// Bind the words after the verb to the verb's roles (architecture-stdlib.md
+	// §8). A verb with a `.template` parses them against its roles; a bare verb
+	// (no `.template`) takes no positional arguments. Tokens that fit no role are
+	// treated as unknown subjects. When a marked role is filled by a bare token
+	// (the player forgot the preposition), the executor reconstructs the command
+	// it understood and echoes it in parentheses before the game's output.
+	var args []*model.Value
+	var correction []string
+	if roles, hasTemplate := verbTemplate(st, verb); !hasTemplate {
+		args = nil
+	} else if len(roles) == 0 {
+		// A template present but empty: nothing to bind. Trailing words are
+		// ignored rather than treated as subjects (they match no role).
+		args = nil
+	} else {
+		parsed := parseRoles(st, verb, words[0], words[1:])
+		if len(parsed.leftover) > 0 {
+			w := parsed.leftover[0]
 			return fallbackHook(st, "unknown_noun", w, fmt.Errorf("there's no %s here", w))
 		}
-		args = append(args, model.NewRef(obj.ID))
+		args = parsed.args
+		correction = parsed.corrected
 	}
 
 	do, ok := st.Lookup(verb, "do")
@@ -134,6 +146,11 @@ func Step(st *model.State, line string) *Result {
 	val, dbg, prt, exited, err := interpreter.EvaluateMethod(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false, "do")
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
+	}
+	// If the executor inferred a forgotten marker, surface the corrected command
+	// as the first printed line, before the game's own output.
+	if len(correction) > 0 {
+		prt = append(correction, prt...)
 	}
 	// The verb's code called the `exit` builtin: the game ends after this turn.
 	if exited {
@@ -228,6 +245,16 @@ func fallbackHook(st *model.State, field, word string, def error) *Result {
 	return &Result{Text: text, Debug: dbg}
 }
 
+// OnCompile runs the game's compile-time `__game.on_compile` hook, if any. It is
+// invoked by grifec after a successful parse so it can fill in derived data
+// (e.g. missing Russian case forms of object names via decline_ru). The hook may
+// mutate the state; because it runs before the state is serialized, those writes
+// persist into the released game. Like other hooks it is optional: a missing
+// root object or a missing `on_compile` field is a silent no-op.
+func OnCompile(st *model.State) (string, []string, error) {
+	return runHook(st, "on_compile")
+}
+
 // BeforeTurn runs the game's optional `__game.before_turn` hook, if any. It is
 // called by the player once before each real (non-blank) turn. The resolved
 // verb object (or nil when the command has no matching verb) is passed to the
@@ -282,6 +309,18 @@ func findVerb(st *model.State, word string) *model.Object {
 	return nil
 }
 
+// verbTemplate returns the verb's `.template` role ids (normalized via asRefs to
+// a flat list) and whether the verb declares a template at all. A verb with no
+// `.template`, or one explicitly set to `none`, has no roles and takes no
+// positional arguments.
+func verbTemplate(st *model.State, verb *model.Object) ([]string, bool) {
+	v, ok := st.Lookup(verb, "template")
+	if !ok || v.Kind == model.KindNone {
+		return nil, false
+	}
+	return asRefs(v), true
+}
+
 // verbMatches reports whether word names the verb o: its `name` field directly,
 // or one of its `syn` synonyms.
 func verbMatches(st *model.State, o *model.Object, word string) bool {
@@ -323,17 +362,6 @@ func synValueMatches(st *model.State, v *model.Value, word string) bool {
 		return ref != nil && objectNamed(st, ref, word)
 	}
 	return false
-}
-
-// findObjectByName returns the first object in the state whose `name` matches
-// word, or nil if none does.
-func findObjectByName(st *model.State, word string) *model.Object {
-	for _, o := range st.Objects() {
-		if objectNamed(st, o, word) {
-			return o
-		}
-	}
-	return nil
 }
 
 // objectNamed reports whether o's `name` field equals word.

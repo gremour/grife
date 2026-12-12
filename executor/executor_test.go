@@ -60,7 +60,10 @@ func TestStepSuccess(t *testing.T) {
 	if res.Exit {
 		t.Fatal("a normal command must not stop the loop")
 	}
-	want := "<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>"
+	// "идти восток" has no marker, but `go`'s role expects one («на»): the
+	// executor infers the forgotten preposition and echoes the corrected command
+	// as the first printed line, before the room's description.
+	want := "(идти на восток)\n<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>"
 	if res.Text != want {
 		t.Fatalf("Text = %q, want %q", res.Text, want)
 	}
@@ -113,9 +116,9 @@ func TestStepUnknownSubject(t *testing.T) {
 }
 
 // TestStepUnknownNounFallback checks a state with no __game hook still reports
-// a missing subject.
+// a missing subject: a verb with a role whose argument names no object.
 func TestStepUnknownNounFallback(t *testing.T) {
-	st := buildState(t, "__verb:\nfoo: __verb\n.name: фы\nroom:\n__player:\n.location: @room")
+	st := buildState(t, "__verb:\nfoo: __verb\n.name: фы\n.template: @what\nwhat:\n.do: what => { \"ок\" }\nroom:\n__player:\n.location: @room")
 	res := Step(st, "фы подвал")
 	if res.Err == nil {
 		t.Fatalf("expected an Err without a __game hook, got %+v", res)

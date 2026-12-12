@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gremour/grife/executor"
 	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
 )
@@ -162,4 +163,49 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// TestOnCompileFillsCaseForms checks that grifec's compile-time `on_compile`
+// hook runs and that its state mutations survive into the state that is later
+// serialized: an object missing its case forms gets them filled. (decline_ru is
+// still a stub here, so a filled form equals the nominative name.)
+func TestOnCompileFillsCaseForms(t *testing.T) {
+	src := `
+__game:
+.on_compile: => {
+    all: get_all_objects()
+    for obj in all {
+        if not obj.name or obj.inherits(__verb) { continue }
+        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }
+    }
+}
+game: __game
+__verb:
+room:
+kitchen: room
+.name: кухня
+__player:
+.location: @kitchen
+`
+	st := requireGameRootState(t, src)
+
+	kitchen := st.Get("kitchen")
+	if kitchen == nil {
+		t.Fatal("kitchen not parsed")
+	}
+	if _, ok := st.Lookup(kitchen, "name_rod"); ok {
+		t.Fatal("name_rod should be absent before on_compile runs")
+	}
+
+	if _, dbg, err := executor.OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v (debug: %v)", err, dbg)
+	}
+
+	v, ok := st.Lookup(kitchen, "name_rod")
+	if !ok {
+		t.Fatal("on_compile did not fill kitchen.name_rod")
+	}
+	if v.Kind != model.KindString || v.Str != "кухня" {
+		t.Fatalf("kitchen.name_rod = %+v, want the stub declension \"кухня\"", v)
+	}
 }

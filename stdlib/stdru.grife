@@ -12,6 +12,18 @@ __game:
 .author: Неизвестный автор
 .lang: unknown
 .tags: []
+.on_compile: => {
+    all: get_all_objects()
+    for obj in all {
+        if not obj.name or obj.inherits(__verb) { continue }
+        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }
+        if not obj.name_dat { obj.name_dat = decline_ru(obj.name, "dat") }
+        if not obj.name_vin { obj.name_vin = decline_ru(obj.name, "vin") }
+        if not obj.name_tv  { obj.name_tv  = decline_ru(obj.name, "tv") }
+        if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, "pr") }
+    }
+}
+
 .on_start: => { .intro; look.do() }
 .intro: {
     "<b>{.title}</b>\nАвтор: {.author}\n{ .extra? .extra+"\n": "" }"
@@ -35,7 +47,7 @@ room:
     if .w { exits.append("запад") }
     if .e { exits.append("восток") }
     if .nw { exits.append("северо-запад") }
-    if .ne { exits.append("север") }
+    if .ne { exits.append("северо-восток") }
     if .sw { exits.append("юго-запад") }
     if .se { exits.append("юго-восток") }
     base: "<b>{ .title }</b>\n{ .desc }"
@@ -172,5 +184,5 @@ move_player: target => {
         return target
     }
     __player.location = target
-    describe(target)
+    target.describe()
 }
