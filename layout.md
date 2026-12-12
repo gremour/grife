@@ -9,6 +9,10 @@ import. Interactive players (a terminal player, a future web player, ...) are
 separate executables that use the library. Each executable has its `main` under
 `cmd/`.
 
+> The engine's own architecture (language, parser, interpreter, executor,
+> serializer) is recorded in `architecture.md`; the standard library design
+> (base game objects, verbs/roles/clauses, cases) in `architecture-stdlib.md`.
+
 > **Terminology: `executor` vs `player`.** The **executor** is the library
 > component that analyses a **single** user command and returns its result (see
 > below). It is a stateless, per-command step and does **not** own the game loop.
