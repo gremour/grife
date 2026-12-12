@@ -81,13 +81,13 @@ func Example_features() {
 	//   .announce: <template>
 	//     "{\"Stock values: { .knives } knives, { .forks } forks.\"}"
 	//   .anyFirst: <template>
-	//     "{want_array(.prices)[0]}"
+	//     "{arr(.prices)[0]}"
 	//   .arithmetic: <template>
 	//     "{2 + 3 * 4}"
 	//   .arrKept: <template>
-	//     "{want_array(.prices)}"
+	//     "{arr(.prices)}"
 	//   .arrLen: <template>
-	//     "{len(want_array(.prices))}"
+	//     "{len(arr(.prices))}"
 	//   .asFloat: <template>
 	//     "{float(2)}"
 	//   .asText: <template>
@@ -115,7 +115,7 @@ func Example_features() {
 	//   .deepSame: <template>
 	//     "{deep_equals([1, 2], [1, 2])}"
 	//   .depositTotal: <template>
-	//     "{s: 0\n    for d in want_array(.deposit) {\n        s = s + d\n    }\n    s}                                                    # 0"
+	//     "{s: 0\n    for d in arr(.deposit) {\n        s = s + d\n    }\n    s}                                                    # 0"
 	//   .description: "It has many utensils."
 	//   .firstTag: <template>
 	//     "{.tags[0]}"
@@ -145,7 +145,7 @@ func Example_features() {
 	//   .paraRaw: "Line one.\n                    Line two.\n                    Line three."
 	//   .prices: [2, 4, 6, 8]
 	//   .probe1: <template>
-	//     "{want_array(none)}"
+	//     "{arr(none)}"
 	//   .probe2: <template>
 	//     "{.deposit == none}"
 	//   .probe3: <template>
@@ -160,15 +160,15 @@ func Example_features() {
 	//   .report: <template>
 	//     "There are {.knives + .forks} utensils."
 	//   .scalarIsArr: <template>
-	//     "{is_array(want_array(7))}"
+	//     "{is_array(arr(7))}"
 	//   .scalarLen: <template>
-	//     "{len(want_array(7))}"
+	//     "{len(arr(7))}"
 	//   .scalarWrapped: <template>
-	//     "{want_array(7)}"
+	//     "{arr(7)}"
 	//   .shadowDemo: <template>
 	//     "{len: \"abc\"\n    builtin.len(len)         # escape: the real built-in reads the local string -> 3}"
 	//   .singleWrapped: <template>
-	//     "{want_array(room)}"
+	//     "{arr(room)}"
 	//   .snapshot: <template>
 	//     "{clone(room)}"
 	//   .some: <template>
@@ -253,7 +253,7 @@ func Example_features() {
 	//   .action: cmd => "unimplemented"
 	//   .names: []
 	//
-	// function countOr: x => { len(want_array(x)) }
+	// function countOr: x => { len(arr(x)) }
 	//
 	// function describe: count => {
 	//     if count == 1 {

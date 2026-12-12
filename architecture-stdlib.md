@@ -148,8 +148,8 @@ back to a generic English error.
 
 Several fields in this document are "list-like": they may hold **a single value,
 an array, `none`, or be absent**. This uniformity is a core stdlib convention.
-The executor reads such fields through a normalizing helper — `asList` — that
-maps:
+The executor always reads such fields **as a list**, normalizing at the boundary
+(`listRefs`/`listStrings` in `executor/roles.go`):
 
 ```
 none  (field absent or explicitly `none`)  -> []        (empty list)
@@ -157,16 +157,18 @@ array                                       -> the array
 single value                                -> [the value]
 ```
 
-Wherever this document says a field "may be a single value or an array", it is
-consumed via `asList`. This keeps authorship loose (write `.syn: иди` or
-`.syn: [иди, пойти]`) while the executor always sees a list. Absent is expressed
-as `none` and is falsy, so `if not .optional` in grife detects it naturally.
+Wherever this document says a field "may be a single value or an array", that
+field is read as a list: a single value is wrapped in a one-element list, an
+array passes through, and absent/`none` becomes an empty list. This is how
+`.syn: иди` and `.syn: [иди, пойти]` both work while the executor always sees a
+list. Absent is expressed as `none` and is falsy, so `if not .optional` in grife
+detects it naturally.
 
 The list-like fields of the stdlib are `.syn`, `.template`, `.optional`,
-`.roles`, and `.names`.
+`.roles`, `.names`, and `.name_format`.
 
 All external-facing identifiers in the stdlib — object ids, field names, and the
-built-in names they use (`type_of`, `render_name`, `decline_ru`) — follow
+built-in names they use (`type_of`, `decline_ru`) — follow
 `snake_case` (see the naming convention in `architecture.md` §2). So the
 lifecycle-hook fields are written `on_start`, `before_turn`, `after_turn`,
 `unknown_verb`, `unknown_noun`, and the argument roles are `role_what`,
@@ -294,76 +296,138 @@ silverKey: item
 .name_pr: ключе
 ```
 
-### 7.3 Adjectives (`adj`, numbered slots)
+### 7.3 Words as objects; an item's `.name_format`
 
-Adjectives follow the same scheme. A noun may carry `adj` and its case forms
-`adj_rod … adj_pr` (`adj` is the nominative, no `adj_im`). Because the number of
-modifiers is not fixed, numbered slots are allowed: `adj1`, `adj1_rod …
-adj1_pr`, `adj2`, … Example with an adjective:
+A full name is an ordered list of **word tokens**. Each token is a separate grife
+object (typically of class `word`) holding its own `.name` (the single token) and
+the morphology it needs. An item declares its words in display order in
+**`.name_format`** — an array of object references, structurally the noun analogue
+of the verb's `.template` (deliberately named `.name_format`, not `.template`, so
+the two never collide). The **head noun is the item itself** and must appear in
+`.name_format` where it belongs (it is referenced by its own id).
+
+A `word` object carries:
+- `.name` — the token text. **Always a single token: no spaces.** (A token is the
+  smallest unit the command parser can match, so "чистого золота" cannot be one
+  word — it is two words `чистого`, `золота`.)
+- `.gender` — `"m"`/`"f"`/`"n"`, used to decline the word (§7.6).
+- `.fixed_case` — defaults to falsy (the word **declines**). When `true`, the word
+  is **non-declinable** and is rendered verbatim in every case; `on_compile`
+  leaves it alone.
+
+Examples:
 
 ```grife
-silverKey: item
-...
-.adj: серебрянный
-.adj_rod: серебрянного
-.adj_vin: серебрянный
-...
-.name_format: "adj name"
+silver: word
+.name: серебрянный
+.gender: m
+
+key: item
+.name: ключ
+.name_format: [@silver, @key]    # "серебрянный ключ"
 ```
 
-### 7.4 `name_format`: word order
+Fixed attributes are non-declinable words holding their final form:
 
-`name_format` declares the order of the words of the full name. It is a **plain
-space-separated string** of field names — `name adj adj1`. It is deliberately
-**not** `{...}`, so the template is not confused with a lazy snippet. Each token
-is the name of the corresponding field: `name` is the noun, `adj` the first
-adjective, `adj1` the second, and so on.
+```grife
+of_giant: word
+.name: великана
+.fixed_case: true                 # rendered verbatim: "ключа великана"
 
-- `".name_format: adj name"` renders "серебрянный ключ".
-- `".name_format: name adj1"` renders "ключ чистого золота".
+clean: word
+.name: чистого
+.fixed_case: true
 
-### 7.5 Rendering: `render_name(obj, format, case)`
+gold: word
+.name: золота
+.fixed_case: true
 
-`render_name` is the built-in that renders the full name. It takes the object, a
-`name_format` template, and the desired case code, and substitutes each field
-name in the template with that word's **case form** — for case `rod`, `name` →
-`name_rod`, `adj` → `adj_rod`, `adj1` → `adj1_rod`, and so on. So
-"Здесь нет серебрянного ключа" is produced directly as
-`render_name(silverKey, silverKey.name_format, "rod")`.
+richKey: item
+.name: ключ
+.name_format: [@clean, @gold, @richKey]  # "ключ чистого золота" (two fixed words)
+```
 
-A plain phrase can also be assembled manually:
+A bare noun needs no `.name_format`; when it is absent, the name is just the
+item's own `.name` (§7.5).
+
+### 7.4 (was the `name_format` string) — removed
+
+The first design declared word order via a plain-string `name_format` with a `!`
+marker. It is **removed**. Word order now falls out of the **`.name_format`
+array** of references (the object list), and declinable-vs-fixed is a per-word
+`.fixed_case` flag. There is no template string to parse.
+
+### 7.5 Rendering: `rn(obj, case)` reads ready forms
+
+`rn` renders the full name of an object in a given case. It is a **grife function
+in stdru** — *not* a Go built-in — so a non-Russian game can substitute a
+different inflector per language without touching the engine: the whole *scheme*
+(which fields, `.name_format` traversal, ordering) lives in grife, and `rn`
+delegates *nothing* to `decline_ru`. It reads only the case forms that already
+exist as `name_*` fields on each word.
+
+Signature `rn(obj, case)`. It:
+
+1. takes `words = arr(obj.name_format)`; if empty, treats the word list as
+   `[obj]` (just the item's own name);
+2. for each word slot, if `get(word, "fixed_case") == true`, or `case` is `im`,
+   uses the token `get(word, "name")` verbatim;
+3. otherwise reads the ready form `get(word, "name_" + case)` — which `on_compile`
+   pre-filled (or the author hand-wrote) — and uses it;
+4. joins the kept tokens with a single space.
+
+`rn` never declines a word itself. The `name_*` fields were filled by the
+`__game.on_compile` hook (§7.6), or written by hand to override an exception.
+
+Examples, case `rod`:
+
+- `rn(key, "rod")` → "ключа" (no `.name_format`)
+- `rn(silverKey, "rod")` → "серебрянного ключа"
+- `rn(richKey, "rod")` → "ключа чистого золота"
+- `rn(resnoyKey, "rod")` → "резного ключа великана"
+
+A plain phrase can still be assembled by hand when the sentence needs one fixed
+form — e.g. via the item's own `name_rod`:
 
 ```
-"Здесь нет {.adj_rod} {.name_rod}"
+"Здесь нет {.name_rod}"
 ```
 
 The grife script chooses which case to render depending on the sentence.
 
-### 7.6 Generation stays in the engine; the scheme stays in stdlib
+### 7.6 Generation stays in the engine; `on_compile` fills the fields
 
 - **Russian morphology generation is a single Go built-in in the engine**:
-  `decline_ru(word)` produces the case forms. It stays in Go because full Russian
-  morphology is far too complex to reimplement in the mini language, and a
-  hand-tuned Go function is the only sane way to get it right.
-- **Its signature is `decline_ru(word: string, case: code) -> string`.** `word`
-  is a **single string** — the whole nominative name (`.name` is always one
-  string, never an array; only the marker/synonym fields like `.names` are
-  arrays). `case` is one of the software case codes `rod`/`dat`/`vin`/`tv`/`pr`;
-  the nominative is `word` itself (there is no `.name_im`, §7.2), so declination
-  never re-derives the nominative. The result is the inflected form of the whole
-  word phrase, also a single string. *(Currently a stub: it returns `word`
-  unchanged; the real morphology is the next milestone.)*
-- **Everything around it (which forms to fill, `name_format` resolution) is stdlib
-  grife.** This lets an author override the scheme or support another language on
-  top of the same `render_name` mechanism.
+  `decline_ru`. It stays in Go because full Russian morphology is far too complex
+  to reimplement in the mini language, and a hand-tuned Go function is the only
+  sane way to get it right.
+- **Its signature is `decline_ru(word: string, case: code, gender: gender) ->
+  string`.** `word` is a **single token** (a `word` object's `.name`, or an item's
+  `.name`). `case` is one of the software case codes
+  `rod`/`dat`/`vin`/`tv`/`pr`; the nominative is `word` itself (there is no
+  `.name_im`, §7.2), so declination never re-derives the nominative. `gender` is
+  `"m"`/`"f"`/`"n"` (or `none` to guess) — the gender of the word, needed for
+  correct noun and gender-agreeing adjective declension; it comes from the
+  object's `.gender` field. The result is the inflected form, a single string.
+  *(Currently a stub: it returns `word` unchanged; the real morphology is the
+  next milestone.)*
+- **`decline_ru` is the only thing that generates forms, and it runs at compile
+  time.** `rn` (§7.5) and any manual script only *read* the ready `name_*` fields
+  — they never call `decline_ru`.
 - A **post-parse pass** fills in the missing forms: after all objects are parsed,
-  grifec runs the `__game.on_compile` hook, which walks the objects and populates
-  the missing `name_rod … name_pr` (and `adj_*`) fields — only where the author
-  did not define them explicitly — and resolves/validates `name_format`. Because
-  this runs before the state is serialized, the filled forms are baked into the
-  released game. This keeps the authored file concise while still letting the
-  author override any specific form. Each of `name_*`/`adj_*` is a single string,
-  like `name` itself.
+  grifec runs the `__game.on_compile` hook, which walks every declinable word
+  (items and `word` objects whose `fixed_case` is falsy) and populates the missing
+  `name_rod … name_pr` case fields — only where the author did not define them
+  explicitly — using `decline_ru(word, case, word.gender)`. `fixed_case: true`
+  words are skipped. Because this runs before the state is serialized, the filled
+  forms are baked into the released game. Because it fills *only* what is missing,
+  the author can hand-write any single form to override `decline_ru` on exceptions.
+  Each `name_*` is a single string, like `name` itself.
+- **The rendering function `rn(obj, case)` is grife in stdru** (§7.5), not a Go
+  built-in. It reads ready `name_*` fields; the *scheme* (`.name_format`
+  traversal, `.fixed_case` handling, ordering) is stdlib grife. This lets an
+  author override the scheme or support another language (typically by redefining
+  `rn` on the game root) on top of the same mechanism.
 - The **executor** looks up an object mentioned by the user not only via `name`
   but also via the `name_*` forms, so the player can address an object in any
   case ("возьми ключа" from the genitive still resolves the key).
@@ -406,9 +470,10 @@ fields are:
   argument. A **single string** or an **array of strings**; multi-word markers
   are natural array elements (`[с, помощью]`, `[при, помощи]`). **Absent or
   `none` means a bare argument** — no marker, the argument is the first
-  unmatched word (e.g. "молотком", "гвоздь"). Read via `asList`.
+  unmatched word (e.g. "молотком", "гвоздь") — read as a single string or an array
+  (§5).
 - `.case` — the case code that the argument's noun should be rendered in when
-  building a phrase (see §7). This is the field that drives `render_name`.
+  building a phrase (see §7). This is the field that drives `rn`.
 - `.of` — optional. The name (a bare string, **not** a reference) of a parent
   class an object must inherit for it to fit this role. Absent = any object
   fits. This is how "на" only takes a `surface`, "в" only a `container`.
@@ -429,7 +494,7 @@ into_surface:
 
 When a role can be expressed in several different ways (several markers /
 prepositions or frames), it is a **combined role** carrying `.roles` — a list of
-references (via `asList`) to other roles, each a **leaf** with its own
+references (a single ref or an array; §5) to other roles, each a **leaf** with its own
 `.names`/`.case`/`.of`. The combined role is still **one slot and one `do`
 parameter**; its `.roles` are merely the alternative ways the player may express
 that slot.
@@ -460,8 +525,8 @@ also enough for a narrower `into` role (see §8.7).
 
 ### 8.4 The verb template and `do` binding
 
-A verb lists its roles in `.template` — a single reference or an array (via
-`asList`). Each element is a role reference (leaf, like `what`, or combined,
+A verb lists its roles in `.template` — a single reference or an array (§5). Each
+element is a role reference (leaf, like `what`, or combined,
 like `into`):
 
 ```grife
@@ -490,7 +555,7 @@ Binding rules:
 
 ### 8.5 Optional roles
 
-`.optional` lists the roles (a single ref or array, via `asList`) that may be
+`.optional` lists the roles (a single ref or array; §5) that may be
 **omitted** by the player. Roles not listed are required. The executor does **not**
 hard-code a "required role missed" diagnostic: a missing role (required or
 optional) is materialized as a `none` argument and passed to `do`, so the verb
@@ -718,11 +783,11 @@ line.
 - **No game rules in the engine.** The executor interprets verb data; `surface`,
   `container`, preposition→role→class mappings, word order — all live in grife
   data.
-- **Cases only for generation.** `.case` drives `render_name` when building
+- **Cases only for generation.** `.case` drives `rn` when building
   phrases; parsing is driven by markers and classes. The single exception is bare
   role disambiguation (§8.5).
 - **Uniform list fields.** `.syn`, `.template`, `.optional`, `.roles`,
-  `.names` are normalized through `asList` (`none`/absent → empty, single →
+  `.names` are read as lists (§5: `none`/absent → empty, single →
   one-element, array → as-is). This is why "single or array" authorship is
   consistent everywhere.
 - **Absent = `none`.** An unspecified `.names` is a bare role; an omitted
