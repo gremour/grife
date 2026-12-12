@@ -687,17 +687,18 @@ func TestEvalTypeTools(t *testing.T) {
 		`bool(0)`:        "false",
 		`bool("")`:       "false",
 		`sum([1,2,3])`:   "6",
-		`want_array(5)`:   "[5]",
-		`want_array("x")`: "[x]",
-		`want_array([1])`: "[1]",
+		`arr(5)`:   "[5]",
+		`arr("x")`: "[x]",
+		`arr([1])`: "[1]",
 		// none passes through unchanged (an undeclared field stays detectable)
-		`want_array(none)`: "none",
+		`arr(none)`: "none",
 		// an array value is returned unchanged, so mutation through it is also fine
-		`len(want_array(7))`:       "1",
-		`want_array(7)[0]`:         "7",
-		`is_array(want_array(7))`:   "true",
-		`is_array(want_array([1]))`: "true",
-		`want_array(7) + [8]`:      "[7, 8]",
+		`len(arr(7))`:       "1",
+		`len(none)`:         "0",
+		`arr(7)[0]`:         "7",
+		`is_array(arr(7))`:   "true",
+		`is_array(arr([1]))`: "true",
+		`arr(7) + [8]`:      "[7, 8]",
 	} {
 		got, _, err := evalString(t, src)
 		if err != nil {

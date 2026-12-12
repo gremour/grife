@@ -44,8 +44,8 @@ The language is called **Grife** (after the `.grife` file extension).
 - `architecture-stdlib.md` — the recorded decisions for the **standard library**
   (`stdlib/`), the grife-defined game mechanics on top of the engine: the base
   objects (`__game`, `__verb`, `room`), the verb/command model (roles), and
-  grammatical morphology (cases: `name`/`name_*`, `adj_*`,
-  `name_format`, `render_name`, `decline_ru`). Complements `architecture.md`.
+  grammatical morphology (cases: `name`/`name_*`, `word`, `rn`,
+  `decline_ru`). Complements `architecture.md`.
 - `examples/basic.grife` — a basic example of the language syntax: declaring
   objects `room:` (root) and `kitchen: room`, dot-fields, auto-detection of types,
   a lazy snippet with the expression `{.knives + .forks}` inside a string.

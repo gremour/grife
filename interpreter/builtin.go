@@ -26,7 +26,7 @@ var builtinNames = map[string]bool{
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
 	"get_all_objects": true, "decline_ru": true,
-	"want_array": true, "exit": true,
+	"arr": true, "exit": true,
 }
 
 // IsBuiltin reports whether name is a built-in function.
@@ -66,11 +66,11 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 			return nil, rt.errorf(pos, "is_function expects 1 argument")
 		}
 		return model.NewBool(args[0].Kind == model.KindFunction), nil
-	case "want_array":
+	case "arr":
 		if len(args) != 1 {
-			return nil, rt.errorf(pos, "want_array expects 1 argument")
+			return nil, rt.errorf(pos, "arr expects 1 argument")
 		}
-		return rt.builtinWantArray(args[0])
+		return rt.builtinArr(args[0])
 	case "type_of":
 		if len(args) != 1 {
 			return nil, rt.errorf(pos, "type_of expects 1 argument")
@@ -161,7 +161,7 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 	}
 }
 
-func (rt *runtime) builtinWantArray(v *model.Value) (*model.Value, error) {
+func (rt *runtime) builtinArr(v *model.Value) (*model.Value, error) {
 	// An array stays an array; `none` passes through unchanged so an undeclared
 	// (optional) field stays detectable as no value.
 	if v.Kind == model.KindArray || v.Kind == model.KindNone {
@@ -175,6 +175,9 @@ func (rt *runtime) builtinLen(v *model.Value) (*model.Value, error) {
 	switch v.Kind {
 	case model.KindArray:
 		return model.NewInt(int64(len(v.Array))), nil
+	case model.KindNone:
+		// `len(none)` is 0: an undeclared optional collection is empty.
+		return model.NewInt(0), nil
 	case model.KindString:
 		return model.NewInt(int64(len([]rune(v.Str)))), nil
 	case model.KindDict:

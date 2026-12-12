@@ -267,41 +267,40 @@ kitchen.truncated: { int(3.14) }          # 3
 kitchen.asFloat: { float(2) }             # 2.0
 kitchen.asText: { str(5) }                # "5"
 kitchen.deepSame: { deep_equals([1, 2], [1, 2]) }   # true (deep, not reference)
-kitchen.singleWrapped: { want_array(room) }         # [room] — one-element array
-kitchen.scalarWrapped: { want_array(7) }            # [7]
-kitchen.scalarIsArr: { is_array(want_array(7)) }     # true: a scalar is wrapped
-kitchen.scalarLen: { len(want_array(7)) }           # 1
-kitchen.arrKept: { want_array(.prices) }            # [2, 4, 6, 8] — unchanged
-kitchen.arrLen: { len(want_array(.prices)) }        # 4
+kitchen.singleWrapped: { arr(room) }         # [room] — one-element array
+kitchen.scalarWrapped: { arr(7) }            # [7]
+kitchen.scalarIsArr: { is_array(arr(7)) }     # true: a scalar is wrapped
+kitchen.scalarLen: { len(arr(7)) }           # 1
+kitchen.arrKept: { arr(.prices) }            # [2, 4, 6, 8] — unchanged
+kitchen.arrLen: { len(arr(.prices)) }        # 4
 
-# 'want_array' is how an author reads a field that may hold a single value OR an
+# 'arr' is how an author reads a field that may hold a single value OR an
 # array, treating the single value uniformly as a one-element collection:
-#   want_array(x)  ->  x if x is already an array, else [x].
+#   arr(x)  ->  x if x is already an array, else [x].
 # It is an explicit call, so this works without any hidden coercion on `for`
-# (a loop over want_array(.syn) iterates one element; want_array leaves the
+# (a loop over arr(.syn) iterates one element; arr leaves the
 # write-side strictness untouched).
-kitchen.anyFirst: { want_array(.prices)[0] }        # 2 (element access works for
+kitchen.anyFirst: { arr(.prices)[0] }        # 2 (element access works for
                                                     # both single value and array)
 
 # Such a helper is a plain `=>` function, so its argument type is not static:
 # the same parameter accepts a scalar in one call and an array in another.
-countOr: x => { len(want_array(x)) }
+countOr: x => { len(arr(x)) }
 kitchen.countScalar: { countOr(7) }                # 1 (7 is wrapped)
 kitchen.countArray: { countOr(.prices) }           # 4
 
-# `want_array(none)` returns `none` unchanged, and `none` is falsy, so undeclared
+# `arr(none)` returns `none` unchanged, and `none` is falsy, so undeclared
 # optional fields are safe to probe and to iterate without special-casing:
-# want_array keeps them detectable (`== none`), if/ternary read them as false,
-# and `for x in none` runs zero times. (len(want_array(x)) on an undeclared field
-# is still an error — `len` needs a real collection; use `for x in` instead.)
+# arr keeps them detectable (`== none`), if/ternary read them as false,
+# `for x in none` runs zero times, and `len(none)` is 0.
 kitchen.undeclared: none                             # a field that "is not set"
-kitchen.probe1: { want_array(none) }                  # none (not "[none]")
+kitchen.probe1: { arr(none) }                  # none (not "[none]")
 kitchen.probe2: { .deposit == none }                 # true — deposit is undeclared
 kitchen.probe3: { if .deposit { "set" } else { "missing" } }  # "missing"
 kitchen.probe4: { .deposit == none ? "none" : "set" }         # "none"
 kitchen.depositTotal: {
     s: 0
-    for d in want_array(.deposit) {                   # .deposit is none -> 0 loops
+    for d in arr(.deposit) {                   # .deposit is none -> 0 loops
         s = s + d
     }
     s
