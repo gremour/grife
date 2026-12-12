@@ -1,0 +1,280 @@
+package executor
+
+import (
+	"strings"
+
+	"github.com/gremour/grife/model"
+)
+
+// This file implements the executor's verb/template (role) parser described in
+// architecture-stdlib.md §8. A verb's `.template` lists its roles; the executor
+// parses the tokens after the verb against those roles (markers, `.of` class
+// constraints) and lays the found arguments out in `.template` order for the
+// positional `do` call, filling missing roles with `none`.
+//
+// Marked roles ("на" in `role_go_where`) may also be filled by a bare token
+// that satisfies the role's `.of` class — the author "forgot" the preposition.
+// In that case the executor reconstructs the command it understood and echoes
+// it in parentheses as the first printed line, before the game's own output,
+// e.g. `(идти на восток)` for input "идти восток".
+
+// roleResult is the outcome of parsing a verb's arguments against its roles.
+type roleResult struct {
+	// args holds one value per `.template` role, in template order. Missing
+	// roles are materialized as an explicit `none` (architecture-stdlib.md §8.5)
+	// so positional binding to `do` stays aligned.
+	args []*model.Value
+	// corrected is the echo line(s) of the reconstructed command, e.g.
+	// `["(идти на восток)"]`. It is non-empty only when a marked role was filled
+	// by a bare token (an inferred/forgotten marker).
+	corrected []string
+	// leftover holds the input tokens that matched no role and no `.of` class.
+	// Step routes these to the `unknown_noun` hook.
+	leftover []string
+}
+
+// parseRoles parses input (the tokens after the verb) against the verb's
+// `.template`. verbWord is the verb token as typed by the player, used only when
+// echoing the corrected command.
+func parseRoles(st *model.State, verb *model.Object, verbWord string, input []string) roleResult {
+	roles := listRefs(st, verb, "template")
+	m := &roleTokenizer{st: st, tokens: input, used: make([]bool, len(input))}
+
+	fills := make([]slotFill, len(roles))
+	for i, roleID := range roles {
+		fills[i] = m.fillRole(roleID)
+	}
+
+	args := make([]*model.Value, len(roles))
+	parts := make([]string, 0, len(roles))
+	anyInferred := false
+	for i, f := range fills {
+		if !f.filled {
+			args[i] = model.NewValueNone()
+			continue
+		}
+		args[i] = model.NewRef(f.objID)
+		if f.inferredMarker {
+			anyInferred = true
+			parts = append(parts, f.marker, f.tokenWord)
+		} else {
+			parts = append(parts, f.tokenWord)
+		}
+	}
+
+	var leftover []string
+	for i := range input {
+		if !m.used[i] {
+			leftover = append(leftover, input[i])
+		}
+	}
+
+	res := roleResult{args: args, leftover: leftover}
+	if anyInferred {
+		words := make([]string, 0, 1+len(parts))
+		words = append(words, verbWord)
+		words = append(words, parts...)
+		res.corrected = []string{"(" + strings.Join(words, " ") + ")"}
+	}
+	return res
+}
+
+// slotFill is the binding for a single `.template` role.
+type slotFill struct {
+	filled         bool
+	objID          string // resolved object, when filled
+	tokenWord      string // the object word the player typed
+	inferredMarker bool   // a marked role was filled without its marker
+	marker         string // the inferred marker (only when inferredMarker)
+}
+
+// roleTokenizer walks the input tokens, tracking which have been consumed by a
+// role.
+type roleTokenizer struct {
+	st     *model.State
+	tokens []string
+	used   []bool
+}
+
+// fillRole tries to match one `.template` role (a leaf or a combined role) to
+// the remaining tokens. A marked leaf prefers an explicit marker; if the marker
+// is absent, a bare token that satisfies the leaf's `.of` class fills it (and
+// the marker is inferred). A bare leaf (no marker) simply takes the first
+// remaining object token.
+func (m *roleTokenizer) fillRole(roleID string) slotFill {
+	for _, leafID := range m.leafRoles(roleID) {
+		leaf := m.st.Get(leafID)
+		if leaf == nil {
+			continue
+		}
+		names := listStrings(m.st, leaf, "names")
+		of := ""
+		if v, ok := m.st.Lookup(leaf, "of"); ok && v.Kind == model.KindString {
+			of = v.Str
+		}
+
+		if len(names) > 0 {
+			// Prefer an explicit marker sequence in the input.
+			if pos := m.findMarker(names); pos >= 0 {
+				objIdx := pos + len(names)
+				if objIdx < len(m.tokens) && !m.used[objIdx] {
+					word := m.tokens[objIdx]
+					if obj := m.resolveObject(word); obj != nil && classFits(m.st, obj, of) {
+						m.consume(pos, objIdx)
+						return slotFill{filled: true, objID: obj.ID, tokenWord: word}
+					}
+				}
+			}
+		}
+
+		// Fallback: fill with a bare token that fits `.of`. For a marked role
+		// this means the marker was forgotten, so we record it for the echo.
+		if obj, idx := m.nextFitting(of); obj != nil {
+			m.consume(idx, idx)
+			inf := len(names) > 0
+			marker := ""
+			if inf {
+				marker = strings.Join(names, " ")
+			}
+			return slotFill{filled: true, objID: obj.ID, tokenWord: m.tokens[idx], inferredMarker: inf, marker: marker}
+		}
+	}
+	return slotFill{}
+}
+
+// leafRoles expands a role into its leaf roles: a leaf (no `.roles`) is itself;
+// a combined role (with `.roles`) is recursively expanded into its leaves.
+func (m *roleTokenizer) leafRoles(roleID string) []string {
+	role := m.st.Get(roleID)
+	if role == nil {
+		return nil
+	}
+	if refs := listRefs(m.st, role, "roles"); len(refs) > 0 {
+		var out []string
+		for _, leaf := range refs {
+			out = append(out, m.leafRoles(leaf)...)
+		}
+		return out
+	}
+	return []string{roleID}
+}
+
+// findMarker returns the index at which an unused marker sequence begins, or -1
+// if none is available.
+func (m *roleTokenizer) findMarker(marker []string) int {
+	if len(marker) == 0 {
+		return -1
+	}
+outer:
+	for i := 0; i+len(marker) <= len(m.tokens); i++ {
+		for k := 0; k < len(marker); k++ {
+			if m.used[i+k] || m.tokens[i+k] != marker[k] {
+				continue outer
+			}
+		}
+		return i
+	}
+	return -1
+}
+
+// nextFitting returns the first unused token that resolves to an object of the
+// given class (`of`, or any object when empty) and its index, or nil/-1.
+func (m *roleTokenizer) nextFitting(of string) (*model.Object, int) {
+	for i, t := range m.tokens {
+		if m.used[i] {
+			continue
+		}
+		obj := m.resolveObject(t)
+		if obj == nil {
+			continue
+		}
+		if classFits(m.st, obj, of) {
+			return obj, i
+		}
+	}
+	return nil, -1
+}
+
+// resolveObject returns the object whose `name` or one of whose `syn` synonyms
+// matches word, or nil.
+func (m *roleTokenizer) resolveObject(word string) *model.Object {
+	for _, o := range m.st.Objects() {
+		if objectNamed(m.st, o, word) {
+			return o
+		}
+	}
+	for _, o := range m.st.Objects() {
+		if synMatches(m.st, o, word) {
+			return o
+		}
+	}
+	return nil
+}
+
+// consume marks the token range [a, b] as used.
+func (m *roleTokenizer) consume(a, b int) {
+	for i := a; i <= b; i++ {
+		m.used[i] = true
+	}
+}
+
+// classFits reports whether obj inherits classOf (empty means any class fits).
+func classFits(st *model.State, obj *model.Object, classOf string) bool {
+	return classOf == "" || isDescendant(st, obj, classOf)
+}
+
+// listRefs normalizes a "single reference or array of references" field into a
+// list of object ids (architecture-stdlib.md §5's uniform list convention).
+func listRefs(st *model.State, o *model.Object, field string) []string {
+	v, ok := st.Lookup(o, field)
+	if !ok {
+		return nil
+	}
+	return asRefs(v)
+}
+
+// listStrings normalizes a "single string or array of strings" field into a
+// list.
+func listStrings(st *model.State, o *model.Object, field string) []string {
+	v, ok := st.Lookup(o, field)
+	if !ok {
+		return nil
+	}
+	return asStrings(v)
+}
+
+// asRefs maps a value to a list of referenced object ids.
+func asRefs(v *model.Value) []string {
+	switch v.Kind {
+	case model.KindRef:
+		return []string{v.Ref}
+	case model.KindArray:
+		var out []string
+		for _, e := range v.Array {
+			if e.Kind == model.KindRef {
+				out = append(out, e.Ref)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// asStrings maps a value to a list of strings.
+func asStrings(v *model.Value) []string {
+	switch v.Kind {
+	case model.KindString:
+		return []string{v.Str}
+	case model.KindArray:
+		var out []string
+		for _, e := range v.Array {
+			if e.Kind == model.KindString {
+				out = append(out, e.Str)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}

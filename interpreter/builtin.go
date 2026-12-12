@@ -25,6 +25,7 @@ var builtinNames = map[string]bool{
 	"is_array": true, "is_function": true, "type_of": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
+	"get_all_objects": true, "decline_ru": true,
 	"want_array": true, "exit": true,
 }
 
@@ -148,6 +149,13 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 			return nil, rt.errorf(pos, "find_by_ancestor expects 1 argument")
 		}
 		return rt.builtinFindByAncestor(pos, args[0])
+	case "get_all_objects":
+		if len(args) != 0 {
+			return nil, rt.errorf(pos, "get_all_objects expects 0 arguments")
+		}
+		return rt.builtinGetAllObjects()
+	case "decline_ru":
+		return rt.builtinDeclineRu(pos, args)
 	default:
 		return nil, rt.errorf(pos, "unknown built-in %q", name)
 	}
@@ -428,6 +436,7 @@ func (rt *runtime) builtinFindByAncestor(pos model.Pos, proto *model.Value) (*mo
 	return model.NewArray(elems, model.KindString), nil
 }
 
+// isDescendantOf reports whether o (transitively) inherits from protoID.
 func (rt *runtime) isDescendantOf(o *model.Object, protoID string) bool {
 	for _, p := range o.Parents {
 		if p == protoID || (rt.st.Get(p) != nil && rt.isDescendantOf(rt.st.Get(p), protoID)) {
@@ -435,6 +444,33 @@ func (rt *runtime) isDescendantOf(o *model.Object, protoID string) bool {
 		}
 	}
 	return false
+}
+
+// builtinGetAllObjects returns an array of references to every object in the
+// state, in insertion order. It is the "everything" mirror of
+// find_by_ancestor(proto): the caller (e.g. the `on_compile` hook) filters for
+// what it needs. Service objects (`__game`, `__verb`, `__player`, ...) are
+// included; hooks typically skip them by requiring a `.name`.
+func (rt *runtime) builtinGetAllObjects() (*model.Value, error) {
+	objs := rt.st.Objects()
+	elems := make([]*model.Value, 0, len(objs))
+	for _, o := range objs {
+		elems = append(elems, model.NewRef(o.ID))
+	}
+	return model.NewArray(elems, model.KindRef), nil
+}
+
+// builtinDeclineRu produces one grammatical-case form of a Russian name. Full
+// Russian morphology is not implemented yet; the stub returns its first
+// argument unchanged so callers (the `on_compile` hook) can be wired up and
+// exercised now, with the real declension added later. Expected signature is
+// decline_ru(word, case) where `word` is a string (or the array-of-strings form
+// used for names) and `case` is one of "rod", "dat", "vin", "tv", "pr".
+func (rt *runtime) builtinDeclineRu(pos model.Pos, args []*model.Value) (*model.Value, error) {
+	if len(args) < 1 || len(args) > 2 {
+		return nil, rt.errorf(pos, "decline_ru expects 2 arguments (word, case)")
+	}
+	return args[0], nil
 }
 
 // deep_equals compares values structurally (recursively), unlike `==` which is

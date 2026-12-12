@@ -4,8 +4,6 @@ game: __game
 .lang: ru
 .tags: example
 .extra: e-mail: gremour@mail.ru
-.before_turn: verb => { debug("Начало хода {.turn}") }
-.after_turn: verb => { debug("Конец хода {.turn}"); super()}
 
 kitchen: room
 .title: "Кухня"
