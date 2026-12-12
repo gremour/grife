@@ -9,69 +9,87 @@
 # Остальные поля переопределяйте по необходимости.
 __game:
 .title: Неизвестная игра
-.author: неизвестный автор
-.onStart: => { .intro; look.do() }
+.author: Неизвестный автор
+.lang: unknown
+.tags: []
+.on_start: => { .intro; look.do() }
 .intro: {
     "<b>{.title}</b>\nАвтор: {.author}\n{ .extra? .extra+"\n": "" }"
     'Если нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
 }
-.beforeTurn: verb => { }
-.afterTurn: verb => { if not verb.fast{ .turn++ } }
+.before_turn: verb => { }
+.after_turn: verb => { if not verb.fast{ .turn++ } }
 .turn: 0
-.unknownVerb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
-.unknownNoun: name => { "Не вижу здесь { name }." }
+.unknown_verb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
+.unknown_noun: name => { "Не вижу здесь { name }." }
 
 
 # Родительский объект для всех комнат.
 room:
 .title: "<комната>"
 .desc: "<нет описания>"
+.describe: => {
+    exits: []
+    if .n { exits.append("север") }
+    if .s { exits.append("юг") }
+    if .w { exits.append("запад") }
+    if .e { exits.append("восток") }
+    if .nw { exits.append("северо-запад") }
+    if .ne { exits.append("север") }
+    if .sw { exits.append("юго-запад") }
+    if .se { exits.append("юго-восток") }
+    base: "<b>{ .title }</b>\n{ .desc }"
+    if len(exits) == 0 { "{base}\n<i>Выходов нет</i>" }
+    else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }
+}
 
 # Части света.
 
-north: __verb
+world_dir:
+
+north: __verb, world_dir
 .name: север
 .syn: с
 .do: => { go.do(.) }
 .field: n
 
-south: __verb
+south: __verb, world_dir
 .name: юг
 .syn: ю
 .do: => { go.do(.) }
 .field: s
 
-west: __verb
+west: __verb, world_dir
 .name: запад
 .syn: з
 .do: => { go.do(.) }
 .field: w
 
-east: __verb
+east: __verb, world_dir
 .name: восток
 .syn: в
 .do: => { go.do(.) }
 .field: e
 
-northwest: __verb
+northwest: __verb, world_dir
 .name: северозапад
 .syn: [сз, северо-запад]
 .do: => { go.do(.) }
 .field: nw
 
-northeast: __verb
+northeast: __verb, world_dir
 .name: северовосток
 .syn: [св, северо-восток]
 .do: => { go.do(.) }
 .field: ne
 
-southwest: __verb
+southwest: __verb, world_dir
 .name: югозапад
 .syn: [юз, юго-запад]
 .do: => { go.do(.) }
 .field: sw
 
-southeast: __verb
+southeast: __verb, world_dir
 .name: юговосток
 .syn: [юв, юго-восток]
 .do: => { go.do(.) }
@@ -119,20 +137,27 @@ look: __verb
 .do: what => { 
     if not what { look_around.do() }
     else if what.describe { what.describe() }
-    else "Это ничем не примечательно"
+    else { "Это ничем не примечательно." }
 }
 .fast: true
 
 # Осмотреться: отображает описание локации
 look_around: __verb
 .name: осмотреться
-.do: => { if not __player.location { "Твоё местоположение неизвестно" }; describe(__player.location)}
+.do: => { if not __player.location { "Твоё местоположение неизвестно" }; __player.location.describe() }
 .fast: true
+
+
+role_go_where:
+.case: vin
+.names: на
+.of: world_dir
 
 # Глагол перемещения.
 go: __verb
 .name: идти
 .syn: [иди, пойти]
+.template: @role_go_where
 .do: dir => {
     if not dir.field { return "Нет такого направления." }
     curLoc: __player.location
@@ -143,20 +168,9 @@ go: __verb
 }
 
 move_player: target => {
-    if typeOf(target) == "string" {
+    if type_of(target) == "string" {
         return target
     }
     __player.location = target
     describe(target)
-}
-
-describe: what => {
-    exits: []
-    if what.n { exits.append("север") }
-    if what.s { exits.append("юг") }
-    if what.w { exits.append("запад") }
-    if what.e { exits.append("восток") }
-    base: "<b>{ what.title }</b>\n{ what.desc }"
-    if len(exits) == 0 { "{base}\n<i>Выходов нет</i>" }
-    else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }
 }

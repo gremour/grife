@@ -48,7 +48,7 @@ type Result struct {
 	Debug []string // debug() output collected from the executed grife code.
 	Err   error    // a command-level error to print: a verb with no working `do`,
 	// a runtime error, or an unknown verb/subject that the game's
-	// unknownVerb/unknownNoun hooks did not answer. When Err is non-nil, Text
+	// unknown_verb/unknown_noun hooks did not answer. When Err is non-nil, Text
 	// is empty.
 	// Exit is set when the executed verb's code called the `exit` builtin: the
 	// player should end the game after this turn.
@@ -56,18 +56,18 @@ type Result struct {
 }
 
 // Start reports what a game should show when it begins: the value of the
-// game's `__game.onStart` hook. The hook is written in grife and is the single
+// game's `__game.on_start` hook. The hook is written in grife and is the single
 // point through which a game composes its startup output — e.g. it calls
 // `__intro.do()` for the welcome (the resulting string is printed automatically)
 // and returns `__look.do()` for the starting location's description. The executor hard-codes no `__intro`/`__look`
 // startup verbs, so a game is free to welcome the player however it likes. A
-// missing `__game` object or `onStart` field is a silent no-op. It is called by
+// missing `__game` object or `on_start` field is a silent no-op. It is called by
 // the player once, before the command loop.
 func Start(st *model.State) *Result {
 	if err := Validate(st); err != nil {
 		return &Result{Err: err}
 	}
-	text, dbg, err := runHook(st, "onStart")
+	text, dbg, err := runHook(st, "on_start")
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
@@ -75,9 +75,9 @@ func Start(st *model.State) *Result {
 }
 
 // Step parses and executes one command line against st. It resolves the verb
-// (calling the `__game.unknownVerb` hook when none matches, so a game phrases
+// (calling the `__game.unknown_verb` hook when none matches, so a game phrases
 // its own message), resolves each subject object by name (calling
-// `__game.unknownNoun` when one is missing), then calls the verb's `do` function
+// `__game.unknown_noun` when one is missing), then calls the verb's `do` function
 // with those objects and renders its result. The two hooks fall back to the
 // executor's default errors when a game has no `__game`/hook.
 //
@@ -95,7 +95,7 @@ func Step(st *model.State, line string) *Result {
 
 	verb := findVerb(st, words[0])
 	if verb == nil {
-		return fallbackHook(st, "unknownVerb", words[0], fmt.Errorf("unknown verb: %s", words[0]))
+		return fallbackHook(st, "unknown_verb", words[0], fmt.Errorf("unknown verb: %s", words[0]))
 	}
 
 	// The remaining words are the command's subjects; each must name an object.
@@ -105,7 +105,7 @@ func Step(st *model.State, line string) *Result {
 	for _, w := range words[1:] {
 		obj := findObjectByName(st, w)
 		if obj == nil {
-			return fallbackHook(st, "unknownNoun", w, fmt.Errorf("there's no %s here", w))
+			return fallbackHook(st, "unknown_noun", w, fmt.Errorf("there's no %s here", w))
 		}
 		args = append(args, model.NewRef(obj.ID))
 	}
@@ -193,7 +193,7 @@ func prependText(text string, prt []string) string {
 }
 
 // runHook evaluates the optional lifecycle hook `field` on the game's root
-// object (e.g. onStart, beforeTurn, afterTurn). The root is the author's
+// object (e.g. on_start, before_turn, after_turn). The root is the author's
 // inheritor of the stdlib `__game` (see GameObject), so overrides take effect
 // and relative field reads such as `.title` resolve against it. Hooks are
 // optional: a missing root object or a missing field is a silent no-op (empty
@@ -211,8 +211,8 @@ func runHook(st *model.State, field string, args ...*model.Value) (string, []str
 	return evalField(st, game, field, v, args)
 }
 
-// fallbackHook runs an optional `__game` fallback hook (unknownVerb for an
-// unresolved verb, unknownNoun for an unresolved subject) with the unresolved
+// fallbackHook runs an optional `__game` fallback hook (unknown_verb for an
+// unresolved verb, unknown_noun for an unresolved subject) with the unresolved
 // word bound to the hook's parameter, so a game phrases its own "I don't
 // understand" message instead of the executor's. When the hook is missing on
 // the game's root (raw states, older games) or yields no text, def is returned
@@ -228,24 +228,24 @@ func fallbackHook(st *model.State, field, word string, def error) *Result {
 	return &Result{Text: text, Debug: dbg}
 }
 
-// BeforeTurn runs the game's optional `__game.beforeTurn` hook, if any. It is
+// BeforeTurn runs the game's optional `__game.before_turn` hook, if any. It is
 // called by the player once before each real (non-blank) turn. The resolved
 // verb object (or nil when the command has no matching verb) is passed to the
 // hook as its `verb` parameter.
 func BeforeTurn(st *model.State, verb *model.Object) *Result {
-	text, dbg, err := runHook(st, "beforeTurn", verbArg(verb))
+	text, dbg, err := runHook(st, "before_turn", verbArg(verb))
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
 	return &Result{Text: text, Debug: dbg}
 }
 
-// AfterTurn runs the game's optional `__game.afterTurn` hook, if any. It is
+// AfterTurn runs the game's optional `__game.after_turn` hook, if any. It is
 // called by the player after each real (non-blank) turn. The resolved verb
 // object (or nil when the command has no matching verb) is passed to the hook
 // as its `verb` parameter.
 func AfterTurn(st *model.State, verb *model.Object) *Result {
-	text, dbg, err := runHook(st, "afterTurn", verbArg(verb))
+	text, dbg, err := runHook(st, "after_turn", verbArg(verb))
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}

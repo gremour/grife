@@ -597,7 +597,7 @@ s.desc`, false)
 }
 
 func TestEvalDeepEquals(t *testing.T) {
-	got, _, err := evalString(t, `deepEquals([1,2], [1,2])`)
+	got, _, err := evalString(t, `deep_equals([1,2], [1,2])`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,23 +648,23 @@ func TestEvalCallLiteralField(t *testing.T) {
 func TestEvalIsFunction(t *testing.T) {
 	grife := "obj:\n.f: x => x\n.t: \"text\"\n"
 	// A `=>` field is a function; a literal field is not; missing is not.
-	got, _, err := evalState(t, grife, "obj", `isFunction(obj.f)`, true)
+	got, _, err := evalState(t, grife, "obj", `is_function(obj.f)`, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(t, got, "true")
-	got, _, err = evalState(t, grife, "obj", `isFunction(obj.t)`, true)
+	got, _, err = evalState(t, grife, "obj", `is_function(obj.t)`, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(t, got, "false")
-	got, _, err = evalState(t, grife, "obj", `isFunction(obj.missing)`, true)
+	got, _, err = evalState(t, grife, "obj", `is_function(obj.missing)`, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(t, got, "false")
-	// isArray composes with isFunction: a string stays a non-function.
-	got, _, err = evalState(t, grife, "obj", `isFunction("a string")`, true)
+	// is_array composes with is_function: a string stays a non-function.
+	got, _, err = evalState(t, grife, "obj", `is_function("a string")`, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,12 +673,12 @@ func TestEvalIsFunction(t *testing.T) {
 
 func TestEvalTypeTools(t *testing.T) {
 	for src, want := range map[string]string{
-		`typeOf(3)`:      "int",
-		`typeOf(3.0)`:    "float",
-		`typeOf("x")`:    "string",
-		`typeOf([1,2])`:  "int",
-		`isArray([1,2])`: "true",
-		`isArray("x")`:   "false",
+		`type_of(3)`:      "int",
+		`type_of(3.0)`:    "float",
+		`type_of("x")`:    "string",
+		`type_of([1,2])`:  "int",
+		`is_array([1,2])`: "true",
+		`is_array("x")`:   "false",
 		`int(3.9)`:       "3",
 		`int("42")`:      "42",
 		`float(2)`:       "2",
@@ -687,17 +687,17 @@ func TestEvalTypeTools(t *testing.T) {
 		`bool(0)`:        "false",
 		`bool("")`:       "false",
 		`sum([1,2,3])`:   "6",
-		`wantArray(5)`:   "[5]",
-		`wantArray("x")`: "[x]",
-		`wantArray([1])`: "[1]",
+		`want_array(5)`:   "[5]",
+		`want_array("x")`: "[x]",
+		`want_array([1])`: "[1]",
 		// none passes through unchanged (an undeclared field stays detectable)
-		`wantArray(none)`: "none",
+		`want_array(none)`: "none",
 		// an array value is returned unchanged, so mutation through it is also fine
-		`len(wantArray(7))`:       "1",
-		`wantArray(7)[0]`:         "7",
-		`isArray(wantArray(7))`:   "true",
-		`isArray(wantArray([1]))`: "true",
-		`wantArray(7) + [8]`:      "[7, 8]",
+		`len(want_array(7))`:       "1",
+		`want_array(7)[0]`:         "7",
+		`is_array(want_array(7))`:   "true",
+		`is_array(want_array([1]))`: "true",
+		`want_array(7) + [8]`:      "[7, 8]",
 	} {
 		got, _, err := evalString(t, src)
 		if err != nil {
@@ -710,12 +710,12 @@ func TestEvalTypeTools(t *testing.T) {
 
 func TestEvalFindByAncestor(t *testing.T) {
 	grife := "verb:\n.names: []\ngo: verb\nlook: verb\nroom:\n"
-	got, _, err := evalState(t, grife, "", `findByAncestor(verb)`, true)
+	got, _, err := evalState(t, grife, "", `find_by_ancestor(verb)`, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(got, "go") || !strings.Contains(got, "look") {
-		t.Fatalf("findByAncestor result = %q, want it to contain go and look", got)
+		t.Fatalf("find_by_ancestor result = %q, want it to contain go and look", got)
 	}
 }
 

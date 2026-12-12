@@ -67,7 +67,7 @@ func TestStepSuccess(t *testing.T) {
 }
 
 // TestStepUnknownVerb checks that a command matching no verb is answered by the
-// game's `__game.unknownVerb` hook (from the stdlib) instead of a hard-coded
+// game's `__game.unknown_verb` hook (from the stdlib) instead of a hard-coded
 // error, and that it does not stop the loop.
 func TestStepUnknownVerb(t *testing.T) {
 	st := loadGame(t)
@@ -76,7 +76,7 @@ func TestStepUnknownVerb(t *testing.T) {
 		t.Fatalf("expected no Err (the hook answers), got %v", res.Err)
 	}
 	if !strings.Contains(res.Text, "Не понимаю глагол") {
-		t.Fatalf("Text = %q, want the unknownVerb hook's message", res.Text)
+		t.Fatalf("Text = %q, want the unknown_verb hook's message", res.Text)
 	}
 	if res.Exit {
 		t.Fatal("unknown verb must not stop the loop")
@@ -84,7 +84,7 @@ func TestStepUnknownVerb(t *testing.T) {
 }
 
 // TestStepUnknownVerbFallback checks a state with no __game (hence no
-// unknownVerb hook) still reports an unknown verb rather than going silent.
+// unknown_verb hook) still reports an unknown verb rather than going silent.
 func TestStepUnknownVerbFallback(t *testing.T) {
 	st := buildState(t, "room:\n__player:\n.location: @room")
 	res := Step(st, "полететь")
@@ -97,7 +97,7 @@ func TestStepUnknownVerbFallback(t *testing.T) {
 }
 
 // TestStepUnknownSubject checks that a command whose verb exists but whose
-// subject names no object is answered by the `__game.unknownNoun` hook.
+// subject names no object is answered by the `__game.unknown_noun` hook.
 func TestStepUnknownSubject(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "идти подвал")
@@ -105,7 +105,7 @@ func TestStepUnknownSubject(t *testing.T) {
 		t.Fatalf("expected no Err (the hook answers), got %v", res.Err)
 	}
 	if !strings.Contains(res.Text, "Не вижу здесь") {
-		t.Fatalf("Text = %q, want the unknownNoun hook's message", res.Text)
+		t.Fatalf("Text = %q, want the unknown_noun hook's message", res.Text)
 	}
 	if res.Exit {
 		t.Fatal("unknown subject must not stop the loop")
@@ -176,9 +176,9 @@ kitchen: room
 
 __game:
 .title: "Тест"
-.onStart: => { "СТАРТ" }
-.beforeTurn: verb => { debug("BEFORE") ; "ПРЕД" }
-.afterTurn: verb => { debug("AFTER") ; "ПОСЛЕ" }
+.on_start: => { "СТАРТ" }
+.before_turn: verb => { debug("BEFORE") ; "ПРЕД" }
+.after_turn: verb => { debug("AFTER") ; "ПОСЛЕ" }
 
 __player:
 .location: @kitchen
@@ -194,22 +194,22 @@ __player:
 	return st
 }
 
-// TestLifecycleHooks checks that __game.onStart runs as part of startup (via
-// Start) and that beforeTurn/afterTurn run around each turn. Their text and
+// TestLifecycleHooks checks that __game.on_start runs as part of startup (via
+// Start) and that before_turn/after_turn run around each turn. Their text and
 // debug output are surfaced like any other result.
 func TestLifecycleHooks(t *testing.T) {
 	st := hookGameState(t)
 
-	// onStart is appended to the startup output (before the first turn).
+	// on_start is appended to the startup output (before the first turn).
 	start := Start(st)
 	if start.Err != nil {
 		t.Fatalf("Start error: %v", start.Err)
 	}
 	if start.Text != "СТАРТ" {
-		t.Fatalf("Start text = %q, want the onStart output", start.Text)
+		t.Fatalf("Start text = %q, want the on_start output", start.Text)
 	}
 
-	// beforeTurn runs before a turn, after onStart.
+	// before_turn runs before a turn, after on_start.
 	bt := BeforeTurn(st, nil)
 	if bt.Err != nil {
 		t.Fatalf("BeforeTurn error: %v", bt.Err)
@@ -221,7 +221,7 @@ func TestLifecycleHooks(t *testing.T) {
 		t.Fatalf("BeforeTurn debug = %v, want [BEFORE]", bt.Debug)
 	}
 
-	// afterTurn runs after a turn.
+	// after_turn runs after a turn.
 	at := AfterTurn(st, nil)
 	if at.Err != nil {
 		t.Fatalf("AfterTurn error: %v", at.Err)
@@ -234,7 +234,7 @@ func TestLifecycleHooks(t *testing.T) {
 	}
 }
 
-// TestTurnHooksReceiveVerb checks that beforeTurn/afterTurn receive the resolved
+// TestTurnHooksReceiveVerb checks that before_turn/after_turn receive the resolved
 // verb object as their `verb` argument, so a hook can inspect it (e.g. `verb.fast`).
 func TestTurnHooksReceiveVerb(t *testing.T) {
 	src := `
@@ -245,8 +245,8 @@ __verb:
 
 __game:
 .turn: 0
-.beforeTurn: verb => { "before " + verb.name }
-.afterTurn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
+.before_turn: verb => { "before " + verb.name }
+.after_turn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
 
 __player:
 .location: @kitchen
@@ -273,7 +273,7 @@ go: __verb
 		return fmt.Sprintf("%d", v.Int)
 	}
 
-	// A non-fast verb increments .turn in afterTurn.
+	// A non-fast verb increments .turn in after_turn.
 	at := AfterTurn(st, ResolveVerb(st, "ждать"))
 	if at.Err != nil {
 		t.Fatalf("AfterTurn error: %v", at.Err)
@@ -291,7 +291,7 @@ go: __verb
 		t.Fatalf("after fast turn .turn = %s, want 1", got)
 	}
 
-	// beforeTurn sees the verb object's name too.
+	// before_turn sees the verb object's name too.
 	bt := BeforeTurn(st, ResolveVerb(st, "ждать"))
 	if bt.Err != nil {
 		t.Fatalf("BeforeTurn error: %v", bt.Err)
@@ -302,7 +302,7 @@ go: __verb
 }
 
 // TestTurnHooksUnknownVerb checks that when a command matches no verb, the
-// beforeTurn/afterTurn hooks still run with `verb` == none without erroring:
+// before_turn/after_turn hooks still run with `verb` == none without erroring:
 // reading a field of none (e.g. `verb.fast`) is `none`, not a runtime error.
 func TestTurnHooksUnknownVerb(t *testing.T) {
 	src := `
@@ -313,7 +313,7 @@ __verb:
 
 __game:
 .turn: 0
-.afterTurn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
+.after_turn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
 
 __player:
 .location: @kitchen
@@ -363,16 +363,18 @@ func TestResolveVerbSynonyms(t *testing.T) {
 		}
 	}
 
-	// `look` matches by its reference synonym `.syn: @lookAround`, resolving
-	// through the helper object's `.name: осмотреться`.
-	if v := ResolveVerb(st, "осмотреться"); v == nil || v.ID != "look" {
-		t.Fatalf("ResolveVerb(осмотреться) = %v, want the look verb", v)
+	// `look` matches by its `.name: осмотреть` and by its single string synonym
+	// `.syn: осм`.
+	for _, w := range []string{"осмотреть", "осм"} {
+		if v := ResolveVerb(st, w); v == nil || v.ID != "look" {
+			t.Fatalf("ResolveVerb(%q) = %v, want the look verb", w, v)
+		}
 	}
 
-	// The helper synonym object is not itself a verb: it does not resolve as a
-	// command by its own name via findVerb (it does not inherit __verb).
-	if v := findVerb(st, "осмотреться"); v == nil || v.ID != "look" {
-		t.Fatalf("findVerb(осмотреться) should resolve to the look verb, got %v", v)
+	// Since «осмотреться» became its own verb, `look_around` (which inherits
+	// __verb), it resolves to that verb, not to a `look` synonym.
+	if v := ResolveVerb(st, "осмотреться"); v == nil || v.ID != "look_around" {
+		t.Fatalf("ResolveVerb(осмотреться) = %v, want the look_around verb", v)
 	}
 
 	// A word matching nobody's name or synonym resolves to nothing.
@@ -445,8 +447,8 @@ __player:
 }
 
 // TestStartRunsOnlyOnStart checks that executor.Start does not hard-code the
-// __intro/__look startup verbs: their text appears only if the author's onStart
-// hook invokes them. Start's sole job is to run the onStart hook.
+// __intro/__look startup verbs: their text appears only if the author's on_start
+// hook invokes them. Start's sole job is to run the on_start hook.
 func TestStartRunsOnlyOnStart(t *testing.T) {
 	src := `
 room:
@@ -459,7 +461,7 @@ __look: __verb
 .do: "DESC"
 
 __game:
-.onStart: => { "ONSTART" }
+.on_start: => { "ONSTART" }
 
 __player:
 .location: @kitchen
@@ -477,13 +479,13 @@ __player:
 		t.Fatalf("Start error: %v", res.Err)
 	}
 	if res.Text != "ONSTART" {
-		t.Fatalf("Start text = %q, want only the onStart output (welcome/desc must not be auto-added)", res.Text)
+		t.Fatalf("Start text = %q, want only the on_start output (welcome/desc must not be auto-added)", res.Text)
 	}
 }
 
 // TestHooksRunOnInheritor checks that the lifecycle hooks resolve against the
-// author's inheritor of `__game` rather than the stdlib base: onStart and
-// beforeTurn called on `game` pick up `game`'s overrides, and a relative field
+// author's inheritor of `__game` rather than the stdlib base: on_start and
+// before_turn called on `game` pick up `game`'s overrides, and a relative field
 // read (`.title`) inside a hook returns the inheritor's value.
 func TestHooksRunOnInheritor(t *testing.T) {
 	src := `
@@ -492,13 +494,13 @@ kitchen: room
 
 __game:
 .title: "Баз"
-.onStart: => { "BASE" }
-.beforeTurn: verb => { "BASE BEFORE " + .title }
+.on_start: => { "BASE" }
+.before_turn: verb => { "BASE BEFORE " + .title }
 
 game: __game
 .title: "Игра"
-.onStart: => { "СТАРТ " + .title }
-.beforeTurn: verb => { "ПРЕД " + .title }
+.on_start: => { "СТАРТ " + .title }
+.before_turn: verb => { "ПРЕД " + .title }
 .turn: 0
 
 __player:
@@ -513,17 +515,17 @@ __player:
 		t.Fatalf("Finalize: %v", err)
 	}
 
-	// onStart comes from the inheritor (not the base's "BASE"), and its relative
+	// on_start comes from the inheritor (not the base's "BASE"), and its relative
 	// .title resolves to the inheritor's value.
 	start := Start(st)
 	if start.Err != nil {
 		t.Fatalf("Start error: %v", start.Err)
 	}
 	if start.Text != "СТАРТ Игра" {
-		t.Fatalf("Start text = %q, want the inheritor's onStart output", start.Text)
+		t.Fatalf("Start text = %q, want the inheritor's on_start output", start.Text)
 	}
 
-	// beforeTurn likewise runs on the inheritor and sees its .title.
+	// before_turn likewise runs on the inheritor and sees its .title.
 	bt := BeforeTurn(st, nil)
 	if bt.Err != nil {
 		t.Fatalf("BeforeTurn error: %v", bt.Err)

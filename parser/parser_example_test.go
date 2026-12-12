@@ -80,8 +80,14 @@ func Example_features() {
 	// kitchen: @room
 	//   .announce: <template>
 	//     "{\"Stock values: { .knives } knives, { .forks } forks.\"}"
+	//   .anyFirst: <template>
+	//     "{want_array(.prices)[0]}"
 	//   .arithmetic: <template>
 	//     "{2 + 3 * 4}"
+	//   .arrKept: <template>
+	//     "{want_array(.prices)}"
+	//   .arrLen: <template>
+	//     "{len(want_array(.prices))}"
 	//   .asFloat: <template>
 	//     "{float(2)}"
 	//   .asText: <template>
@@ -100,10 +106,16 @@ func Example_features() {
 	//   .copyTags: <template>
 	//     "{.tags.append(\"warm\")}"
 	//   .count: 13
+	//   .countArray: <template>
+	//     "{countOr(.prices)}"
+	//   .countScalar: <template>
+	//     "{countOr(7)}"
 	//   .countdown: <template>
 	//     "{i: 3\n    out: \"\"\n    for i > 0 {\n        out = out + str(i)\n        i = i - 1\n    }\n    out                         # \"321\"}"
 	//   .deepSame: <template>
-	//     "{deepEquals([1, 2], [1, 2])}"
+	//     "{deep_equals([1, 2], [1, 2])}"
+	//   .depositTotal: <template>
+	//     "{s: 0\n    for d in want_array(.deposit) {\n        s = s + d\n    }\n    s}                                                    # 0"
 	//   .description: "It has many utensils."
 	//   .firstTag: <template>
 	//     "{.tags[0]}"
@@ -122,7 +134,7 @@ func Example_features() {
 	//   .knives: 3
 	//   .lastMark: 0
 	//   .levelType: <template>
-	//     "{typeOf(.level)}"
+	//     "{type_of(.level)}"
 	//   .mood: <template>
 	//     "{.knives + .forks > 5 ? \"crowded\" : \"quiet\"}"
 	//   .name: "Kitchen"
@@ -130,7 +142,16 @@ func Example_features() {
 	//     "{debug(\"evaluating kitchen.note\")\n    \"noted\"}"
 	//   .optional: none
 	//   .para: "Line one. Line two of the same paragraph.\nA new paragraph."
+	//   .paraRaw: "Line one.\n                    Line two.\n                    Line three."
 	//   .prices: [2, 4, 6, 8]
+	//   .probe1: <template>
+	//     "{want_array(none)}"
+	//   .probe2: <template>
+	//     "{.deposit == none}"
+	//   .probe3: <template>
+	//     "{if .deposit { \"set\" } else { \"missing\" }}"
+	//   .probe4: <template>
+	//     "{.deposit == none ? \"none\" : \"set\"}"
 	//   .ratio: 0.5
 	//   .realLen: <template>
 	//     "{builtin.len(\"abc\")}"
@@ -138,8 +159,16 @@ func Example_features() {
 	//     "{7 % 2}"
 	//   .report: <template>
 	//     "There are {.knives + .forks} utensils."
+	//   .scalarIsArr: <template>
+	//     "{is_array(want_array(7))}"
+	//   .scalarLen: <template>
+	//     "{len(want_array(7))}"
+	//   .scalarWrapped: <template>
+	//     "{want_array(7)}"
 	//   .shadowDemo: <template>
 	//     "{len: \"abc\"\n    builtin.len(len)         # escape: the real built-in reads the local string -> 3}"
+	//   .singleWrapped: <template>
+	//     "{want_array(room)}"
 	//   .snapshot: <template>
 	//     "{clone(room)}"
 	//   .some: <template>
@@ -151,21 +180,34 @@ func Example_features() {
 	//     "{keys(kitchen.stock)}"
 	//   .stockTotal: <template>
 	//     "{sum: 0\n    for k in kitchen.stock {\n        sum = sum + kitchen.stock[k]\n    }\n    sum}"
+	//   .t0: <template>
+	//     "{not none}"
+	//   .t1: <template>
+	//     "{not false}"
+	//   .t2: <template>
+	//     "{not \"\"}"
+	//   .t3: <template>
+	//     "{if 0 { \"yes\" } else { \"no\" }}"
+	//   .t4: <template>
+	//     "{none or \"hello\"}"
+	//   .t5: <template>
+	//     "{false and \"x\"}"
 	//   .tagCount: <template>
 	//     "{len(.tags)}"
 	//   .tagList: <template>
 	//     "{.tags}"
 	//   .tags: ["quiet", "dark"]
 	//   .tagsIsArr: <template>
-	//     "{isArray(.tags)}"
+	//     "{is_array(.tags)}"
 	//   .tagsType: <template>
-	//     "{typeOf(.tags)}"
+	//     "{type_of(.tags)}"
 	//   .truncated: <template>
 	//     "{int(3.14)}"
+	//   .undeclared: none
 	//   .uptoThree: <template>
 	//     "{s: \"\"\n    for x in 10 {\n        if x == 3 { break }     # stop at 3\n        s = s + str(x)\n    }\n    s                           # \"012\"}"
 	//   .verbsInGame: <template>
-	//     "{findByAncestor(verb)}"
+	//     "{find_by_ancestor(verb)}"
 	//   .verdict: <template>
 	//     "{if .knives > 0 and .forks > 0 {\n        \"stocked\"\n    } else {\n        \"empty\"\n    }}"
 	//   .verdictShort: <template>
@@ -210,6 +252,8 @@ func Example_features() {
 	// verb:
 	//   .action: cmd => "unimplemented"
 	//   .names: []
+	//
+	// function countOr: x => { len(want_array(x)) }
 	//
 	// function describe: count => {
 	//     if count == 1 {

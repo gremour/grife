@@ -1,9 +1,11 @@
 game: __game
 .title: Тестовая игра
 .author: Gremour
+.lang: ru
+.tags: example
 .extra: e-mail: gremour@mail.ru
-.beforeTurn: verb => { debug("Начало хода {.turn}") }
-.afterTurn: verb => { debug("Конец хода {.turn}"); super()}
+.before_turn: verb => { debug("Начало хода {.turn}") }
+.after_turn: verb => { debug("Конец хода {.turn}"); super()}
 
 kitchen: room
 .title: "Кухня"
