@@ -42,6 +42,30 @@ Data and code are separate but bound: code addresses the same object dictionarie
   as identifiers (variables/fields), not text. This keeps the two layers' grammars
   distinct and avoids ambiguity.
 
+### Identifier naming convention
+
+Identifiers with a fixed spelling — **object ids, field names, and the
+built-in function names** — follow **`snake_case`** by convention (as in Python):
+lowercase letters and underscores between words, e.g. `role_what`, `name_rod`,
+`name_format`, `look_around`, `move_player`, and built-ins like `type_of`,
+`is_array`, `is_function`, `want_array`, `deep_equals`, `find_by_ancestor`,
+`render_name`, `decline_ru`.
+
+There is no fixed convention for purely local variable names inside a
+snippet/function body, but **spelled-out identifiers that appear in the data
+layer or the built-in namespace** always use `snake_case`. The language does not reserve single leading/trailing underscores,
+except that `__`-prefixed ids (`__game`, `__verb`, `__player`) are *conventionally*
+owned by the executor as a collision-avoiding marker (see §11.5).
+
+This is a **naming convention, not enforced syntax**: grife will parse a
+`camelCase` id such as `typeOf` or `lookAt`, but the repository and the standard
+library consistently use `snake_case`, and new code should follow it. The rule
+applies to grife identifiers wherever they appear — object ids, field names, and
+the built-in functions — and to the grife-facing string literals in the Go
+implementation (built-in registry, lifecycle-hook field names). It does **not**
+dictate Go style: Go functions, methods, and variables (`rt.deepEquals`,
+`builtinWantArray`, `func runHook`) keep normal Go naming.
+
 ### Type system (static typing)
 
 - The language is **statically typed**. A binding's type is fixed when it is
@@ -71,11 +95,11 @@ Data and code are separate but bound: code addresses the same object dictionarie
 
 ### Type introspection and conversion
 
-- `typeOf(x)` — returns the type of `x`. For an array it returns the **element
+- `type_of(x)` — returns the type of `x`. For an array it returns the **element
   type** (not `array`).
-- `isArray(x)` — returns `true`/`false` whether `x` is an array (a separate
-  helper, since `typeOf` reports the element type).
-- `isFunction(x)` — returns `true`/`false` whether `x` is a `=>` function
+- `is_array(x)` — returns `true`/`false` whether `x` is an array (a separate
+  helper, since `type_of` reports the element type).
+- `is_function(x)` — returns `true`/`false` whether `x` is a `=>` function
   (as opposed to a literal field value).
 - Conversion functions: `int(x)`, `float(x)`, `str(x)`, `bool(x)` convert between
   types. Numeric conversions truncate/parse as expected: `int("123")` → `123`,
@@ -153,22 +177,22 @@ and only fires when the field was *actually* declared with an array, not when it
 is merely inherited or absent. This keeps the language's static, homogeneous,
 value-inferred type model intact and defers nothing to a hidden runtime rule.
 
-**Explicit escape hatch: `wantArray(x)`.** For an author who cannot always know
+**Explicit escape hatch: `want_array(x)`.** For an author who cannot always know
 at edit time whether a field holds one value or an array, the built-in
-`wantArray(x)` coerces explicitly and predictably at the point of reading:
+`want_array(x)` coerces explicitly and predictably at the point of reading:
 
 - if `x` is already an array, it is returned unchanged;
 - if `x` is `none`, it is returned unchanged (an undeclared optional field stays
-  `none` — detect it with `if wantArray(.f) == none`, and `for x in
-  wantArray(.f)` safely iterates zero times);
+  `none` — detect it with `if want_array(.f) == none`, and `for x in
+  want_array(.f)` safely iterates zero times);
 - otherwise a one-element array `[x]` is returned, typed with `x`'s kind.
 
-Because it is an explicit call — `wantArray(.syn)` — it carries the author's
+Because it is an explicit call — `want_array(.syn)` — it carries the author's
 intent in the source and introduces none of the ambiguity above (`for x in
-wantArray(.syn)` is a loop over one element; `for x in .syn` keeps its normal
+want_array(.syn)` is a loop over one element; `for x in .syn` keeps its normal
 meaning depending on `x`'s type). The write/declaration side stays strict:
 declaring a single value where an array field was already established is still a
-parse-time error. `wantArray` only widens reads that opt in.
+parse-time error. `want_array` only widens reads that opt in.
 
 ### String operations
 
@@ -384,7 +408,7 @@ parse-time error. `wantArray` only widens reads that opt in.
   strings, and booleans by value.
 - `==`/`!=` on dictionaries and arrays is **by reference**: two values are equal
   only if they are the same object/array (e.g. `clone(a) == a` is false). For deep
-  comparison use the built-in `deepEquals(a, b)`.
+  comparison use the built-in `deep_equals(a, b)`.
 - Logical operators: **only** `and`, `or`, `not` (word forms). The symbolic `&&`
   and `||` are **not** part of the language — the word forms are friendlier to
   authors without a programming background.
@@ -445,7 +469,7 @@ object-dictionary field.
 - **A non-function field can also be called with `()`**: the call simply yields
   the field's literal value. So `kitchen.title()` where `.title = "Кухня"` returns
   the string `"Кухня"`. This lets a snippet treat a field uniformly whether it is
-  a literal or a `=>` function; use `isFunction(field)` to distinguish them when
+  a literal or a `=>` function; use `is_function(field)` to distinguish them when
   it matters. The same holds for `super()` and dict/`obj.method()` calls.
 - Inside such a body, `super()` re-dispatches the **same method name one step up
   the receiver's inheritance chain** — on the nearest ancestor that defines the
@@ -454,9 +478,9 @@ object-dictionary field.
   copying its code.
   ```grife
   __game:
-  .afterTurn: verb => { debug("base"); "base" }
+  .after_turn: verb => { debug("base"); "base" }
   game: __game
-  .afterTurn: verb => { super(); "extended" }
+  .after_turn: verb => { super(); "extended" }
   ```
 - The ancestor body runs with the **inheritor as the receiver** (`base`), so a
   relative read such as `.turn` inside the parent body still resolves on the
@@ -942,9 +966,9 @@ lookAround:          # helper object, NOT a verb
   command table from them. With many verbs, an index over those objects may be
   built as an optimization.
 - Finding objects by ancestor is done by a **separate Go function exported to
-  grife**: `findByAncestor(proto)` returns the list of objects whose ancestor chain
+  grife**: `find_by_ancestor(proto)` returns the list of objects whose ancestor chain
   includes `proto`, considering all parents under multiple inheritance. The
-  executor uses the same function (e.g. `findByAncestor(verb)`). It does **not**
+  executor uses the same function (e.g. `find_by_ancestor(verb)`). It does **not**
   restrict results to visible/reachable objects; that filtering is applied
   separately against `__visible` / `__reachable` when needed.
 
@@ -971,16 +995,16 @@ lookAround:          # helper object, NOT a verb
 - **Lifecycle hooks live on the game's `__game` inheritor.** The engine recognizes
   three optional hooks, each evaluated like a verb's `do` (a `=>` function
   (or a plain string) rendered to text) by the executor:
-  - `onStart` — runs once during startup, before the very first turn. It is the
+  - `on_start` — runs once during startup, before the very first turn. It is the
     single point through which a game composes its startup output; the executor
     hard-codes no startup verbs (the author typically uses the `intro` field on
     the inheritor for the welcome and returns `look.do()` for the starting
     location);
-  - `beforeTurn` — runs before each real (non-blank) turn, once the line's verb
+  - `before_turn` — runs before each real (non-blank) turn, once the line's verb
     is known;
-  - `afterTurn` — runs after each real (non-blank) turn;
-  - `unknownVerb` — called when a command's first word matches no `__verb`;
-  - `unknownNoun` — called when a command's subject names no object.
+  - `after_turn` — runs after each real (non-blank) turn;
+  - `unknown_verb` — called when a command's first word matches no `__verb`;
+  - `unknown_noun` — called when a command's subject names no object.
   The stdlib declares the hooks on the base `__game` object with default bodies;
   a game **inherits `__game`** (e.g. `game: __game`) and overrides the hooks,
   the metadata (`title`/`author`/`extra`) and `intro` as it likes. The executor
@@ -988,26 +1012,26 @@ lookAround:          # helper object, NOT a verb
   overrides take effect and a relative field read such as `.title` inside a hook
   returns the inheritor's value. With no inheritor (a raw state), the base
   `__game` is used. `runHook`'s base object is thus the gameplay object, and a
-  mutation like `.turn++` in `afterTurn` is written to the inheritor, not the
+  mutation like `.turn++` in `after_turn` is written to the inheritor, not the
   stdlib base.
-  `beforeTurn` and `afterTurn` receive a single `verb` argument: a reference to
+  `before_turn` and `after_turn` receive a single `verb` argument: a reference to
   the resolved verb object for the current command (or `none` when the command
   has no matching verb). The executor resolves it with the same verb lookup as
   the command step, so a hook can inspect it — e.g. `verb.name`, or a `.fast`
   hint to skip the turn counter:
   ```grife
-  .afterTurn: verb => { if not verb.fast { .turn++ } }
+  .after_turn: verb => { if not verb.fast { .turn++ } }
   ```
   A missing `__game` object/inheritor or a missing hook is a silent no-op. A hook
   whose function returns `none` (e.g. one that only calls `debug(...)`) produces
   no output text. So the game's root object is ordinary state described in
   grife, and the executor merely invokes the hooks at the appropriate points of a
   turn.
-  `unknownVerb` and `unknownNoun` each receive the unresolved word (`name`), bound
+  `unknown_verb` and `unknown_noun` each receive the unresolved word (`name`), bound
   to a single `name` parameter:
   ```grife
-  .unknownVerb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
-  .unknownNoun: name => { "Не вижу здесь { name }." }
+  .unknown_verb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
+  .unknown_noun: name => { "Не вижу здесь { name }." }
   ```
   They are the game's own phrasing of a command it cannot parse: the executor no
   longer hard-codes "unknown verb" / missing-subject messages. When a state has no
@@ -1016,7 +1040,7 @@ lookAround:          # helper object, NOT a verb
   swallowed.
 
 - To run the visibility/reachability computation at the right moments, a game may
-  do so from its `beforeTurn`/`afterTurn` hooks (or fold it into a verb), rather
+  do so from its `before_turn`/`after_turn` hooks (or fold it into a verb), rather
   than any machinery built into the executor.
 
 ### Location and moving between rooms
@@ -1068,7 +1092,7 @@ lookAround:          # helper object, NOT a verb
 | Topic | Decision |
 |-------|----------|
 | Types | static, inferred from value at declaration; `int` (`4`) and `float` (`4.0`) as separate Go-backed types; `bool` (`true`/`false`); `none` compatible with any type (type preserved); homogeneous arrays (rejected otherwise); string quotes optional in the declarative layer (YAML-like), mandatory in the code layer |
-| Type tools | `typeOf(x)` returns element type (for arrays too); `isArray(x)`; `isFunction(x)`; `wantArray(x)` (array unchanged, single value -> one-element array, none -> none); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deepEquals(a,b)` for deep comparison; `findByAncestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
+| Type tools | `type_of(x)` returns element type (for arrays too); `is_array(x)`; `is_function(x)`; `want_array(x)` (array unchanged, single value -> one-element array, none -> none); conversions `int(x)`, `float(x)`, `str(x)`, `bool(x)`; `deep_equals(a,b)` for deep comparison; `find_by_ancestor(proto)` returns all objects inheriting from `proto` (Go fn exported to grife; no visibility filter) |
 | Logic | uniform truthiness (only `none` and `false` are falsy; any other value — `0`, `""`, arrays, objects, ... — is truthy), used in `if`, ternary `cond ? a : b`, `for cond`, and `and`/`or`/`not` (word forms only — no `&&`/`||`); comparisons `== != < > <= >=`; `==`/`!=` by reference for arrays/dicts |
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len`; `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
@@ -1088,7 +1112,7 @@ lookAround:          # helper object, NOT a verb
 | Errors | parse (static, `file:line:col + source line + cause`, Rust-style caret with `file:line:column` in the margin) and runtime (dynamic, with snippet path trace; optional source excerpt via the state's debug info) |
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
 | Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
-| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops when a verb calls the `exit` builtin; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input()` built-in; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; lifecycle hooks on `__game.onStart/beforeTurn/afterTurn` (plus `unknownVerb`/`unknownNoun` for unparseable commands), invoked by the executor/player around startup and each turn; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
+| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops when a verb calls the `exit` builtin; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input()` built-in; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `__visible`/`__reachable`; lifecycle hooks on `__game.on_start/before_turn/after_turn` (plus `unknown_verb`/`unknown_noun` for unparseable commands), invoked by the executor/player around startup and each turn; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; the `__` prefix is a collision-avoiding naming convention for executor-owned services; morphology via `name_*`/`adj_*`/`name_format` rendered by `render_name` (engine `decline_ru`, scheme in stdlib grife); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
 | Output | `print()` built-in and unassigned-string sugar emit text into a printed-output `[]string`, collected separately from `debug()` and prepended to the command's result text by the executor; any non-final statement that evaluates to a string and does not assign it (literal, call result, `if` branch) is sugar for `print(...)` |
 | Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game plus a `.json` manifest of the `__game` metadata (`title`/`author`/`extra`) beside it; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `__player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
 | Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds, `cmd/congrife` for playing |

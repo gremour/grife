@@ -49,7 +49,7 @@ func TestPlay(t *testing.T) {
 
 	var in bytes.Buffer
 	in.WriteString("идти восток\n")
-	in.WriteString("прыгать\n") // unknown verb -> answered by the unknownVerb hook
+	in.WriteString("прыгать\n") // unknown verb -> answered by the unknown_verb hook
 	in.WriteString("выход\n")   // the exit verb stops the loop
 	in.WriteString("летать\n")  // must not run (after exit)
 
@@ -76,9 +76,9 @@ func TestPlay(t *testing.T) {
 	if !strings.Contains(got, "> ") {
 		t.Fatalf("stdout missing the '> ' prompt:\n%s", got)
 	}
-	// The unknown verb is answered by the game's unknownVerb hook (not an error).
+	// The unknown verb is answered by the game's unknown_verb hook (not an error).
 	if !strings.Contains(got, "Не понимаю глагол прыгать") {
-		t.Fatalf("stdout missing the unknownVerb hook's reply:\n%s", got)
+		t.Fatalf("stdout missing the unknown_verb hook's reply:\n%s", got)
 	}
 }
 

@@ -177,7 +177,7 @@ func (rt *runtime) arrayConcat(l, r *model.Value) (*model.Value, error) {
 }
 
 // rawEqual implements `==`/`!=`: reference equality for arrays, objects and
-// dictionaries; structural equality would need deepEquals. Scalars compare by
+// dictionaries; structural equality would need deep_equals. Scalars compare by
 // value; a comparison of different types is an error.
 func (rt *runtime) rawEqual(a, b *model.Value) (bool, error) {
 	if a.Kind == model.KindNone || b.Kind == model.KindNone {

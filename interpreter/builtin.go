@@ -21,11 +21,11 @@ func strq(s string) string { return fmt.Sprintf("%q", s) }
 // builtinNames is the set of names resolvable as built-in functions (priority
 // 3 in name resolution).
 var builtinNames = map[string]bool{
-	"len": true, "sum": true, "clone": true, "deepEquals": true,
-	"isArray": true, "isFunction": true, "typeOf": true, "int": true, "float": true,
+	"len": true, "sum": true, "clone": true, "deep_equals": true,
+	"is_array": true, "is_function": true, "type_of": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
-	"contains": true, "debug": true, "print": true, "findByAncestor": true,
-	"wantArray": true, "exit": true,
+	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
+	"want_array": true, "exit": true,
 }
 
 // IsBuiltin reports whether name is a built-in function.
@@ -50,29 +50,29 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 			return nil, rt.errorf(pos, "clone expects 1 argument")
 		}
 		return rt.builtinClone(args[0])
-	case "deepEquals":
+	case "deep_equals":
 		if len(args) != 2 {
-			return nil, rt.errorf(pos, "deepEquals expects 2 arguments")
+			return nil, rt.errorf(pos, "deep_equals expects 2 arguments")
 		}
 		return model.NewBool(rt.deepEquals(args[0], args[1])), nil
-	case "isArray":
+	case "is_array":
 		if len(args) != 1 {
-			return nil, rt.errorf(pos, "isArray expects 1 argument")
+			return nil, rt.errorf(pos, "is_array expects 1 argument")
 		}
 		return model.NewBool(args[0].Kind == model.KindArray), nil
-	case "isFunction":
+	case "is_function":
 		if len(args) != 1 {
-			return nil, rt.errorf(pos, "isFunction expects 1 argument")
+			return nil, rt.errorf(pos, "is_function expects 1 argument")
 		}
 		return model.NewBool(args[0].Kind == model.KindFunction), nil
-	case "wantArray":
+	case "want_array":
 		if len(args) != 1 {
-			return nil, rt.errorf(pos, "wantArray expects 1 argument")
+			return nil, rt.errorf(pos, "want_array expects 1 argument")
 		}
 		return rt.builtinWantArray(args[0])
-	case "typeOf":
+	case "type_of":
 		if len(args) != 1 {
-			return nil, rt.errorf(pos, "typeOf expects 1 argument")
+			return nil, rt.errorf(pos, "type_of expects 1 argument")
 		}
 		return rt.builtinTypeOf(args[0])
 	case "int":
@@ -143,9 +143,9 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 		// player stops the loop. exit() itself yields no value.
 		rt.exited = true
 		return model.NewValueNone(), nil
-	case "findByAncestor":
+	case "find_by_ancestor":
 		if len(args) != 1 {
-			return nil, rt.errorf(pos, "findByAncestor expects 1 argument")
+			return nil, rt.errorf(pos, "find_by_ancestor expects 1 argument")
 		}
 		return rt.builtinFindByAncestor(pos, args[0])
 	default:
@@ -270,7 +270,7 @@ func cloneValue(v *model.Value) *model.Value {
 }
 
 func (rt *runtime) builtinTypeOf(v *model.Value) (*model.Value, error) {
-	// typeOf reports the ELEMENT type for arrays.
+	// type_of reports the ELEMENT type for arrays.
 	k := v.Kind
 	if k == model.KindArray {
 		k = v.ElemKind
@@ -412,7 +412,7 @@ func (rt *runtime) builtinFindByAncestor(pos model.Pos, proto *model.Value) (*mo
 	case model.KindRef:
 		protoID = proto.Ref
 	default:
-		return nil, rt.errorf(pos, "findByAncestor expects an object")
+		return nil, rt.errorf(pos, "find_by_ancestor expects an object")
 	}
 	var names []string
 	for _, o := range rt.st.Objects() {
@@ -437,7 +437,7 @@ func (rt *runtime) isDescendantOf(o *model.Object, protoID string) bool {
 	return false
 }
 
-// deepEquals compares values structurally (recursively), unlike `==` which is
+// deep_equals compares values structurally (recursively), unlike `==` which is
 // reference equality for arrays/dicts.
 func (rt *runtime) deepEquals(a, b *model.Value) bool {
 	if a.Kind != b.Kind {

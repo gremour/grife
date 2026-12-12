@@ -88,13 +88,13 @@ and does **not** own the game loop — that is the player's job.
     `debug()` built-in). Kept apart from `Text` so the caller can route it
     wherever it wants; the console player prints it to stdout under `-v`.
   - `Err` — a command that could not be executed (no working `do`, a runtime
-    error, or a missing `__game`/unknownVerb/unknownNoun hook so an unresolved
+    error, or a missing `__game`/unknown_verb/unknown_noun hook so an unresolved
     verb/subject fell back to an error, ...). Printed to stdout, prefixed
     `[ERROR]` (the player routes no errors to stderr).
   - `Exit` — set when the executed verb's code called the `exit` builtin (the
     game asked to end after this turn); the player stops the loop.
   When a command's verb or subject is not found, the executor calls the game's
-  `__game.unknownVerb`/`__game.unknownNoun` hook (on the inheritor) so the game
+  `__game.unknown_verb`/`__game.unknown_noun` hook (on the inheritor) so the game
   phrases its own "I don't understand" message, falling back to a default `Err`
   only when no hook exists.
 
@@ -115,7 +115,7 @@ parsed snippet and returns the snippet's return value.
 
 Implementations of the **built-in functions** — those that are exported by
 default and available in grife (`len`, `clone`, `get`, `set`, `keys`,
-`contains`, `typeOf`, `isArray`, conversions, `debug`, `print`, `findByAncestor`, ...).
+`contains`, `type_of`, `is_array`, conversions, `debug`, `print`, `find_by_ancestor`, ...).
 The engine core stays abstract about how a built-in works; it only knows that the
 name exists.
 

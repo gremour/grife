@@ -108,25 +108,25 @@ Each is evaluated like a verb's `do` (a `=>` function, or a plain string rendere
 to text). The stdlib declares defaults on the base `__game`; a game inherits it
 and overrides what it needs.
 
-- `onStart` — runs once during startup, before the first turn. Single point of
+- `on_start` — runs once during startup, before the first turn. Single point of
   startup output composition.
-- `beforeTurn` — runs before each real (non-blank) turn, once the line's verb is
+- `before_turn` — runs before each real (non-blank) turn, once the line's verb is
   known. Receives the resolved `verb` (or `none`).
-- `afterTurn` — runs after each real turn. Receives the resolved `verb`; the
+- `after_turn` — runs after each real turn. Receives the resolved `verb`; the
   default body increments `.turn` unless the verb is `.fast`.
-- `unknownVerb` — called when the command's first word matches no `__verb`;
+- `unknown_verb` — called when the command's first word matches no `__verb`;
   receives the unresolved word bound to a single `name` parameter.
-- `unknownNoun` — called when a subject names no object; receives the word as
+- `unknown_noun` — called when a subject names no object; receives the word as
   `name`.
 
 Hooks resolve fields against the **inheritor**, never the base `__game`, so an
 override takes effect and a relative read like `.title` returns the inheritor's
-value. This is what lets `afterTurn`'s `.turn++` mutate the gameplay object, not
+value. This is what lets `after_turn`'s `.turn++` mutate the gameplay object, not
 the stdlib base:
 
 ```grife
 game: __game
-.afterTurn: verb => { debug("Конец хода {.turn}"); super() }
+.after_turn: verb => { debug("Конец хода {.turn}"); super() }
 ```
 
 `super()` re-dispatches the base hook's body (see `architecture.md` §7).
@@ -134,8 +134,8 @@ game: __game
 Signal example for a hook body (from `stdru.grife`):
 
 ```grife
-.unknownVerb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
-.unknownNoun: name => { "Не вижу здесь { name }." }
+.unknown_verb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
+.unknown_noun: name => { "Не вижу здесь { name }." }
 ```
 
 A missing `__game`/inheritor or missing hook is a silent no-op; a hook that
@@ -164,6 +164,13 @@ as `none` and is falsy, so `if not .optional` in grife detects it naturally.
 
 The list-like fields of the stdlib are `.syn`, `.template`, `.optional`,
 `.roles`, and `.names`.
+
+All external-facing identifiers in the stdlib — object ids, field names, and the
+built-in names they use (`type_of`, `render_name`, `decline_ru`) — follow
+`snake_case` (see the naming convention in `architecture.md` §2). So the
+lifecycle-hook fields are written `on_start`, `before_turn`, `after_turn`,
+`unknown_verb`, `unknown_noun`, and the argument roles are `role_what`,
+`look_around`, `move_player`, etc.
 
 ---
 
@@ -206,7 +213,7 @@ go: __verb
   the alias must be declinable and therefore cannot be a bare string).
 - `.do` — the action. It is **not** lazy (an explicit `=>` function), so it may
   mutate the state.
-- `.fast` — a hint: the verb does not consume a turn, so `afterTurn` skips
+- `.fast` — a hint: the verb does not consume a turn, so `after_turn` skips
   `.turn++`.
 
 ### 6.2 Direction verbs and the bare `.`
@@ -638,7 +645,7 @@ may be authored in any of these forms and still render through the same call:
 - **An explicit `=>` function (with parameters)** — `.describe: what => { ... }`;
   the call invokes the body.
 
-No `isFunction` branching is needed: the uniform `obj.describe()` works for all
+No `is_function` branching is needed: the uniform `obj.describe()` works for all
 three because calling a non-function yields the value itself.
 
 ### 9.2 No engine knowledge of "rooms"

@@ -133,7 +133,7 @@ func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, co
 	}
 
 	// Startup: the game's welcome and starting-location description, composed by
-	// the author inside the `__game.onStart` hook.
+	// the author inside the `__game.on_start` hook.
 	emit(executor.Start(st))
 
 	// Keep the player's recent commands so the up/down arrows can recall them
@@ -205,7 +205,7 @@ func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, co
 			scr.command(line)
 		}
 		hist.add(line)
-		// The beforeTurn/afterTurn hooks wrap each real (non-blank) turn. Resolve
+		// The before_turn/after_turn hooks wrap each real (non-blank) turn. Resolve
 		// the command's verb once so the hooks can inspect it (e.g. `verb.fast`).
 		verb := executor.ResolveVerb(st, firstWord(line))
 		emit(executor.BeforeTurn(st, verb))

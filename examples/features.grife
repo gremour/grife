@@ -254,54 +254,54 @@ kitchen.words: { "a b c".split(" ") }
 kitchen.joined: { ["a", "b"].join("|") }
 
 # ---------------------------------------------------------------------------
-# 12. Type tools: typeOf, isArray, conversions, deepEquals.
+# 12. Type tools: type_of, is_array, conversions, deep_equals.
 # ---------------------------------------------------------------------------
-#   typeOf(x)   the element type of x (an array reports its element type)
-#   isArray(x)  whether x is an array
+#   type_of(x)   the element type of x (an array reports its element type)
+#   is_array(x)  whether x is an array
 #   int(x) float(x) str(x) bool(x)   conversions
-#   deepEquals(a, b)  deep equality (not reference)
-kitchen.levelType: { typeOf(.level) }     # "int"
-kitchen.tagsType: { typeOf(.tags) }       # "string" (element type)
-kitchen.tagsIsArr: { isArray(.tags) }     # true
+#   deep_equals(a, b)  deep equality (not reference)
+kitchen.levelType: { type_of(.level) }     # "int"
+kitchen.tagsType: { type_of(.tags) }       # "string" (element type)
+kitchen.tagsIsArr: { is_array(.tags) }     # true
 kitchen.truncated: { int(3.14) }          # 3
 kitchen.asFloat: { float(2) }             # 2.0
 kitchen.asText: { str(5) }                # "5"
-kitchen.deepSame: { deepEquals([1, 2], [1, 2]) }   # true (deep, not reference)
-kitchen.singleWrapped: { wantArray(room) }         # [room] — one-element array
-kitchen.scalarWrapped: { wantArray(7) }            # [7]
-kitchen.scalarIsArr: { isArray(wantArray(7)) }     # true: a scalar is wrapped
-kitchen.scalarLen: { len(wantArray(7)) }           # 1
-kitchen.arrKept: { wantArray(.prices) }            # [2, 4, 6, 8] — unchanged
-kitchen.arrLen: { len(wantArray(.prices)) }        # 4
+kitchen.deepSame: { deep_equals([1, 2], [1, 2]) }   # true (deep, not reference)
+kitchen.singleWrapped: { want_array(room) }         # [room] — one-element array
+kitchen.scalarWrapped: { want_array(7) }            # [7]
+kitchen.scalarIsArr: { is_array(want_array(7)) }     # true: a scalar is wrapped
+kitchen.scalarLen: { len(want_array(7)) }           # 1
+kitchen.arrKept: { want_array(.prices) }            # [2, 4, 6, 8] — unchanged
+kitchen.arrLen: { len(want_array(.prices)) }        # 4
 
-# 'wantArray' is how an author reads a field that may hold a single value OR an
+# 'want_array' is how an author reads a field that may hold a single value OR an
 # array, treating the single value uniformly as a one-element collection:
-#   wantArray(x)  ->  x if x is already an array, else [x].
+#   want_array(x)  ->  x if x is already an array, else [x].
 # It is an explicit call, so this works without any hidden coercion on `for`
-# (a loop over wantArray(.syn) iterates one element; wantArray leaves the
+# (a loop over want_array(.syn) iterates one element; want_array leaves the
 # write-side strictness untouched).
-kitchen.anyFirst: { wantArray(.prices)[0] }        # 2 (element access works for
+kitchen.anyFirst: { want_array(.prices)[0] }        # 2 (element access works for
                                                     # both single value and array)
 
 # Such a helper is a plain `=>` function, so its argument type is not static:
 # the same parameter accepts a scalar in one call and an array in another.
-countOr: x => { len(wantArray(x)) }
+countOr: x => { len(want_array(x)) }
 kitchen.countScalar: { countOr(7) }                # 1 (7 is wrapped)
 kitchen.countArray: { countOr(.prices) }           # 4
 
-# `wantArray(none)` returns `none` unchanged, and `none` is falsy, so undeclared
+# `want_array(none)` returns `none` unchanged, and `none` is falsy, so undeclared
 # optional fields are safe to probe and to iterate without special-casing:
-# wantArray keeps them detectable (`== none`), if/ternary read them as false,
-# and `for x in none` runs zero times. (len(wantArray(x)) on an undeclared field
+# want_array keeps them detectable (`== none`), if/ternary read them as false,
+# and `for x in none` runs zero times. (len(want_array(x)) on an undeclared field
 # is still an error — `len` needs a real collection; use `for x in` instead.)
 kitchen.undeclared: none                             # a field that "is not set"
-kitchen.probe1: { wantArray(none) }                  # none (not "[none]")
+kitchen.probe1: { want_array(none) }                  # none (not "[none]")
 kitchen.probe2: { .deposit == none }                 # true — deposit is undeclared
 kitchen.probe3: { if .deposit { "set" } else { "missing" } }  # "missing"
 kitchen.probe4: { .deposit == none ? "none" : "set" }         # "none"
 kitchen.depositTotal: {
     s: 0
-    for d in wantArray(.deposit) {                   # .deposit is none -> 0 loops
+    for d in want_array(.deposit) {                   # .deposit is none -> 0 loops
         s = s + d
     }
     s
@@ -386,7 +386,7 @@ take: thing => {
 # ---------------------------------------------------------------------------
 # 17. The built-in namespace and shadowing.
 # ---------------------------------------------------------------------------
-# Built-ins (len, clone, deepEquals, debug, ...) may be shadowed by a user name.
+# Built-ins (len, clone, deep_equals, debug, ...) may be shadowed by a user name.
 # Shadowing works even inside a single snippet: a local named 'len' hides the
 # built-in within that scope, and 'builtin.len' still reaches the real one.
 kitchen.realLen: { builtin.len("abc") }    # 3  (no shadow here, built-in works)
@@ -401,9 +401,9 @@ kitchen.note: {
     "noted"
 }
 
-# 'findByAncestor(proto)' returns all objects whose ancestors include 'proto'.
+# 'find_by_ancestor(proto)' returns all objects whose ancestors include 'proto'.
 # (Implemented as a Go function; no visibility filter.)
-kitchen.verbsInGame: { findByAncestor(verb) }
+kitchen.verbsInGame: { find_by_ancestor(verb) }
 
 # ---------------------------------------------------------------------------
 # 18. Verbs and the command loop.
