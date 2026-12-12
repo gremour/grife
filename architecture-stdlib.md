@@ -162,6 +162,9 @@ consumed via `asList`. This keeps authorship loose (write `.syn: иди` or
 `.syn: [иди, пойти]`) while the executor always sees a list. Absent is expressed
 as `none` and is falsy, so `if not .optional` in grife detects it naturally.
 
+The list-like fields of the stdlib are `.syn`, `.template`, `.optional`,
+`.roles`, and `.names`.
+
 ---
 
 ## 6. Verbs: the command model
@@ -349,7 +352,7 @@ The grife script chooses which case to render depending on the sentence.
 
 ---
 
-## 8. The designed verb/template model (roles and clauses)
+## 8. The designed verb/template model (roles)
 
 > **Status.** The model below is the **designed** long-term direction for the
 > executor's command parsing (per `architecture.md` §11.5, the morphology-driven
@@ -365,52 +368,20 @@ The grife script chooses which case to render depending on the sentence.
 - The order of the **arguments is free**: "положить стакан на стол" and
   "положить на стол стакан" bind identically.
 - **Cases are not used to parse** commands (except the one disambiguation in
-  §8.5). Cases are used only to **generate grammatically correct phrases**.
-- **Prepositions** (and, more generally, clause markers) identify an argument's
+  §8.6). Cases are used only to **generate grammatically correct phrases**.
+- **Prepositions** (and, more generally, role markers) identify an argument's
   **role**. The class of the object (`of`) further constrains which objects fit a
   role.
 
-### 8.2 Roles and clauses — two kinds of objects
+### 8.2 A role
 
-The verb's argument structure is described by **roles**. A role is a named grife
-object; its id is meaningful because the executor uses it as the name of the
-corresponding `do` parameter. There are two idioms:
+The verb's argument structure is described by **roles**. A **role** describes a
+**slot** in the verb's syntax template — one argument of the verb. A role is a
+named grife object referenced from `.template` (and possibly from other roles'
+`.roles`); its id is just a name by which it is referenced.
 
-**Inline role (majority) — the object is itself a single clause.** It carries
-the marker and case fields directly; `what` is both role and clause:
-
-```grife
-# Bare argument: no marker. `.names` is absent → a bare (0-element) marker.
-what:
-.case: vin
-
-# Marked argument: marker "на", accuses the object's class to surface.
-into_surface:
-.names: на
-.case: vin
-.of: surface
-```
-
-**Bundle role — a role that groups several reusable clause objects.** Used when a
-role accepts several different markers (different prepositions or frames):
-
-```grife
-clause_on_surface:
-.names: на
-.case: vin
-.of: surface
-
-clause_in_container:
-.names: в
-.case: vin
-.of: container
-
-role_into:
-.clauses: [@clause_on_surface, @clause_in_container]
-```
-
-The fields of a **clause** (which inline roles carry directly and bundle roles
-delegate to):
+In the common case a role has a single, unambiguous way to be expressed. Its
+fields are:
 
 - `.names` — the marker: the exact sequence of words that introduces the
   argument. A **single string** or an **array of strings**; multi-word markers
@@ -420,40 +391,85 @@ delegate to):
 - `.case` — the case code that the argument's noun should be rendered in when
   building a phrase (see §7). This is the field that drives `render_name`.
 - `.of` — optional. The name (a bare string, **not** a reference) of a parent
-  class that an object must inherit for it to fit this clause. Absent = any
-  object fits. This is how "на" only takes a `surface`, "в" only a `container`.
+  class an object must inherit for it to fit this role. Absent = any object
+  fits. This is how "на" only takes a `surface`, "в" only a `container`.
 
-A `role` field is either `.clause` (a single reusable clause object) or
-`.clauses` (a list of them). Both are read via `asList`.
+```grife
+# Bare role: no marker. `.names` is absent → a bare (0-element) marker.
+what:
+.case: vin
 
-### 8.3 The verb template and `do` binding
+# Marked role: marker "на", objects must inherit surface.
+into_surface:
+.names: на
+.case: vin
+.of: surface
+```
 
-A verb lists its roles in `.template` — a single reference or an array of
-references (via `asList`). Each element is either an **inline role** (the object
-carries `.case`/`.names`/`.of`) or a **bundle role** (the object carries
-`.clauses`/`.clause`):
+### 8.3 Combined roles (`.roles`)
+
+When a role can be expressed in several different ways (several markers /
+prepositions or frames), it is a **combined role** carrying `.roles` — a list of
+references (via `asList`) to other roles, each a **leaf** with its own
+`.names`/`.case`/`.of`. The combined role is still **one slot and one `do`
+parameter**; its `.roles` are merely the alternative ways the player may express
+that slot.
+
+```grife
+on_surface:
+.names: на
+.case: vin
+.of: surface
+
+in_container:
+.names: в
+.case: vin
+.of: container
+
+onto:              # one slot, several ways to express it
+.roles: [@on_surface, @in_container]
+```
+
+A role is either a **leaf** (has `.names`/`.case`/`.of`) or a **combined** (has
+`.roles`). Deeper nesting is not needed in practice; the executor is free to
+accept or reject recursion.
+
+Leaves are the unit of reuse: the same leaf role may be referenced from several
+combined roles and several verbs. Two needs are met by the same data — e.g.
+`on_surface`/`in_container` are shared by `place`, and `in_container` alone is
+also enough for a narrower `into` role (see §8.7).
+
+### 8.4 The verb template and `do` binding
+
+A verb lists its roles in `.template` — a single reference or an array (via
+`asList`). Each element is a role reference (leaf, like `what`, or combined,
+like `into`):
 
 ```grife
 hammer: __verb
 .name: забить
-.template: [@what, @role_into, @role_with]
-.optional: [@role_into, @role_with]
+.template: [@what, @into, @with]
+.optional: [@into, @with]
 .do: what, into, with => { ... }
 ```
 
 Binding rules:
 
-- The **order of `.template` = the order of `do` parameters**. The executor
-  re-orders the parsed arguments to match, regardless of the player's word order.
-- The `.do` parameter name is the **object's id** for an inline role, or the
-  bundle role's id. So `do: what, into, with` binds to the roles `what`,
-  `role_into`, `role_with` by id, then positions them in `.template` order for
-  the positional `do` call.
+- The roles of `.template` are passed to `do` **by position**: the first
+  `.template` role is `do`'s first argument, the second is the second, and so
+  on. The executor parses the player's arguments (order-free), then lays them
+  out in `.template` order for the positional call.
+- **The `do` parameter names are author hints, not matched to role ids.** The
+  interpreter binds parameters positionally (`arg[i]` → the `i`-th declared
+  name), so the author may name them freely (`do: what, onto => ...`); whatever
+  they are called, they receive the roles in `.template` order. A combined
+  role's `.roles` are representations of one slot and do **not** get their own
+  parameters.
 - A **rule/constraint**: `len(.template)` must equal the number of `do`
   parameters (the interpreter enforces "too many arguments"), and the order
   matches.
 
-### 8.4 Optional roles
+### 8.5 Optional roles
 
 `.optional` lists the roles (a single ref or array, via `asList`) that may be
 **omitted** by the player. Roles not listed are required; a missed required role
@@ -473,67 +489,81 @@ falsy:
 }
 ```
 
-### 8.5 How the executor parses a command
+### 8.6 How the executor parses a command
 
 The executor is a **generic interpreter of the verb's data**, with nothing about
 specific verbs, prepositions or classes hard-coded:
 
 1. Take the tokens after the verb (the verb is first — axiom §8.1).
 2. Treat the arguments as a **bag** (order-free).
-3. For each token run, try to match a **clause**: scan the role's clauses; if a
-   clause's marker sequence matches the forthcoming tokens, that is the role, and
-   (if `.of` is set) the object must inherit the named class.
-4. A **bare** clause (empty marker) matches a token with no marker. If, within a
+3. For each token run, try to match a **role**: if the role is combined, expand
+   it into its leaf `.roles`; if a leaf's marker sequence matches the forthcoming
+   tokens, the slot is filled, and (if `.of` is set) the object must inherit the
+   named class.
+4. A **bare** role (empty marker) matches a token with no marker. If, within a
    single verb, there is more than one bare role, the case code disambiguates by
    declining the candidate (e.g. "гвоздь" → `vin` → `what`; "молотком" → `tv` →
    `with`). This is the single deliberate exception to "cases are not used to
    parse", and it applies **only** among bare roles.
-5. Bind the found arguments to `do` parameters by role id, in `.template` order,
-   filling missing optional roles with `none` (§8.4).
+5. Lay the found arguments out in `.template` order as the positional arguments
+   of the `do` call (the `do` parameter names are just author hints), filling
+   missing optional roles with `none` (§8.5).
 
-Correction falls out of the data itself: a role with a marker but no matching
-input (e.g. a second bare argument that a marked `onto` role expects) is
-rephrased by the executor using the role's `.case` — the data knows "this role
+Correction falls out of the data itself: a slot whose role has a marker but no
+matching input (e.g. a second bare argument that a marked `onto` role expects) is
+rephrased by the executor using the role's `.case` — the data knows "this slot
 wants a marker + a class", so "положить стакан стол" can be offered as
 "положить стакан **на** стол".
 
-### 8.6 Expressive examples
+### 8.7 Expressive examples
 
-**"Забить гвоздь в стол с помощью молотка"** — the designated hard case of two
-object-arguments. It works *without* case-based disambiguation because the
-instrument is carried by an explicit multi-word marker:
+A shared set of leaves serves both verbs. `what` is a bare role two verbs share;
+`on_surface` and `in_container` are marked leaves reused across combined roles.
 
 ```grife
 surface:
 container:
 tool:
 
+# Bare role, shared by both verbs.
 what:
-.case: vin                       # bare; no `.names`, no `.of`
+.case: vin                       # no `.names`, no `.of`
 
-clause_in_container:
+# Marked leaves, reused by both verbs below.
+on_surface:
+.names: на
+.case: vin
+.of: surface
+
+in_container:
 .names: в
 .case: vin
 .of: container
+```
 
-clause_with_bare:
+**"Забить гвоздь в стол с помощью молотка"** — the designated hard case of two
+object-arguments. It works *without* case-based disambiguation because the
+instrument is carried by an explicit multi-word marker:
+
+```grife
+with_bare:
 .case: tv                        # "молотком" — bare instrumental
 
-clause_with_help:
+with_help:
 .names: [с, помощью]
 .case: rod
 .of: tool
 
-role_into:
-.clauses: [@clause_in_container]
+into:                            # slot "куда": a narrower subset of `onto`
+.roles: [@in_container]
 
-role_with:
-.clauses: [@clause_with_bare, @clause_with_help]
+with:                            # slot "чем": bare OR "с помощью"
+.roles: [@with_bare, @with_help]
 
 hammer: __verb
 .name: забить
-.template: [@what, @role_into, @role_with]
-.optional: [@role_into, @role_with]
+.template: [@what, @into, @with]
+.optional: [@into, @with]
 .do: what, into, with => { ... }
 ```
 
@@ -542,42 +572,37 @@ hammer: __verb
   declension needed for parsing.
 - "забить гвоздь молотком" → two bare arguments (`гвоздь` bare-`what`-`vin`,
   `молотком` bare-`with`-`tv`); disambiguated by case among the two bare roles.
+- "забить гвоздь на стол" → rejected: `на` matches no leaf of `into` (its only
+  leaf is `in_container`, marker `в`). The `на`-leaf lives only in `place`'s
+  `onto`, which `hammer` does not reference — so the data itself keeps гвоздь
+  "забиваемым" only into a container, not onto a surface.
 
-**"Положить стакан на стол" / "в мешок"** — same role, different prepositions,
-different classes:
+**"Положить стакан на стол" / "в мешок"** — same slot, different prepositions,
+different classes. Its combined role reuses the same leaves (`on_surface`,
+`in_container`) that hammer's `into` also draws on:
 
 ```grife
-clause_on_surface:
-.names: на
-.case: vin
-.of: surface
-
-clause_in_container:
-.names: в
-.case: vin
-.of: container
+onto:
+.roles: [@on_surface, @in_container]
 
 place: __verb
 .name: положить
 .syn: [поставить, класть]
-.template: [@what, @role_onto]
-.optional: [@role_onto]
-.do: what, where => { ... }
-
-role_onto:
-.clauses: [@clause_on_surface, @clause_in_container]
+.template: [@what, @onto]
+.optional: [@onto]
+.do: what, onto => { ... }
 ```
 
-- "положить стакан на стол" → `на` → check `стол ∈ surface` → role `where`.
-- "положить стакан в мешок" → `в` → check `мешок ∈ container` → role `where`.
+- "положить стакан на стол" → `на` → check `стол ∈ surface` → slot `onto`.
+- "положить стакан в мешок" → `в` → check `мешок ∈ container` → slot `onto`.
 - "положить стакан на мешок" → `на` requires `surface`, `мешок` is `container`
   → rejected (data-driven, no hard-coding).
 - "положить стакан в север" → `в` requires `container`, `север` is not → not ok.
 
-### 8.7 The two honest limitations
+### 8.8 The two honest limitations
 
-Even with roles/clauses, two things need a deliberate decision rather than
-falling out of a template:
+Even with roles, two things need a deliberate decision rather than falling out of
+a template:
 
 - **Two roles sharing one marker in the same verb** is ambiguous. Solution as a
   data rule: within one verb, each marker must belong to at most one role. The
@@ -586,12 +611,76 @@ falling out of a template:
   either uses distinct markers or is split into separate verbs.
 - **Beyond two roles** ("забить гвоздь в стол молотком ..."):
   `.template: [@a, @b, @c]` is just a list of any length, and because binding is
-  by role id and optionality is explicit, adding a third role does not disturb the
-  scheme (see §8.4).
+  positional via `.template` order and optionality is explicit, adding a third
+  role does not disturb the scheme (see §8.4).
 
 ---
 
-## 9. Design principles, restated
+## 9. Description rendering (`.describe`)
+
+### 9.1 One rendering entry point
+
+Every descriptive object (a room, an item) presents itself to the player through a
+single field, `.describe`. The executor/script renders it uniformly with a call:
+
+```grife
+what.describe()
+```
+
+because of a language rule (see `architecture.md` § on method calls): **a
+non-function field called with `()` yields its own literal value**. So `.describe`
+may be authored in any of these forms and still render through the same call:
+
+- **A plain string** — `.describe: "Какая-то надпись"`; the call simply returns the
+  string, no computation.
+- **A lazy `=>` snippet (no parameters)** — `.describe: => { ... }`; reading it
+  computes the string, the call returns it.
+- **An explicit `=>` function (with parameters)** — `.describe: what => { ... }`;
+  the call invokes the body.
+
+No `isFunction` branching is needed: the uniform `obj.describe()` works for all
+three because calling a non-function yields the value itself.
+
+### 9.2 No engine knowledge of "rooms"
+
+The engine does not know that rooms exist, what `.title`/`.desc` mean, or how to
+collect exits. The `room` base carries its own `.describe`, which the author may
+override:
+
+```grife
+room:
+.title: "<комната>"
+.desc: "<нет описания>"
+.describe: =>
+    # build headlines/exits from .n/.s/.w/.e
+    ...
+```
+
+Rooms and items are thereby the same shape — whichever object an action refers to
+(`__player.location`, a `what` argument, a `move_player` target) renders via
+`obj.describe()`. The movement verb and the "look around" verb call it directly.
+
+### 9.3 `describe` and `look`
+
+`look` (see §8) uses the same convention:
+
+```grife
+look: __verb
+...
+.do: what => {
+    if not what { look_around.do() }   # no object → look around the room
+    else if what.describe { what.describe() }
+    else "Это ничем не примечательно"
+}
+```
+
+A per-object `.describe` override (any of the three forms in §9.1) gives that
+object a custom inspection text; an object without one falls back to the neutral
+line.
+
+---
+
+## 10. Design principles, restated
 
 - **No game rules in the engine.** The executor interprets verb data; `surface`,
   `container`, preposition→role→class mappings, word order — all live in grife
@@ -599,10 +688,10 @@ falling out of a template:
 - **Cases only for generation.** `.case` drives `render_name` when building
   phrases; parsing is driven by markers and classes. The single exception is bare
   role disambiguation (§8.5).
-- **Uniform list fields.** `.syn`, `.template`, `.optional`, `.clauses`,
-  `.clause`, `.names` are normalized through `asList` (`none`/absent → empty,
-  single → one-element, array → as-is). This is why "single or array" authorship
-  is consistent everywhere.
-- **Absent = `none`.** An unspecified `.names` is a bare clause; an omitted
+- **Uniform list fields.** `.syn`, `.template`, `.optional`, `.roles`,
+  `.names` are normalized through `asList` (`none`/absent → empty, single →
+  one-element, array → as-is). This is why "single or array" authorship is
+  consistent everywhere.
+- **Absent = `none`.** An unspecified `.names` is a bare role; an omitted
   `.optional` role is `none` inside `do`; missing forms are filled by the
   post-parse hook.

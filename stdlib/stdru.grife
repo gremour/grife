@@ -107,15 +107,27 @@ help: __verb
 "
 .fast: true
 
-# Осмотреться: отображает описание текущей комнаты.
+role_what:
+.case: vin
+
+# Осмотреть: отображает описание объекта
 look: __verb
-.name: осм
-.syn: @lookAround
-.do: => { if not __player.location { "Твоё местоположение неизвестно" }; describe(__player.location)}
+.name: осмотреть
+.syn: осм
+.template: [@role_what]
+.optional: [@role_what]
+.do: what => { 
+    if not what { look_around.do() }
+    else if what.describe { what.describe() }
+    else "Это ничем не примечательно"
+}
 .fast: true
 
-lookAround:
+# Осмотреться: отображает описание локации
+look_around: __verb
 .name: осмотреться
+.do: => { if not __player.location { "Твоё местоположение неизвестно" }; describe(__player.location)}
+.fast: true
 
 # Глагол перемещения.
 go: __verb
@@ -131,6 +143,9 @@ go: __verb
 }
 
 move_player: target => {
+    if typeOf(target) == "string" {
+        return target
+    }
     __player.location = target
     describe(target)
 }
