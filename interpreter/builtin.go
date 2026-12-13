@@ -21,7 +21,7 @@ func strq(s string) string { return fmt.Sprintf("%q", s) }
 // builtinNames is the set of names resolvable as built-in functions (priority
 // 3 in name resolution).
 var builtinNames = map[string]bool{
-	"len": true, "sum": true, "clone": true, "deep_equals": true,
+	"len": true, "sum": true, "clone": true, "deep_clone": true, "deep_equals": true,
 	"is_array": true, "is_function": true, "type_of": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
@@ -50,7 +50,12 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 		if len(args) != 1 {
 			return nil, rt.errorf(pos, "clone expects 1 argument")
 		}
-		return rt.builtinClone(args[0])
+		return rt.builtinClone(pos, args[0])
+	case "deep_clone":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "deep_clone expects 1 argument")
+		}
+		return rt.builtinDeepClone(pos, args[0])
 	case "deep_equals":
 		if len(args) != 2 {
 			return nil, rt.errorf(pos, "deep_equals expects 2 arguments")
@@ -222,32 +227,68 @@ func (rt *runtime) builtinSum(pos model.Pos, v *model.Value) (*model.Value, erro
 	return nil, rt.errorf(pos, "sum requires an array of numbers")
 }
 
-// builtinClone deep-copies an object (incl. inherited fields) or any value.
-func (rt *runtime) builtinClone(v *model.Value) (*model.Value, error) {
-	switch v.Kind {
-	case model.KindRef:
-		obj := rt.st.Get(v.Ref)
-		if obj == nil {
-			return nil, &rtError{msg: "unknown object " + strq(v.Ref)}
-		}
-		return rt.cloneObject(obj), nil
-	default:
+// builtinClone makes a new object instance of a world object: it allocates a
+// fresh object under a generated ID (base + next-free N, e.g. "ammo1") that
+// copies the source's OWN fields but keeps the source's PARENT chain by
+// reference. Inheritance stays a link, so later edits to the source's own
+// fields do not affect existing instances. Cloning a non-object value deep-copies
+// it (a plain value, no object creation).
+func (rt *runtime) builtinClone(pos model.Pos, v *model.Value) (*model.Value, error) {
+	if v.Kind != model.KindRef {
 		return cloneValue(v), nil
 	}
-}
-
-// cloneObject snapshots an object's merged field map (own fields win over
-// inherited) into an independent KindDict.
-func (rt *runtime) cloneObject(obj *model.Object) *model.Value {
-	merged := make(map[string]*model.Value)
-	rt.collectFields(obj, merged)
-	out := &model.Value{Kind: model.KindDict, Dict: make(map[string]*model.Value, len(merged))}
-	for k, v := range merged {
-		out.Dict[k] = cloneValue(v)
+	src := rt.st.Get(v.Ref)
+	if src == nil {
+		return nil, rt.errorf(pos, "unknown object %s", strq(v.Ref))
 	}
-	return out
+	return rt.instantiate(pos, src, true)
 }
 
+// builtinDeepClone makes a fully independent snapshot: a fresh object with a
+// generated ID whose fields are a resolved copy of the source (inherited fields
+// included) and no parents, breaking the inheritance chain entirely. Non-object
+// values are deep-copied.
+func (rt *runtime) builtinDeepClone(pos model.Pos, v *model.Value) (*model.Value, error) {
+	if v.Kind != model.KindRef {
+		return cloneValue(v), nil
+	}
+	src := rt.st.Get(v.Ref)
+	if src == nil {
+		return nil, rt.errorf(pos, "unknown object %s", strq(v.Ref))
+	}
+	return rt.instantiate(pos, src, false)
+}
+
+// instantiate registers a new object in the state and returns a reference to it.
+// With keepParents it copies the source's own fields and keeps its parent chain;
+// otherwise it resolves the merged field map (inherited fields included) and
+// drops all parents. Creating an object is a state mutation, so a lazy (read-only)
+// snippet is rejected.
+func (rt *runtime) instantiate(pos model.Pos, src *model.Object, keepParents bool) (*model.Value, error) {
+	if err := rt.guardWrite(pos); err != nil {
+		return nil, err
+	}
+	fields := make(map[string]*model.Value)
+	var parents []string
+	if keepParents {
+		parents = append(parents, src.Parents...)
+		for k, v := range src.Fields {
+			fields[k] = cloneValue(v)
+		}
+	} else {
+		rt.collectFields(src, fields)
+		for k, v := range fields {
+			fields[k] = cloneValue(v)
+		}
+	}
+	o := model.NewObject(rt.st.NextObjectID(src.ID), parents)
+	o.Fields = fields
+	rt.st.Add(o)
+	return model.NewRef(o.ID), nil
+}
+
+// collectFields walks the parent chain left-to-right so own fields override
+// inherited ones, collecting the merged field map.
 func (rt *runtime) collectFields(obj *model.Object, acc map[string]*model.Value) {
 	// Walk parents first so own fields override inherited ones.
 	for _, p := range obj.Parents {

@@ -156,3 +156,67 @@ __player:
 		t.Fatalf("game.intro on decoded state = %q, want the inheritor's title", val.Str)
 	}
 }
+
+// TestRoundTripDynamicObjects proves that objects created at runtime
+// (`object`, `clone`) — registered in ObjectMap under generated IDs — survive
+// Marshal→Unmarshal, and that new ID allocation after decoding does not collide
+// with them.
+func TestRoundTripDynamicObjects(t *testing.T) {
+	src := "item:\n.movable: true\nammo: item\n.title: \"патрон\"\n"
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	// Create one clone and one bare object.
+	prog, err := parser.ParseProgram(`clone(ammo)`+"\n"+`object`, model.Pos{File: "t", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	if _, _, _, err := interpreter.Evaluate(st, nil, prog, false); err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if st.Get("ammo1") == nil {
+		t.Fatalf("create: no ammo1 instance in state")
+	}
+	if st.Get("object1") == nil {
+		t.Fatalf("create: no object1 instance in state")
+	}
+
+	data, err := Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	back, err := Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	// The runtime objects and their data survive.
+	inst := back.Get("ammo1")
+	if inst == nil {
+		t.Fatal("decoded state missing ammo1")
+	}
+	if len(inst.Parents) != 1 || inst.Parents[0] != "item" {
+		t.Fatalf("decoded ammo1 Parents = %v, want [item]", inst.Parents)
+	}
+	if back.Get("object1") == nil {
+		t.Fatal("decoded state missing object1")
+	}
+
+	// New instances decode-aware: next-free-N leaves room beyond existing ones.
+	prog2, err := parser.ParseProgram(`clone(ammo)`, model.Pos{File: "t", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	val, _, _, err := interpreter.Evaluate(back, nil, prog2, false)
+	if err != nil {
+		t.Fatalf("Evaluate on decoded state: %v", err)
+	}
+	if val.Ref != "ammo2" {
+		t.Fatalf("fresh clone ID = %q, want ammo2 (decoded ammo1 still present)", val.Ref)
+	}
+}

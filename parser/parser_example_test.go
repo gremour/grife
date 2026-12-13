@@ -135,6 +135,8 @@ func Example_features() {
 	//   .lastMark: 0
 	//   .levelType: <template>
 	//     "{type_of(.level)}"
+	//   .makeItem:  => clone(item)
+	//   .makeStandalone:  => deep_clone(item)
 	//   .mood: <template>
 	//     "{.knives + .forks > 5 ? \"crowded\" : \"quiet\"}"
 	//   .name: "Kitchen"
@@ -169,8 +171,6 @@ func Example_features() {
 	//     "{len = \"abc\"\n    builtin.len(len)         # escape: the real built-in reads the local string -> 3}"
 	//   .singleWrapped: <template>
 	//     "{arr(room)}"
-	//   .snapshot: <template>
-	//     "{clone(room)}"
 	//   .some: <template>
 	//     "{describe(.knives)}"
 	//   .startsWithK: <template>

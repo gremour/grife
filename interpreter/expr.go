@@ -23,7 +23,7 @@ func (rt *runtime) evalExpr(e model.Expr, env *env) (*model.Value, error) {
 	case *model.NoneLit:
 		return model.NewValueNone(), nil
 	case *model.ObjectLit:
-		return &model.Value{Kind: model.KindDict, Dict: map[string]*model.Value{}}, nil
+		return rt.evalObjectLit(n.Pos)
 	case *model.ArrayLit:
 		return rt.evalArray(n, env)
 	case *model.Ident:
@@ -86,6 +86,20 @@ func (rt *runtime) evalArray(n *model.ArrayLit, env *env) (*model.Value, error) 
 		}
 	}
 	return model.NewArray(elems, elemKind), nil
+}
+
+// evalObjectLit implements the `object` keyword: it allocates a brand-new,
+// empty world object in the state under a generated ID (`object1`, `object2`,
+// ...) and returns a reference to it, so the caller can store it in a field of
+// another object. Creating an object is a state mutation and is therefore
+// disallowed from a lazy (read-only) snippet.
+func (rt *runtime) evalObjectLit(pos model.Pos) (*model.Value, error) {
+	if err := rt.guardWrite(pos); err != nil {
+		return nil, err
+	}
+	o := model.NewObject(rt.st.NextObjectID("object"), nil)
+	rt.st.Add(o)
+	return model.NewRef(o.ID), nil
 }
 
 // evalIdent resolves a bare name: a code-local variable first, then a global

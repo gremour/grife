@@ -64,6 +64,20 @@ func (s *State) Get(id string) *Object { return s.ObjectMap[id] }
 // intermediate state; Finalize then validates it.
 func (s *State) Add(o *Object) { s.ObjectMap[o.ID] = o }
 
+// NextObjectID returns a fresh object ID derived from base by appending the
+// smallest positive integer not already an object ID, e.g. base "ammo" yields
+// "ammo1", then "ammo2", and so on. The base itself is never returned, so a
+// runtime instance never collides with a declared object. This is how dynamic
+// object creation (`object`, `clone`, `deep_clone`) names its new objects.
+func (s *State) NextObjectID(base string) string {
+	for n := 1; ; n++ {
+		id := fmt.Sprintf("%s%d", base, n)
+		if s.ObjectMap[id] == nil {
+			return id
+		}
+	}
+}
+
 // lookupOwn returns the field value if defined on o itself, else explores the
 // parent chain left-to-right. It returns nil if the field is not found. A nil
 // parent (referencing a missing object) terminates the search.
