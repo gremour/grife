@@ -19,7 +19,7 @@ func TestInterpolatedStringEvaluation(t *testing.T) {
 		{`"x={arr.join(', ')}"`, "x=1, 2, 3"},
 	}
 	for _, tc := range cases {
-		prog, err := parser.ParseProgram(`name: "World"`+"\n"+`arr: [1, 2, 3]`+"\n"+tc.src, model.Pos{File: "t", Line: 1, Col: 1})
+		prog, err := parser.ParseProgram(`name = "World"`+"\n"+`arr = [1, 2, 3]`+"\n"+tc.src, model.Pos{File: "t", Line: 1, Col: 1})
 		if err != nil {
 			t.Fatalf("ParseProgram: %v", err)
 		}

@@ -530,12 +530,17 @@ func (p *Parser) Finalize() (*model.State, error) {
 // into an AST (filling Snippet.Ast / Function.BodyAst) and statically checked.
 // Lazy template snippets are read-only (mutation is an error there); explicit
 // `=>` functions may mutate the state.
-// objectNames returns the set of global object IDs, used by the static checker
-// to reject lazy writes to provably-object targets (`set(obj,...)`).
+// objectNames returns the set of global names (object IDs and top-level function
+// names), used by the static checker to reject lazy writes to provably-object
+// targets (`set(obj,...)`) and to forbid assigning a value directly to a global
+// name (`kitchen = 10`).
 func (p *Parser) objectNames() map[string]bool {
-	names := make(map[string]bool, len(p.state.Objects()))
+	names := make(map[string]bool, len(p.state.Objects())+len(p.fns))
 	for _, o := range p.state.Objects() {
 		names[o.ID] = true
+	}
+	for name := range p.fns {
+		names[name] = true
 	}
 	return names
 }
@@ -725,6 +730,13 @@ func parseValue(raw string, base Pos) (*model.Value, error) {
 		return model.NewValueNone(), nil
 	}
 
+	// Unbracketed array: `a, b, c` (comma-separated). This is only attempted
+	// when the value is unambiguously a list; otherwise it falls through to a
+	// plain string below. Explicit strings with commas still work via quotes.
+	if arr, err := parseBareArray(raw, base); arr != nil || err != nil {
+		return arr, err
+	}
+
 	// Array literal: `[a, b, c]`. Elements are parsed and checked for a
 	// homogeneous element type.
 	if strings.HasPrefix(raw, "[") {
@@ -817,6 +829,57 @@ func parseArray(raw string, base Pos) (*model.Value, error) {
 				pos := base
 				pos.Col += sp.start + 1 // +1 skips the opening '['
 				return nil, parseErrorf(pos, "array element type mismatch: expected %s, got %s", elemKind, el.Kind)
+			}
+		}
+		elems = append(elems, el)
+	}
+	return model.NewArray(elems, elemKind), nil
+}
+
+// parseBareArray attempts to parse a comma-separated value `a, b, c` (without
+// surrounding brackets) as an array. It returns nil (with nil error) when raw is
+// *not* an unambiguous list, so the caller falls through to parseValue's normal
+// single-value handling (typically a plain string). It is deliberately strict so
+// `.title: Ready, steady, go` — a sentence with commas — stays a string:
+//
+//   - there must be a top-level comma (bracket/brace/quote depth zero);
+//   - every element must be a single word: no spaces/tabs (a token, matching
+//     identity/word rules), so multi-word strings are never collapsed;
+//   - all elements must be of the same non-none type (homogeneous), or `none`.
+//
+// Quoted elements are allowed and compared by kind; if any check fails the
+// whole value falls back to being a plain string.
+func parseBareArray(raw string, base Pos) (*model.Value, error) {
+	spans := splitTopLevel(raw)
+	if len(spans) < 2 {
+		return nil, nil // no top-level comma: a single value, not a list
+	}
+	var elems []*model.Value
+	elemKind := model.KindNone
+	for _, sp := range spans {
+		part := strings.TrimSpace(raw[sp.start:sp.end])
+		if part == "" {
+			// An empty element (e.g. trailing comma) is not a clean list.
+			return nil, nil
+		}
+		// Reject anything that is not a single token (no internal whitespace,
+		// no parentheses), so a phrase or a parenthesised call like
+		// `foo(a, b)` is never mistaken for an array.
+		if strings.ContainsAny(part, " \t()") {
+			return nil, nil
+		}
+		el, err := parseValue(part, base)
+		if err != nil {
+			// An element that does not parse as a clean value means the whole
+			// string is not a list; fall back to a plain string.
+			return nil, nil
+		}
+		if el.Kind != model.KindNone {
+			switch {
+			case elemKind == model.KindNone:
+				elemKind = el.Kind
+			case el.Kind != elemKind:
+				return nil, nil // heterogeneous: not a clean list
 			}
 		}
 		elems = append(elems, el)

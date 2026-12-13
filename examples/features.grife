@@ -110,14 +110,16 @@ kitchen.braces: "Use \{ these \} literally."
 # Reads as: "Use { these } literally."
 
 # ---------------------------------------------------------------------------
-# 5. Local variables: ':' creates, '=' mutates.
+# 5. Local variables: '=' both declares and mutates (Python-style).
 # ---------------------------------------------------------------------------
-# A bare name is a LOCAL variable; a dotted name is an OBJECT FIELD. The dot
-# discriminates the two namespaces. Redeclaring a local in the same scope is a
-# parse error (in the spirit of Go).
+# A bare name is a LOCAL variable; `a = value` declares it when it is new and
+# mutates it when it already exists. A dotted name is an OBJECT FIELD — the dot
+# discriminates the two namespaces. Assigning a value directly to a global name
+# (a declared object/function, e.g. `kitchen = 10`) is an error: only its fields
+# may be assigned (`kitchen.knives = 10`).
 kitchen.compute: {
-    a: 1
-    b: 2
+    a = 1
+    b = 2
     a + b                  # returns 3
 }
 
@@ -155,8 +157,8 @@ kitchen.verdictShort: { .knives > 0 and .forks > 0 ? "stocked" : "empty" }
 # 'for i, x' form.
 # Loop control: 'break' stops the loop, 'continue' skips to the next iteration.
 kitchen.average: {
-    sum: 0
-    count: 0
+    sum = 0
+    count = 0
     for p in .prices {          # .prices is an array -> p is each element
         sum = sum + p
         count = count + 1
@@ -165,7 +167,7 @@ kitchen.average: {
 }
 
 kitchen.uptoThree: {
-    s: ""
+    s = ""
     for x in 10 {               # integer -> x runs 0..9
         if x == 3 { break }     # stop at 3
         s = s + str(x)
@@ -176,8 +178,8 @@ kitchen.uptoThree: {
 # 'for condition { ... }' is the condition-controlled loop (there is no separate
 # 'while'): the condition is checked first, then the body runs, then it repeats.
 kitchen.countdown: {
-    i: 3
-    out: ""
+    i = 3
+    out = ""
     for i > 0 {                 # while i is positive
         out = out + str(i)
         i = i - 1
@@ -299,7 +301,7 @@ kitchen.probe2: { .deposit == none }                 # true — deposit is undec
 kitchen.probe3: { if .deposit { "set" } else { "missing" } }  # "missing"
 kitchen.probe4: { .deposit == none ? "none" : "set" }         # "none"
 kitchen.depositTotal: {
-    s: 0
+    s = 0
     for d in arr(.deposit) {                   # .deposit is none -> 0 loops
         s = s + d
     }
@@ -349,7 +351,7 @@ kitchen.byIndex: { kitchen.stock["forks"] }      # same as get
 
 # 'for' over a dictionary yields each KEY; read the value with dict[key].
 kitchen.stockTotal: {
-    sum: 0
+    sum = 0
     for k in kitchen.stock {
         sum = sum + kitchen.stock[k]
     }
@@ -390,7 +392,7 @@ take: thing => {
 # built-in within that scope, and 'builtin.len' still reaches the real one.
 kitchen.realLen: { builtin.len("abc") }    # 3  (no shadow here, built-in works)
 kitchen.shadowDemo: {
-    len: "abc"               # this local 'len' shadows the built-in within this scope
+    len = "abc"               # this local 'len' shadows the built-in within this scope
     builtin.len(len)         # escape: the real built-in reads the local string -> 3
 }
 

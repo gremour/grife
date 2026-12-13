@@ -8,6 +8,8 @@ room:
 .ratio: 0.5
 .visited: false
 .tags: ["quiet", "dark"]
+.syn: quiet, dark
+.loc: @cellar, @room
 .n: @cellar
 
 kitchen: room

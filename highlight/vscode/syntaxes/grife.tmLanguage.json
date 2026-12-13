@@ -10,6 +10,7 @@
     { "include": "#snippet" },
     { "include": "#string" },
     { "include": "#array" },
+    { "include": "#bare-array" },
     { "include": "#reference" },
     { "include": "#number" },
     { "include": "#constant" },
@@ -107,6 +108,28 @@
         { "include": "#reference" },
         { "include": "#number" },
         { "include": "#constant" }
+      ]
+    },
+
+    "bare-array": {
+      "name": "meta.array.grife",
+      "begin": "(?:^|\\s)([^\\s,()\\[\\]{}]+)(,\\s*)",
+      "beginCaptures": {
+        "1": { "patterns": [
+          { "include": "#reference" },
+          { "include": "#number" },
+          { "include": "#constant" },
+          { "include": "#prose" }
+        ] },
+        "2": { "name": "punctuation.separator.array.grife" }
+      },
+      "end": "(?=\\r?\\n|#)",
+      "patterns": [
+        { "include": "#reference" },
+        { "include": "#number" },
+        { "include": "#constant" },
+        { "match": ",", "name": "punctuation.separator.array.grife" },
+        { "include": "#prose" }
       ]
     },
 

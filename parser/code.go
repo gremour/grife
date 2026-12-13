@@ -787,11 +787,11 @@ func (p *codeParser) parseBlock(close tokenKind, _ bool) ([]model.Stmt, error) {
 }
 
 // assignOpText maps an assignment operator token to the Op string carried by an
-// Assign node. Plain `=` and `:` carry "" (distinguished by Declare); compound
-// and update tokens keep their own text.
+// Assign node. Plain `=` carries ""; compound and update tokens keep their own
+// text.
 func assignOpText(k tokenKind) string {
 	switch k {
-	case tokAssign, tokColon:
+	case tokAssign:
 		return ""
 	case tokPlusAssign:
 		return "+="
@@ -838,33 +838,30 @@ func (p *codeParser) parseStmt() (model.Stmt, error) {
 		return nil, err
 	}
 
-	// An assignment / declaration / update: the parsed expression must be a
-	// valid lvalue and be followed by `=` (mutate), `:` (declare), a compound
-	// operator (`+=`, `-=`, `*=`, `/=`) or `++`/`--` (which carry no RHS).
-	// Anything else is a plain expression statement.
+	// An assignment / update: the parsed expression must be a valid lvalue and
+	// be followed by `=` (declare-or-assign), a compound operator (`+=`, `-=`,
+	// `*=`, `/=`) or `++`/`--` (which carry no RHS). Anything else is a plain
+	// expression statement.
 	switch x.(type) {
 	case *model.Ident, *model.FieldRef, *model.Select:
 		switch p.cur().kind {
-		case tokAssign, tokColon, tokPlusAssign, tokMinusAssign, tokStarAssign, tokSlashAssign:
+		case tokAssign, tokPlusAssign, tokMinusAssign, tokStarAssign, tokSlashAssign:
 			op := p.advance()
 			value, err := p.parseExpr()
 			if err != nil {
 				return nil, err
 			}
 			return &model.Assign{
-				Pos:     pos,
-				Target:  x,
-				Declare: op.kind == tokColon,
-				Op:      assignOpText(op.kind),
-				Value:   value,
+				Pos:    pos,
+				Target: x,
+				Op:     assignOpText(op.kind),
+				Value:  value,
 			}, nil
 		case tokInc, tokDec:
 			op := p.advance()
 			return &model.Assign{Pos: pos, Target: x, Op: op.text}, nil
 		}
 	case *model.Index:
-		// `obj["k"] = v` / `arr[i] = v` (and their compound/update forms): an
-		// index target only supports mutation, never `:`-declaration.
 		switch p.cur().kind {
 		case tokAssign, tokPlusAssign, tokMinusAssign, tokStarAssign, tokSlashAssign:
 			op := p.advance()
@@ -879,9 +876,9 @@ func (p *codeParser) parseStmt() (model.Stmt, error) {
 		}
 	}
 
-	// A non-lvalue expression followed by `=`/`:` is a pointed assignment error
+	// A non-lvalue expression followed by `=` is a pointed assignment error
 	// (e.g. `a+b = 3`), not a confusing "unexpected token" down the line.
-	if p.cur().kind == tokAssign || p.cur().kind == tokColon {
+	if p.cur().kind == tokAssign {
 		return nil, parseErrorf(pos, "cannot assign to a non-lvalue expression")
 	}
 	return &model.ExprStmt{Pos: pos, X: x}, nil

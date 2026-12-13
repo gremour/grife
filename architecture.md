@@ -80,6 +80,16 @@ dictate Go style: Go functions, methods, and variables (`rt.deepEquals`,
     only `none` (`[none, none, ...]`) is not useful and is not encouraged.
   - A sparsely-mixed `[1, 2, none, 4]` is allowed only insofar as elements fit
     the array's element type; in practice this is rarely needed.
+  - **Array literals in the data layer may omit the brackets**: a comma-separated
+    value `names: в, на` is read as a list, **provided it is unambiguously one**. This
+    keeps list fields (`.syn`, `.template`, `.roles`, `.names`, `.name_format`) terse
+    — `names: в, на` equals `names: [в, на]`. The rules make the fallback safe:
+    every element must be a single word (no spaces, no parentheses) and all
+    elements must share one non-`none` type (or be `none`), mirroring bracket
+    homogeneity. Anything that does not satisfy this — a sentence with commas
+    (multi-word elements), parenthesised calls, a heterogeneous mix, a single word —
+    stays a **plain string**, exactly as before. The author can always force a
+    string with quotes, e.g. `.name: "Ready, steady, go"`.
 - **`none`** is a special value assignable to any variable of any type. The
   variable's type is preserved when `none` is assigned — `none` is simply
   compatible with every type and does not reset the binding's type. It is
@@ -423,28 +433,30 @@ parse-time error. `arr` only widens reads that opt in.
      reads as `(len(actors) > 5) ? "crowded" : "walkable"`. `not a == b` reads as
      `not (a == b)` (not binds looser than comparisons).
 
-### Local variables and the `:` / `=` distinction
+### Local variables: `=` declares-or-assigns
 
-The colon works the same way in both layers, for consistency: it **creates a new
-binding**, while `=` **mutates an existing one**. The dot is the sole discriminator
-between the two namespaces: a bare name is a local variable, a dotted name is an
-object-dictionary field.
+The code layer uses **one** assignment operator, `=`, in Python style: assigning
+to a name creates the binding if it is new and mutates it if it already exists.
+The dot is the sole discriminator between the two namespaces: a bare name is a
+local variable, a dotted name is an object-dictionary field. A field write
+(`.total = value`, `obj.total = value`, `obj["k"] = value`) creates the field if
+it is absent and mutates it if it already exists.
 
 | Form | Meaning |
 |------|---------|
-| `total: value` | declares a *new* local variable in the current scope |
-| `total = value` | mutates an *existing* local variable |
-| `.total: value` | creates a *new* field on the current object-dictionary — identical to `set(obj, "total", value)` (object-relative) |
-| `.total = value` | mutates an *existing* field of the current object-dictionary |
+| `total = value` | declares a new local variable, or mutates an existing one, in the current scope |
+| `.total = value` | creates/mutates a field on the current object-dictionary — identical to `set(obj, "total", value)` (object-relative) |
+| `obj.total = value` | creates/mutates a field on the named object-dictionary |
+| `obj["k"] = value` / `arr[i] = value` | creates/mutates a dictionary slot or array element |
 
-- **Redeclaration is forbidden**: declaring the same local variable twice in the
-  same scope (`total: 1` then `total: 2`) is a **parse error**, in the spirit of Go.
-- Creating an already-existing **object field** via `.field: value` (or `set`)
-  is a **runtime error**: because object dictionaries are dynamic and a field may
-  exist conditionally (accessible via string keys), the collision is found at
-  runtime, not at parse time. Updating an existing field uses `.field = value`.
-- `:` creates in the context it finds: bare name → local variable; dotted name →
-  object field. `.field: value` obeys the same rules as `set(obj, "field", value)`.
+- **A *global* name (a declared object or function) cannot be reassigned a
+  value**, because only object fields may be assigned. `kitchen = 10` is an
+  error ("only its fields can be assigned"); the correct form is
+  `kitchen.knives = 10`. The static checker rejects this when the name is
+  statically known; the runtime guard covers the dynamic case too.
+- A local binding always shadows a global name of the same spelling.
+- Object dictionaries are dynamic, so a field write that finds an existing field
+  simply updates it; there is no "already declared" collision for fields.
 
 ---
 
@@ -772,7 +784,7 @@ not to fully type-check code ahead of execution.
   for `print(...)`: it is appended to the printed-output buffer instead of being
   silently discarded. This covers a bare string literal, a call that returns a
   string (e.g. `__intro.do()` in a hook), and an `if` branch whose value is a
-  string. It **never** fires for an assignment (`x: "..."`, `.field: "..."`),
+  string. It **never** fires for an assignment (`x = "..."`, `.field = "..."`),
   because an assignment's value is consumed by the assignment itself. The
   **final** statement keeps its role as the implicit return value (so a final
   string is returned, not printed) — `=> { "intro"; doThings() }` prints `intro`
@@ -1119,7 +1131,7 @@ lookAround:          # helper object, NOT a verb
 | Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy; `super()` in an overridden method re-dispatches it on the nearest ancestor |
 | Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multi-line string is raw by default, `m"..."` folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
 | Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
-| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1, none → empty loop; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `:` creates (`total: v` new local, `.total: v` new field), `=` mutates; redeclaring a local is a parse error, creating an existing object field is a runtime error; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
+| Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1, none → empty loop; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `=` declares-or-assigns in Python style (`total = v` creates a local if new, mutates if existing); a bare *global* name (declared object/function) cannot be reassigned a value — only its fields can be assigned; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
 | Functions | `=>` is a separator; **no closures** (a function sees only its parameters + the global surface; out of scope); short or block body; `return` optional — result is the last evaluated expression, or the last assigned value if the trailing statement is an assignment (meaningful for object fields, pointless for locals) |
 | Object dictionaries | one type (no separate map); reflection via `get`/`set`/`keys`/`contains` + index syntax `obj["k"]`; empty dictionary value via the `object` keyword |
 | State mutation | lazy snippets are read-only; explicit `=>` functions (verbs) may mutate the state |

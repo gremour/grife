@@ -298,18 +298,24 @@ func (rt *runtime) evalAssign(n *model.Assign, env *env) (*model.Value, error) {
 	if n.Op == "+=" || n.Op == "-=" || n.Op == "*=" || n.Op == "/=" {
 		return rt.evalCompound(n, env)
 	}
-	// Plain `=` / `:`.
+	// Plain `=`: declare-or-assign.
 	val, err := rt.evalExpr(n.Value, env)
 	if err != nil {
 		return nil, err
 	}
 	switch t := n.Target.(type) {
 	case *model.Ident:
-		if n.Declare {
-			env.def(t.Name, val)
-		} else if !rt.mutateLocal(env, t.Name, val) {
-			return nil, rt.errorf(n.Pos, "cannot assign to undeclared local %q", t.Name)
+		if rt.mutateLocal(env, t.Name, val) {
+			return val, nil
 		}
+		// Not an existing local: this would declare a new one. Forbid rebinding
+		// a global object/function — only its fields may be assigned. (The
+		// static check catches statically-known globals; this guard also covers
+		// the dynamic case.)
+		if rt.st.Get(t.Name) != nil || rt.st.Functions()[t.Name] != nil {
+			return nil, rt.errorf(n.Pos, "cannot assign a value to the global %q; only its fields can be assigned", t.Name)
+		}
+		env.def(t.Name, val)
 	default:
 		if err := rt.writeLValue(n.Target, env, val); err != nil {
 			return nil, err

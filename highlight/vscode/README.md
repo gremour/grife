@@ -12,7 +12,8 @@ Syntax highlighting for the **Grife** interactive-fiction language
 - literals: numbers (`3`, `3.14`), booleans and `none`, `@object` references;
 - quoted strings (`"…"` and `'…'`) with escape sequences and `{ … }`
   interpolation;
-- array literals `[ … ]`;
+- array literals `[ … ]` **and unbracketed comma-lists** in the declarative
+  layer (`names: в, на` is highlighted as an array of elements);
 - `{ … }` snippets and `=>` function definitions, where the embedded code layer
   gets its own scopes:
   - keywords (`if`, `else`, `for`, `in`, `break`, `continue`, `return`, `and`,

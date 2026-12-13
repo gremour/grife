@@ -67,25 +67,25 @@ func TestStaticAppendTypeMismatch(t *testing.T) {
 }
 
 func TestStaticLocalTypeFixed(t *testing.T) {
-	// Redeclaring a local in the same scope is a parse error.
-	checkErr(t, "x: 1\nx: 2", false, "already declared")
+	// `x = 1` declares a local; reassigning it keeps its type.
+	checkOk(t, "x = 1\nx = 2", false)
+	checkOk(t, "x = 1\nx = 1 + 1", false)
 	// Assigning a value of a different known type is an error.
-	checkErr(t, "x: 1\nx = \"s\"", false, "cannot assign")
-	checkOk(t, "x: 1\nx = 2", false)
+	checkErr(t, "x = 1\nx = \"s\"", false, "cannot assign")
+	// Redeclaring-or-mutating with the same type is a normal reassignment now.
+	checkOk(t, "x = 1\nx = 2\nx = 3", false)
 }
 
 func TestStaticLazyMutationForbidden(t *testing.T) {
-	// Inside a lazy template snippet, `.field:` writes to the object => error.
+	// Inside a lazy template snippet, `.field = value` writes to the object => error.
 	checkErr(t, `.note = "yes"`, true, "lazy template")
-	checkErr(t, `.note: "yes"`, true, "lazy template")
 	checkErr(t, `if x { .note = "yes" }`, true, "lazy template")
 	checkErr(t, `kitchen.note = "yes"`, true, "lazy template")
 	// The same code is fine inside an explicit `=>` function body.
 	checkOk(t, `.note = "yes"`, false)
-	checkOk(t, `.note: "yes"`, false)
 	checkOk(t, `if x { .note = "yes" }`, false)
-	// A plain local declaration is not an object mutation: allowed anywhere.
-	checkOk(t, "a: 1", true)
+	// A plain local assignment is not an object mutation: allowed anywhere.
+	checkOk(t, "a = 1", true)
 }
 
 func TestStaticLazySetOnObjectForbidden(t *testing.T) {
@@ -116,9 +116,9 @@ func TestStaticLazySetOnObjectForbidden(t *testing.T) {
 			t.Fatalf("CheckProgramIn(%q) unexpected error: %v", src, err)
 		}
 	}
-	checkOkProg(`set(thing, "k", 1)`)          // unknown name, not provably an object
-	checkOkProg("d: object\nset(d, \"k\", 1)") // local dict is not a global object
-	checkOkProg("arr: [1]\nappend(arr, 2)")    // array ops are fine in lazy
+	checkOkProg(`set(thing, "k", 1)`)           // unknown name, not provably an object
+	checkOkProg("d = object\nset(d, \"k\", 1)") // local dict is not a global object
+	checkOkProg("arr = [1]\nappend(arr, 2)")    // array ops are fine in lazy
 
 	// set() on a known object is allowed inside an explicit `=>` function body.
 	if err := CheckProgramIn(prog, false, objects); err != nil {
@@ -130,6 +130,46 @@ func TestStaticLazySetOnObjectForbidden(t *testing.T) {
 	if err := CheckProgramIn(prog, true, nil); err != nil {
 		t.Fatalf("set() should pass without object knowledge, got: %v", err)
 	}
+}
+
+func TestStaticCannotRebindGlobal(t *testing.T) {
+	// A bare name that is a global object/function cannot be assigned a value:
+	// only its fields can be assigned (`kitchen.knives = 10`, not `kitchen = 10`).
+	objects := map[string]bool{"kitchen": true, "look": true}
+
+	checkBad := func(src, substr string) {
+		p, err := ParseProgram(src, model.Pos{File: "check.grife", Line: 1, Col: 1})
+		if err != nil {
+			t.Fatalf("ParseProgram(%q) error: %v", src, err)
+		}
+		cerr := CheckProgramIn(p, true, objects)
+		if cerr == nil {
+			t.Fatalf("CheckProgramIn(%q): expected error containing %q, got none", src, substr)
+		}
+		if !strings.Contains(cerr.Error(), substr) {
+			t.Fatalf("CheckProgramIn(%q) error = %q, want it to contain %q", src, cerr.Error(), substr)
+		}
+	}
+	checkGood := func(src string) {
+		p, err := ParseProgram(src, model.Pos{File: "check.grife", Line: 1, Col: 1})
+		if err != nil {
+			t.Fatalf("ParseProgram(%q) error: %v", src, err)
+		}
+		// Use a mutable (non-lazy) context so field assignment is permitted.
+		if err := CheckProgramIn(p, false, objects); err != nil {
+			t.Fatalf("CheckProgramIn(%q) unexpected error: %v", src, err)
+		}
+	}
+
+	// Assigning to a global object/function name is rejected.
+	checkBad("kitchen = 10", "global")
+	checkBad("look = 42", "global")
+	// Assigning to a field of a global is fine.
+	checkGood("kitchen.knives = 10")
+	// Assigning to a fresh local is fine even if it is not a global.
+	checkGood("kitchenCount = 10")
+	// A local binding shadows a global: local is fine.
+	checkGood("p = 1\np = 2")
 }
 
 func TestStaticForInVariable(t *testing.T) {
@@ -185,7 +225,7 @@ func TestFinalizeFillsASTs(t *testing.T) {
 			"cellar: room\n"+
 			"knives: room\n"+
 			"forks: room\n"+
-			".sum: { a: 1\n    b: 2\n    a + b }\n"+
+			".sum: { a = 1\n    b = 2\n    a + b }\n"+
 			"nav: room\n"+
 			"arc: args => { arg1 + arg2 }\n"))
 	if err != nil {

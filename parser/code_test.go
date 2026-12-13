@@ -152,7 +152,9 @@ func TestParseArrayLit(t *testing.T) {
 }
 
 func TestParseAssignmentAndDecl(t *testing.T) {
-	prog, err := ParseProgram(`x: 1
+	// `=` is a single operator: `x = 1` declares a new local (or assigns an
+	// existing one); both become a plain Assign (Op "").
+	prog, err := ParseProgram(`x = 1
 x = x + 1
 .note = "h"`, model.Pos{File: "t", Line: 1})
 	if err != nil {
@@ -162,12 +164,15 @@ x = x + 1
 		t.Fatalf("expected 3 statements, got %d", len(prog.Body))
 	}
 	decl, ok := prog.Body[0].(*model.Assign)
-	if !ok || !decl.Declare {
-		t.Fatalf("stmt0 should be declare Assign, got %#v", prog.Body[0])
+	if !ok || decl.Op != "" {
+		t.Fatalf("stmt0 should be a plain Assign, got %#v", prog.Body[0])
+	}
+	if _, ok := decl.Target.(*model.Ident); !ok {
+		t.Fatalf("stmt0 target should be Ident, got %T", decl.Target)
 	}
 	assign, ok := prog.Body[1].(*model.Assign)
-	if !ok || assign.Declare {
-		t.Fatalf("stmt1 should be mutate Assign, got %#v", prog.Body[1])
+	if !ok || assign.Op != "" {
+		t.Fatalf("stmt1 should be a plain Assign, got %#v", prog.Body[1])
 	}
 	if _, ok := assign.Target.(*model.Ident); !ok {
 		t.Fatalf("stmt1 target should be Ident, got %T", assign.Target)
@@ -193,8 +198,8 @@ arr[0] = 2`, model.Pos{File: "t", Line: 1})
 	}
 	for i, st := range prog.Body {
 		as, ok := st.(*model.Assign)
-		if !ok || as.Declare {
-			t.Fatalf("stmt%d should be a mutate Assign, got %T", i, st)
+		if !ok || as.Op != "" {
+			t.Fatalf("stmt%d should be a plain Assign, got %T", i, st)
 		}
 		if _, ok := as.Target.(*model.Index); !ok {
 			t.Fatalf("stmt%d target should be Index, got %T", i, as.Target)
@@ -204,7 +209,7 @@ arr[0] = 2`, model.Pos{File: "t", Line: 1})
 
 func TestParseNonLvalueAssignment(t *testing.T) {
 	// `a+b = 3` must be a pointed error, not a misleading "unexpected token".
-	for _, src := range []string{`a + b = 3`, `f() = 3`, `a + b : 3`} {
+	for _, src := range []string{`a + b = 3`, `f() = 3`} {
 		_, err := ParseProgram(src, model.Pos{File: "t", Line: 1})
 		if err == nil {
 			t.Fatalf("ParseProgram(%q): expected a non-lvalue error", src)
@@ -356,7 +361,7 @@ func TestParseSingleQuoteInterpolation(t *testing.T) {
 }
 
 func TestParseBlockStatement(t *testing.T) {
-	prog, err := ParseProgram(`{ a: 1 }`, model.Pos{File: "t", Line: 1})
+	prog, err := ParseProgram(`{ a = 1 }`, model.Pos{File: "t", Line: 1})
 	if err != nil {
 		t.Fatalf("ParseProgram: %v", err)
 	}
@@ -577,7 +582,7 @@ func TestParseReturnBare(t *testing.T) {
 }
 
 func TestParseElseIfChain(t *testing.T) {
-	prog := parseProg(t, `if a { x: 1 } else if b { x: 2 } else { x: 3 }`)
+	prog := parseProg(t, `if a { x = 1 } else if b { x = 2 } else { x = 3 }`)
 	iff, ok := prog.Body[0].(*model.If)
 	if !ok {
 		t.Fatalf("expected If, got %T", prog.Body[0])
@@ -621,11 +626,11 @@ func TestParseCommentsAndBang(t *testing.T) {
 // TestParseSemicolonSeparator ensures `;` separates statements on one line, the
 // same way a newline does, and is allowed (even trailing) inside a block.
 func TestParseSemicolonSeparator(t *testing.T) {
-	prog := parseProg(t, "a = 1; b = a + 2; c: b;")
+	prog := parseProg(t, "a = 1; b = a + 2; c = b;")
 	if len(prog.Body) != 3 {
 		t.Fatalf("expected 3 statements, got %d", len(prog.Body))
 	}
-	// The last statement must be a declaration `c: b`.
+	// The last statement must be a plain assignment `c = b`.
 	if _, ok := prog.Body[2].(*model.Assign); !ok {
 		t.Fatalf("last stmt should be Assign, got %T", prog.Body[2])
 	}
