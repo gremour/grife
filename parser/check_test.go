@@ -116,9 +116,9 @@ func TestStaticLazySetOnObjectForbidden(t *testing.T) {
 			t.Fatalf("CheckProgramIn(%q) unexpected error: %v", src, err)
 		}
 	}
-	checkOkProg(`set(thing, "k", 1)`)           // unknown name, not provably an object
-	checkOkProg("d = object\nset(d, \"k\", 1)") // local dict is not a global object
-	checkOkProg("arr = [1]\nappend(arr, 2)")    // array ops are fine in lazy
+	checkOkProg(`set(thing, "k", 1)`)              // unknown name, not provably an object
+	checkOkProg(`set(kitchen.stock, "k", 1)`)      // arg0 is a Select (a dict value), not an object Ident
+	checkOkProg(`arr = [1]` + "\n" + `append(arr, 2)`) // array ops are fine in lazy
 
 	// set() on a known object is allowed inside an explicit `=>` function body.
 	if err := CheckProgramIn(prog, false, objects); err != nil {

@@ -334,6 +334,10 @@ func (c *codeChecker) checkExpr(e model.Expr) stype {
 	case *model.NoneLit:
 		return stype{kind: stNone}
 	case *model.ObjectLit:
+		// The `object` keyword allocates a new world object — a state mutation.
+		if c.lazy {
+			c.fail(n.Pos, "cannot create an object in a lazy template; only explicit `=>` functions may mutate")
+		}
 		return stype{kind: stUnknown}
 	case *model.ArrayLit:
 		return c.checkArray(n)
@@ -573,6 +577,16 @@ func (c *codeChecker) checkCall(n *model.Call) stype {
 		len(n.Args) >= 1 {
 		if obj, ok := n.Args[0].(*model.Ident); ok && c.isObjectName(obj.Name) {
 			c.fail(n.Pos, "cannot write to object %q via set() in a lazy template; only explicit `=>` functions may mutate", obj.Name)
+			return stype{kind: stUnknown}
+		}
+	}
+	// `clone` / `deep_clone` of a world object allocate a new object — a state
+	// mutation, so it is rejected in a lazy template. Cloning a non-object value
+	// is a plain value copy and stays allowed.
+	if id, ok := n.Fn.(*model.Ident); ok && c.lazy &&
+		(id.Name == "clone" || id.Name == "deep_clone") && len(n.Args) >= 1 {
+		if obj, ok := n.Args[0].(*model.Ident); ok && c.isObjectName(obj.Name) {
+			c.fail(n.Pos, "cannot clone %q in a lazy template; only explicit `=>` functions may create objects", obj.Name)
 			return stype{kind: stUnknown}
 		}
 	}

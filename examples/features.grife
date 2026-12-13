@@ -359,11 +359,16 @@ kitchen.stockTotal: {
 }
 
 # ---------------------------------------------------------------------------
-# 15. Cloning: clone(obj) — a deep copy.
+# 15. Cloning: clone(obj) makes a new object instance.
 # ---------------------------------------------------------------------------
-# Inheritance is a reference; clone(obj) makes an independent deep snapshot that
-# does NOT follow later changes to the original.
-kitchen.snapshot: { clone(room) }
+# Inheriting from an object is a reference; clone(item) creates a NEW world
+# object with its own unique ID (item1, item2, ...) that copies item's own fields
+# and keeps item's parents, so later edits to item's own fields do not affect
+# existing clones. Creating an object is a state change, so it happens only inside
+# an explicit '=>' function — never in a lazy template snippet. deep_clone(item)
+# breaks the inheritance entirely: an independent snapshot with no parents.
+kitchen.makeItem: => clone(item)
+kitchen.makeStandalone: => deep_clone(item)
 
 # ---------------------------------------------------------------------------
 # 16. Read-only snippets vs mutating functions.

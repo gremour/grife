@@ -513,9 +513,13 @@ it is absent and mutates it if it already exists.
 
 - Built-in functions (`len`, `sum`, `clone`, future `pow`, etc.) follow a
   resolution-priority rule and **may be shadowed** by user objects/functions.
-- `clone(obj)` — a built-in that creates a **deep copy** of an object (including
-  an inherited one) at the moment of its execution. This is the explicit way to
-  snapshot an object's state, as opposed to implicit reference-inheritance.
+- `clone(obj)` — a built-in that creates a **new object instance** of a world
+  object (see §8.6 for the full semantics). It allocates a fresh object in the
+  state under a generated ID, copies the source's **own** fields, and keeps the
+  source's **parent** chain by reference, returning a reference to the new
+  object. `deep_clone(obj)` instead takes a fully independent snapshot: it
+  resolves the merged field map (inherited fields included) and drops all
+  parents.
 - `exit()` — requests the game to end after the current command finishes. The
   interpreter records the request (surfaced to the executor, which sets its
   result's exit flag); the player then stops the loop. It yields no value.
@@ -532,9 +536,10 @@ it is absent and mutates it if it already exists.
   user may **introduce their own name** (e.g. an object or function `copy`) that
   resolves to the user entity and shadows `clone` — but only if the user named
   their entity `clone`; then a targeted escape hatch gives `builtin.clone(...)`.
-- A typical use inside a snippet: `room.copy: clone(room)` — the field `copy` in
-  `room` holds a deep copy made at the moment the snippet is evaluated; later
-  changes to `room` do not affect the copy.
+- A typical use inside a snippet: `room.copy = clone(room)` — the field `copy`
+  in `room` holds a new instance created at the moment the snippet is evaluated;
+  later changes to `room`'s own fields do not affect it, but changes to a shared
+  parent (via inheritance) do.
 - A user function-copy without built-in shadowing is possible, e.g.
   `snapshot: obj => clone(obj)` — a wrapper over the built-in.
 - Name resolution priority rule:
@@ -565,7 +570,8 @@ it is absent and mutates it if it already exists.
   - `set(obj, "field", value)` — write a field by its string name;
   - `keys(obj)` — the full list of fields of an object;
   - `contains(obj, "field")` — whether the object has a field;
-  - `object` — keyword producing a fresh empty object-dictionary (as a value).
+  - `object` — keyword allocating a fresh, empty **world object** in the state
+    under a generated ID (see §8.6).
 - **Index-access syntax is supported**: `obj["key"]` is sugar over
   `get(obj, "key")`. This lets nested/repeated store lookups read naturally.
 - String-named access is **not checked at parse time** — an unknown key is not a
@@ -586,6 +592,48 @@ it is absent and mutates it if it already exists.
   inventory. `.field: value` creating a new field is legal here.
 - Reading in a lazy snippet and mutating in an explicit function is the intended
   split: the rendered world is read-only on demand; actions change it on demand.
+
+### 8.6 Dynamic object creation
+
+World objects can be created at runtime (not only declared at parse time), giving
+natural support for countable items (e.g. ammunition, food, coins) where each
+instance is a distinct, addressable object.
+
+- **`object`** — allocates a brand-new, empty world object in the state and
+  returns a reference to it. It can then be populated via `set(obj, ...)`,
+  `obj["k"] = v`, or (through a ref) field writes, and stored in another
+  object's field.
+- **`clone(obj)` / `deep_clone(obj)`** — create a new world object that is an
+  instance of `obj`:
+  - `clone(obj)` copies `obj`'s **own** fields and keeps **`obj`'s parent chain**
+    by reference. The new instance inherits the source's *parents*, **not** the
+    source itself — e.g. `clone(ammo)` (where `ammo: item`) inherits `item`.
+    Because inheritance stays a link, later edits to the source's own fields do
+    not affect existing instances, but edits to a shared parent (via inheritance)
+    do. The source is never mutated.
+  - `deep_clone(obj)` is a fully independent snapshot: it resolves the merged
+    field map (inherited fields included) and drops all parents, breaking the
+    inheritance chain entirely. Later edits to the source — own or inherited —
+    do not leak into it.
+  - Cloning a **non-object** value (arrays, strings, numbers, ...) is a plain
+    value deep-copy and creates no object.
+- **IDs are generated deterministically**: `base` + next-free N. `object` yields
+  `object1`, `object2`, ...; `clone(ammo)` yields `ammo1`, `ammo2`, ... The base
+  for a clone is the source's object ID. N is the smallest positive integer
+  whose `baseN` is not already an object ID, so generated IDs never collide with
+  each other **or** with a declared object that happens to be named `ammo1`. The
+  scheme is deterministic and survives save/load — there is no separate counter
+  field; lookup scans the `State.ObjectMap`, so after a round-trip new instances
+  continue from the next free N.
+- **Object creation is a state mutation.** Like any state write it is forbidden
+  in a lazy (read-only) snippet — `object`, `clone(obj)`, and `deep_clone(obj)`
+  where `obj` is a world object are rejected in `{ ... }` templates (a static
+  parse error and a runtime guard). Cloning a plain value stays allowed
+  anywhere. Creation happens inside explicit `=>` functions.
+- Instances behave like any other object: they are addressable by their ID
+  (so `str(instance)` renders the ID and `inherits(proto)` reflects their parent
+  chain), and their names can be read for grouping (e.g. "5 патронов" from the
+  shared `.name` while distinguishing the instances by their distinct refs).
 
 ---
 
@@ -1128,7 +1176,7 @@ lookAround:          # helper object, NOT a verb
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len` (`len(none)==0`); `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove`, `removeAt`, `insertAt` |
 | String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multi-line strings are raw by default, `m"..."` folds EOLs (single EOL→space, blank line→one EOL); escapes `\\` `\"` `\'` `\n` `\{` `\}`; unrecognized escape `\x` → `x`; interchangeable `"`/`'` delimiters; code-layer `{...}` interpolation splices evaluated expressions |
 | Morphology | declinable words carry `_case` forms (`rod/dat/vin/tv/pr`); `name` is the nominative (no `name_im`); a full name is an ordered list of `word` objects in the item's `.name_format` (the item itself is the head noun; `.name` is a single token, never containing a space); a word declines by default, `.fixed_case: true` renders it verbatim (e.g. the genitive "великана" in "ключ великана"). Render the full name via the grife function `rn(obj, case)` (stdlib), which walks `.name_format` and reads each slot's ready case form (`name_rod`, …), verbatim for fixed words. Russian generation stays in the engine as the Go built-in `decline_ru(word, case, gender)`, which fills each word's `name_*` fields at compile time (the author may hand-write exceptions); `rn` reads only ready fields. The surrounding scheme is stdlib grife, run by the `on_compile` hook over the sources. Authors can override any form or support another language by redefining `rn` |
-| Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `clone(obj)` builds a deep copy; `super()` in an overridden method re-dispatches it on the nearest ancestor |
+| Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `object`/`clone(obj)` create new runtime instances (generated IDs, see §8.6); `deep_clone(obj)` breaks inheritance; `super()` in an overridden method re-dispatches it on the nearest ancestor |
 | Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multi-line string is raw by default, `m"..."` folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
 | Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
 | Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1, none → empty loop; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `=` declares-or-assigns in Python style (`total = v` creates a local if new, mutates if existing); a bare *global* name (declared object/function) cannot be reassigned a value — only its fields can be assigned; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
@@ -1136,7 +1184,7 @@ lookAround:          # helper object, NOT a verb
 | Object dictionaries | one type (no separate map); reflection via `get`/`set`/`keys`/`contains` + index syntax `obj["k"]`; empty dictionary value via the `object` keyword |
 | State mutation | lazy snippets are read-only; explicit `=>` functions (verbs) may mutate the state |
 | Built-in namespace | shadowing + surgical escape via `builtin.*`; no `_`-prefix |
-| Cross-layer visibility | built-ins callable only inside snippets; data layer holds only data; `clone`/`len`/`sum` available in the code layer |
+| Cross-layer visibility | built-ins callable only inside snippets; data layer holds only data; `clone`/`deep_clone`/`len`/`sum` available in the code layer |
 | Parser/AST | hand-written recursive descent + Pratt; custom AST; parse errors printed Rust-style (offending source line + a `^^^^^^` caret run under the token, with `file:line:column` in the margin) |
 | Snippet storage | snippet objects next to data (via `__code`), each with a source position; the snippet↔source mapping lives in the state's optional debug info |
 | Errors | parse (static, `file:line:col + source line + cause`, Rust-style caret with `file:line:column` in the margin) and runtime (dynamic, with snippet path trace; optional source excerpt via the state's debug info) |

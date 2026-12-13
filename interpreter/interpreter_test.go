@@ -627,6 +627,128 @@ s.desc`, false)
 	expect(t, got, "You are in The Den.")
 }
 
+// TestEvalCloneInheritsAndInstance locks in clone semantics: a clone is a new
+// object with its own ID that copies the source's OWN fields and keeps the
+// source's PARENT chain by reference. Editing the source's own fields does not
+// affect existing instances, but editing an inherited (parent) field does.
+func TestEvalCloneInheritsAndInstance(t *testing.T) {
+	grife := "item:\n.movable: true\nammo: item\n.name: \"патрон\"\n.uses: 5\n"
+	// The clone carries the copied own fields and the inherited parent ones.
+	got, _, err := evalState(t, grife, "", `a = clone(ammo)
+str(a.name) + "/" + str(a.uses) + "/" + str(a.movable)`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "патрон/5/true")
+	// It inherits the parent chain (item), not the source itself (ammo).
+	got, _, err = evalState(t, grife, "", `a = clone(ammo)
+str(a.inherits(item)) + "/" + str(a.inherits(ammo))`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true/false")
+	// Changing the source's OWN fields does not affect an existing instance.
+	got, _, err = evalState(t, grife, "", `a = clone(ammo)
+set(ammo, "uses", 99)
+a.uses`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "5")
+	// Changing an inherited (parent) field does affect it: inheritance is a ref.
+	got, _, err = evalState(t, grife, "", `a = clone(ammo)
+set(item, "movable", false)
+a.movable`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false")
+}
+
+// TestEvalDeepCloneBreaksInheritance locks in deep_clone semantics: a fully
+// independent snapshot that resolves the merged field map and drops all parents.
+func TestEvalDeepCloneBreaksInheritance(t *testing.T) {
+	grife := "item:\n.movable: true\nammo: item\n.name: \"патрон\"\n.uses: 5\n"
+	// Merged fields resolved (inherited included); no parent chain remains.
+	got, _, err := evalState(t, grife, "", `d = deep_clone(ammo)
+str(d.movable) + "/" + str(d.inherits(item))`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true/false")
+	// It is a snapshot: later edits to the source (own or inherited) do not leak.
+	got, _, err = evalState(t, grife, "", `d = deep_clone(ammo)
+set(ammo, "uses", 99)
+set(item, "movable", false)
+str(d.uses) + "/" + str(d.movable)`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "5/true")
+}
+
+// TestEvalCloneUniqueIdsAndInventory models the ammo-in-inventory scenario:
+// cloning a template in a loop yields distinct, independent instances, each
+// addressed by a unique generated ID (base + next free N).
+func TestEvalCloneUniqueIdsAndInventory(t *testing.T) {
+	grife := "item:\nammo: item\n.name: \"патрон\"\n"
+	// The generated IDs are unique and non-colliding.
+	got, _, err := evalState(t, grife, "", `a = clone(ammo)
+b = clone(ammo)
+c = clone(ammo)
+str(a) + "," + str(b) + "," + str(c)`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "ammo1,ammo2,ammo3")
+
+	// Build an inventory of five clones in a loop; each is a distinct reference.
+	got, _, err = evalState(t, grife, "", `inv = []
+i = 0
+for i < 5 {
+    inv.append(clone(ammo))
+    i = i + 1
+}
+len(inv)`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "5")
+
+	// The instances are distinct (different IDs) but share the display name, so
+	// they can be grouped by name (e.g. "5 патронов") at presentation time.
+	got, _, err = evalState(t, grife, "", `inv = []
+inv.append(clone(ammo))
+inv.append(clone(ammo))
+str(inv[0].name) + "/" + str(inv[0] == inv[1])`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "патрон/false")
+}
+
+// TestEvalCloneObjectLazyForbidden locks in the read-only guard: creating an
+// object via `object`/`clone(obj)`/`deep_clone(obj)` is rejected from a lazy
+// template snippet, while cloning a plain value stays allowed.
+func TestEvalCloneObjectLazyForbidden(t *testing.T) {
+	grife := "item:\nammo: item\n"
+	if _, _, err := evalState(t, grife, "", `object`, true); err == nil {
+		t.Fatal("expected an error: `object` in a lazy snippet")
+	}
+	if _, _, err := evalState(t, grife, "", `clone(ammo)`, true); err == nil {
+		t.Fatal("expected an error: `clone(obj)` in a lazy snippet")
+	}
+	if _, _, err := evalState(t, grife, "", `deep_clone(ammo)`, true); err == nil {
+		t.Fatal("expected an error: `deep_clone(obj)` in a lazy snippet")
+	}
+	// Cloning a non-object value is a plain copy and stays fine in a lazy snippet.
+	if got, _, err := evalState(t, grife, "", `clone([1,2])`, true); err != nil {
+		t.Fatalf("value clone in a lazy snippet: %v", err)
+	} else {
+		expect(t, got, "[1, 2]")
+	}
+}
+
 func TestEvalDeepEquals(t *testing.T) {
 	got, _, err := evalString(t, `deep_equals([1,2], [1,2])`)
 	if err != nil {
@@ -985,15 +1107,33 @@ func TestEvalErrorCarriesOwnerPath(t *testing.T) {
 }
 
 func TestEvalObjectKeyword(t *testing.T) {
-	// `object` is a keyword yielding a fresh, empty dictionary value that can be
-	// populated directly.
-	got, _, err := evalString(t, `d = object
-d["a"] = 1
-get(d, "a")`)
+	// `object` allocates a fresh, empty world object under a generated ID
+	// (base + next free N: object1, object2, ...) and returns a reference to it,
+	// which can be populated by field/key write. Allocating is a state mutation,
+	// so it happens in a function context, never a lazy snippet.
+	grife := "kitchen:\n"
+	got, _, err := evalState(t, grife, "", `d = object
+set(d, "a", 1)
+get(d, "a")`, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(t, got, "1")
+
+	// Every evaluation allocates a distinct, non-colliding ID.
+	ids, _, err := evalState(t, grife, "", `a = object
+b = object
+c = object
+str(a) + " " + str(b) + " " + str(c)`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, ids, "object1 object2 object3")
+
+	// Creating an object from a lazy snippet is rejected (read-only context).
+	if _, _, err := evalString(t, `d = object`); err == nil {
+		t.Fatal("expected an error creating an object in a lazy snippet")
+	}
 }
 
 func TestEvalNestedCallChainTrace(t *testing.T) {
@@ -1032,11 +1172,10 @@ func TestEvalTemplateErrorCarriesOwnerPath(t *testing.T) {
 func TestEvalMissingFieldReadsNone(t *testing.T) {
 	const game = "ship:\n.hold: 3\n"
 	cases := []struct{ code, want string }{
-		{"ship.missing == none", "true"},             // object field via select
-		{"ship.missing", "none"},                     // select reads none
-		{"ship[\"missing\"] == none", "true"},        // object field via index
-		{"ship.hold == none", "false"},               // present field is not none
-		{"clone(ship)[\"missing\"] == none", "true"}, // dictionary missing key
+		{"ship.missing == none", "true"},      // object field via select
+		{"ship.missing", "none"},              // select reads none
+		{"ship[\"missing\"] == none", "true"}, // object field via index
+		{"ship.hold == none", "false"},        // present field is not none
 	}
 	for _, c := range cases {
 		got, _, err := evalState(t, game, "", c.code, true)
@@ -1045,6 +1184,14 @@ func TestEvalMissingFieldReadsNone(t *testing.T) {
 			continue
 		}
 		expect(t, got, c.want)
+	}
+	// Reading a missing key of a fresh instance also yields none. clone(ship)
+	// allocates an object (a state mutation), so it runs in a function context.
+	got, _, err := evalState(t, game, "", `clone(ship)["missing"] == none`, false)
+	if err != nil {
+		t.Errorf("clone missing: %v", err)
+	} else {
+		expect(t, got, "true")
 	}
 }
 
