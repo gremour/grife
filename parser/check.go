@@ -77,9 +77,9 @@ type codeChecker struct {
 	err       error           // first static error found
 }
 
-// isObjectName reports whether name is a *global* object in the state (not a
-// local binding, shadowed by a function/builtin, etc.). Only meaningful when the
-// caller provided the object-name map.
+// isObjectName reports whether name is a *global* name in the state (an object
+// or a top-level function), not a local binding shadowed by one. Only meaningful
+// when the caller provided the object-name map.
 func (c *codeChecker) isObjectName(name string) bool {
 	if c.objects == nil {
 		return false
@@ -88,6 +88,13 @@ func (c *codeChecker) isObjectName(name string) bool {
 		return false // a local binding shadows any global object
 	}
 	return c.objects[name]
+}
+
+// isGlobalName reports whether a bare name refers to a global object/function in
+// the state. Assigning a value directly to such a name (`kitchen = 10`) is
+// forbidden — only their fields may be assigned. A local binding always shadows.
+func (c *codeChecker) isGlobalName(name string) bool {
+	return c.isObjectName(name)
 }
 
 // lookupLocal checks only the current scope chain for a name, without the
@@ -253,8 +260,10 @@ func (c *codeChecker) checkAssign(n *model.Assign) {
 		}
 	}
 
+	isUpdate := n.Op == "+=" || n.Op == "-=" || n.Op == "*=" || n.Op == "/="
+
 	// `++` / `--` carry no RHS expression to type-check; only the lvalue matters.
-	// The lvalue must be a declared local (bare `: x`-bound) or a field target.
+	// The lvalue must be a declared local or a field target.
 	if n.Op == "++" || n.Op == "--" {
 		if ident, ok := n.Target.(*model.Ident); ok {
 			if _, declared := c.lookupLocal(ident.Name); !declared {
@@ -268,15 +277,26 @@ func (c *codeChecker) checkAssign(n *model.Assign) {
 
 	vt := c.checkExpr(n.Value)
 
-	// `:` declares a fresh local binding (type fixed here); `=` mutates an
-	// existing one.
 	if ident, ok := n.Target.(*model.Ident); ok {
-		if n.Declare {
-			if !c.declare(ident.Name, vt) {
-				c.fail(n.Pos, "local %q is already declared in this scope", ident.Name)
+		if isUpdate {
+			// Compound ops read the lvalue first, so the local must already exist.
+			if _, declared := c.lookupLocal(ident.Name); !declared {
+				c.fail(n.Pos, "cannot %s undeclared local %q", n.Op, ident.Name)
 			}
 			return
 		}
+		if _, declared := c.lookupLocal(ident.Name); !declared {
+			// A fresh local binding (type fixed here) — unless the name is a
+			// global object/function, which must never be rebound: only its
+			// fields can be assigned (`kitchen.knives = 10`, not `kitchen = 10`).
+			if c.isGlobalName(ident.Name) {
+				c.fail(n.Pos, "cannot assign a value to the global %q; only its fields can be assigned", ident.Name)
+				return
+			}
+			c.declare(ident.Name, vt)
+			return
+		}
+		// Mutating an existing local: the new value must keep its type.
 		cur := c.lookup(ident.Name)
 		if cur.kind != stUnknown && vt.kind != stUnknown && vt.kind != stNone &&
 			cur.kind != stNone && cur.kind != vt.kind {

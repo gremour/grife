@@ -124,6 +124,84 @@ kitchen: room
 	assert.Equal(t, model.KindNone, mixed.Array[2].Kind)
 }
 
+// Unbracketed arrays: comma-separated values without surrounding brackets are
+// read as arrays when they are unambiguously a list — each element a single
+// word, all of the same type. Otherwise the value stays a plain string.
+func TestUnbracketedArrays(t *testing.T) {
+	s := mustParse(t, `
+room:
+kitchen: room
+.names: в, на
+.tags: quiet, dark
+.levels: 1, 2, 3
+.refs: @room, none
+.mixed: red, blue, none
+.title: Ready, steady, go
+.call: foo(a, b)
+.quoted: "Ready, steady, go"
+`)
+	kitchen := s.Get("kitchen")
+
+	// A comma-separated list of single-word strings becomes a string array.
+	names := kitchen.Fields["names"]
+	require.Equal(t, model.KindArray, names.Kind)
+	assert.Equal(t, model.KindString, names.ElemKind)
+	require.Len(t, names.Array, 2)
+	assert.Equal(t, "в", names.Array[0].Str)
+	assert.Equal(t, "на", names.Array[1].Str)
+
+	tags := kitchen.Fields["tags"]
+	require.Equal(t, model.KindArray, tags.Kind)
+	require.Len(t, tags.Array, 2)
+	assert.Equal(t, "quiet", tags.Array[0].Str)
+	assert.Equal(t, "dark", tags.Array[1].Str)
+
+	levels := kitchen.Fields["levels"]
+	require.Equal(t, model.KindArray, levels.Kind)
+	assert.Equal(t, model.KindInt, levels.ElemKind)
+	assert.Equal(t, int64(3), levels.Array[2].Int)
+
+	rawRefs := kitchen.Fields["refs"]
+	require.Equal(t, model.KindArray, rawRefs.Kind)
+	assert.Equal(t, model.KindRef, rawRefs.ElemKind)
+	assert.Equal(t, "room", rawRefs.Array[0].Ref)
+	assert.Equal(t, model.KindNone, rawRefs.Array[1].Kind)
+
+	mixed := kitchen.Fields["mixed"]
+	require.Equal(t, model.KindArray, mixed.Kind)
+	assert.Equal(t, model.KindString, mixed.ElemKind)
+	assert.Equal(t, model.KindNone, mixed.Array[2].Kind)
+
+	// A single-word, same-type comma list becomes an array — including a phrase
+	// like "Ready, steady, go" (the author quotes it to force a string, §).
+	title := kitchen.Fields["title"]
+	require.Equal(t, model.KindArray, title.Kind)
+	assert.Equal(t, model.KindString, title.ElemKind)
+	assert.Equal(t, "Ready", title.Array[0].Str)
+
+	// A multi-word element (internal space) means the whole value stays a string.
+	call := kitchen.Fields["call"]
+	require.Equal(t, model.KindString, call.Kind)
+	assert.Equal(t, "foo(a, b)", call.Str)
+
+	// Quoted: an explicit string with commas is preserved verbatim.
+	quoted := kitchen.Fields["quoted"]
+	require.Equal(t, model.KindString, quoted.Kind)
+	assert.Equal(t, "Ready, steady, go", quoted.Str)
+}
+
+// Unbracketed arrays respect the same homogeneity rule as bracketed ones: a
+// heterogeneous bare list is not a (valid) array — it falls back to a string.
+func TestUnbracketedArrayHeterogeneous(t *testing.T) {
+	s := mustParse(t, `
+room:
+.value: abc, 5
+`)
+	v := s.Get("room").Fields["value"]
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "abc, 5", v.Str)
+}
+
 // A reference inside an array to an object declared later resolves in Finalize.
 func TestArrayForwardRef(t *testing.T) {
 	s := mustParse(t, `
@@ -268,13 +346,13 @@ func TestFunctionPositionColumns(t *testing.T) {
 // TestReadBlockQuoteInsideSnippet ensures a `}` inside a double-quoted string
 // within a snippet does not close the outer block.
 func TestReadBlockQuoteInsideSnippet(t *testing.T) {
-	s := mustParse(t, "kitchen:\n.desc: a { s: \"x}y\" } b\n")
+	s := mustParse(t, "kitchen:\n.desc: a { s = \"x}y\" } b\n")
 	v, ok := s.Lookup(s.Get("kitchen"), "desc")
 	require.True(t, ok)
 	require.Equal(t, model.KindTemplate, v.Kind)
 	require.Len(t, v.Parts, 3)
 	require.NotNil(t, v.Parts[1].Block)
-	assert.Equal(t, `s: "x}y"`, v.Parts[1].Block.Text)
+	assert.Equal(t, `s = "x}y"`, v.Parts[1].Block.Text)
 }
 
 // TestReadBlockEscapedBraces ensures `\{` / `\}` in an unquoted template are

@@ -93,7 +93,7 @@ func Example_features() {
 	//   .asText: <template>
 	//     "{str(5)}"
 	//   .average: <template>
-	//     "{sum: 0\n    count: 0\n    for p in .prices {\n        sum = sum + p\n        count = count + 1\n    }\n    if count == 0 { 0 } else { sum / count }}"
+	//     "{sum = 0\n    count = 0\n    for p in .prices {\n        sum = sum + p\n        count = count + 1\n    }\n    if count == 0 { 0 } else { sum / count }}"
 	//   .braces: "Use { these } literally."
 	//   .bright: <template>
 	//     "{.tags + [\"bright\"]}"
@@ -102,7 +102,7 @@ func Example_features() {
 	//   .byName: <template>
 	//     "{get(kitchen.stock, \"forks\")}"
 	//   .compute: <template>
-	//     "{a: 1\n    b: 2\n    a + b}"
+	//     "{a = 1\n    b = 2\n    a + b}"
 	//   .copyTags: <template>
 	//     "{.tags.append(\"warm\")}"
 	//   .count: 13
@@ -111,11 +111,11 @@ func Example_features() {
 	//   .countScalar: <template>
 	//     "{countOr(7)}"
 	//   .countdown: <template>
-	//     "{i: 3\n    out: \"\"\n    for i > 0 {\n        out = out + str(i)\n        i = i - 1\n    }\n    out                         # \"321\"}"
+	//     "{i = 3\n    out = \"\"\n    for i > 0 {\n        out = out + str(i)\n        i = i - 1\n    }\n    out                         # \"321\"}"
 	//   .deepSame: <template>
 	//     "{deep_equals([1, 2], [1, 2])}"
 	//   .depositTotal: <template>
-	//     "{s: 0\n    for d in arr(.deposit) {\n        s = s + d\n    }\n    s}                                                    # 0"
+	//     "{s = 0\n    for d in arr(.deposit) {\n        s = s + d\n    }\n    s}                                                    # 0"
 	//   .description: "It has many utensils."
 	//   .firstTag: <template>
 	//     "{.tags[0]}"
@@ -166,7 +166,7 @@ func Example_features() {
 	//   .scalarWrapped: <template>
 	//     "{arr(7)}"
 	//   .shadowDemo: <template>
-	//     "{len: \"abc\"\n    builtin.len(len)         # escape: the real built-in reads the local string -> 3}"
+	//     "{len = \"abc\"\n    builtin.len(len)         # escape: the real built-in reads the local string -> 3}"
 	//   .singleWrapped: <template>
 	//     "{arr(room)}"
 	//   .snapshot: <template>
@@ -179,7 +179,7 @@ func Example_features() {
 	//   .stockKeys: <template>
 	//     "{keys(kitchen.stock)}"
 	//   .stockTotal: <template>
-	//     "{sum: 0\n    for k in kitchen.stock {\n        sum = sum + kitchen.stock[k]\n    }\n    sum}"
+	//     "{sum = 0\n    for k in kitchen.stock {\n        sum = sum + kitchen.stock[k]\n    }\n    sum}"
 	//   .t0: <template>
 	//     "{not none}"
 	//   .t1: <template>
@@ -205,7 +205,7 @@ func Example_features() {
 	//     "{int(3.14)}"
 	//   .undeclared: none
 	//   .uptoThree: <template>
-	//     "{s: \"\"\n    for x in 10 {\n        if x == 3 { break }     # stop at 3\n        s = s + str(x)\n    }\n    s                           # \"012\"}"
+	//     "{s = \"\"\n    for x in 10 {\n        if x == 3 { break }     # stop at 3\n        s = s + str(x)\n    }\n    s                           # \"012\"}"
 	//   .verbsInGame: <template>
 	//     "{find_by_ancestor(verb)}"
 	//   .verdict: <template>

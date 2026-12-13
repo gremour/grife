@@ -107,7 +107,7 @@ golden output) now render folded.
 ## Assignment to a non-lvalue target — `<parser>`
 
 **Status: closed.** `parseStmt` now rejects a non-lvalue expression followed by
-`=`/`:` (e.g. `a+b = 3`, `f() = 3`, `a+b : 3`) with "cannot assign to a
+`=` (e.g. `a+b = 3`, `f() = 3`, `a+b = 3`) with "cannot assign to a
 non-lvalue expression" instead of falling through to a misleading "unexpected
 token". Covered by `TestParseNonLvalueAssignment`. (`architecture.md` §11.)
 
@@ -138,7 +138,7 @@ token". Covered by `TestParseNonLvalueAssignment`. (`architecture.md` §11.)
 
 **Status: closed.** `obj["k"] = v` / `arr[i] = v` are now parsed as mutation
 lvalue targets (`parser/code.go` `parseStmt`: `*model.Index` target for `=`
-only, never `:`-declaration) and evaluated by a new `indexSet`
+only) and evaluated by a new `indexSet`
 (`interpreter/ops.go`), mirroring `indexGet` for arrays/dicts/objects. Array
 element writes are a value-level change (allowed in lazy snippets, consistent
 with `append`); dict/object writes are guarded from lazy contexts. Strings are

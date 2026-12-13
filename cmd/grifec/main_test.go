@@ -173,7 +173,7 @@ func TestOnCompileFillsCaseForms(t *testing.T) {
 	src := `
 __game:
 .on_compile: => {
-    all: get_all_objects()
+    all = get_all_objects()
     for obj in all {
         if not obj.name or obj.inherits(__verb) { continue }
         if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }

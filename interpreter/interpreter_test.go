@@ -206,7 +206,7 @@ func TestEvalTruthiness(t *testing.T) {
 
 func TestEvalForIn(t *testing.T) {
 	// Sum of an array via for-in.
-	got, _, err := evalString(t, `s: 0
+	got, _, err := evalString(t, `s = 0
 for x in [1,2,3] {
     s = s + x
 }
@@ -217,7 +217,7 @@ s`)
 	expect(t, got, "6")
 
 	// For-in over an integer 0..9 with break at 3.
-	got, _, err = evalString(t, `s: ""
+	got, _, err = evalString(t, `s = ""
 for x in 10 {
     if x == 3 { break }
     s = s + str(x)
@@ -229,7 +229,7 @@ s`)
 	expect(t, got, "012")
 
 	// `for x in none` is an empty loop: an undeclared collection iterates 0 times.
-	got, _, err = evalString(t, `s: ""
+	got, _, err = evalString(t, `s = ""
 for x in none {
     s = s + str(x)
 }
@@ -248,8 +248,8 @@ func TestEvalForCond(t *testing.T) {
 		}
 		expect(t, got, "321")
 	}
-	validate(`i: 3
-out: ""
+	validate(`i = 3
+out = ""
 for i > 0 {
     out = out + str(i)
     i = i - 1
@@ -283,8 +283,8 @@ func TestEvalArrays(t *testing.T) {
 
 func TestEvalAppendMutates(t *testing.T) {
 	// append mutates and returns the array; the field value changes.
-	got, _, err := evalString(t, `a: [1,2]
-b: a.append(3)
+	got, _, err := evalString(t, `a = [1,2]
+b = a.append(3)
 str(b)`)
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +367,7 @@ stock["lib"]`, false)
 
 func TestEvalIndexSetArray(t *testing.T) {
 	// Array element mutation via index: updates in place and returns the value.
-	got, _, err := evalString(t, `x: [1, 2, 3]
+	got, _, err := evalString(t, `x = [1, 2, 3]
 x[1] = 9
 x[1]`)
 	if err != nil {
@@ -378,7 +378,7 @@ x[1]`)
 
 func TestEvalIndexSetArrayTypeMismatch(t *testing.T) {
 	// Storing the wrong element type into a typed array is a runtime error.
-	_, _, err := evalString(t, `x: [1, 2, 3]
+	_, _, err := evalString(t, `x = [1, 2, 3]
 x[1] = "boom"`)
 	if err == nil {
 		t.Fatal("expected a type error")
@@ -389,7 +389,7 @@ x[1] = "boom"`)
 }
 
 func TestEvalIndexSetOutOfRange(t *testing.T) {
-	_, _, err := evalString(t, `x: [1, 2, 3]
+	_, _, err := evalString(t, `x = [1, 2, 3]
 x[9] = 1`)
 	if err == nil {
 		t.Fatal("expected an out-of-range error")
@@ -445,7 +445,7 @@ func TestEvalDebugAndBuiltin(t *testing.T) {
 		t.Fatalf("debug buffer = %v, want [hello]", dbg)
 	}
 	// builtin.len escape reaches the real built-in.
-	got, _, err = evalString(t, `len: "abc"
+	got, _, err = evalString(t, `len = "abc"
 builtin.len(len)`)
 	if err != nil {
 		t.Fatal(err)
@@ -484,7 +484,7 @@ func TestEvalBareStringPrint(t *testing.T) {
 	// print(): it lands in the printed buffer instead of being discarded.
 	got, prt, err := evalPrintString(t, `"first line"
 "second line"
-result: "this is returned"`)
+result = "this is returned"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestEvalAssignmentDoesNotPrint(t *testing.T) {
 	// An assignment's string value is consumed by the assignment, so it must
 	// not be printed by the implicit-print sugar.
 	grife := "room:\nroom0: room\n"
-	got, prt, err := evalStatePrint(t, grife, "room", `x: "assigned"
+	got, prt, err := evalStatePrint(t, grife, "room", `x = "assigned"
 "final"`, false)
 	if err != nil {
 		t.Fatal(err)
@@ -566,9 +566,40 @@ func TestEvalIfBranchStringPrints(t *testing.T) {
 	}
 }
 
+// TestEvalCannotRebindGlobal verifies the runtime declare-or-assign guard: a
+// bare name that is a global object/function cannot be reassigned a value —
+// only its fields may be assigned (`kitchen.knives = 10`, not `kitchen = 10`).
+func TestEvalCannotRebindGlobal(t *testing.T) {
+	grife := "kitchen:\n.knives: 3\nmove: => { 1 }\n"
+	// Assigning to a bare global object name is rejected.
+	if _, _, err := evalState(t, grife, "", `kitchen = 10`, false); err == nil {
+		t.Fatal("expected an error assigning to a global object name")
+	} else if !strings.Contains(err.Error(), "only its fields") {
+		t.Fatalf("error %q does not mention the field-only guard", err.Error())
+	}
+	// Assigning to a bare global function name is rejected too.
+	if _, _, err := evalState(t, grife, "", `move = 10`, false); err == nil {
+		t.Fatal("expected an error assigning to a global function name")
+	} else if !strings.Contains(err.Error(), "only its fields") {
+		t.Fatalf("error %q does not mention the field-only guard", err.Error())
+	}
+	// Assigning a *field* of a global is fine and mutates in place.
+	if got, _, err := evalState(t, grife, "kitchen", `kitchen.knives = 10`, false); err != nil {
+		t.Fatalf("assigning a global field: %v", err)
+	} else if got != "10" {
+		t.Fatalf("kitchen.knives = %q, want 10", got)
+	}
+	// A fresh local with an unused name still declares normally.
+	if got, _, err := evalState(t, grife, "", `kitchenCount = 42`, false); err != nil {
+		t.Fatalf("fresh local declare: %v", err)
+	} else if got != "42" {
+		t.Fatalf("kitchenCount = %q, want 42", got)
+	}
+}
+
 func TestEvalClone(t *testing.T) {
 	grife := "room:\n.name: \"before\"\n"
-	got, _, err := evalState(t, grife, "", `s: clone(room)
+	got, _, err := evalState(t, grife, "", `s = clone(room)
 set(s, "name", "after")
 get(s, "name")`, false)
 	if err != nil {
@@ -588,7 +619,7 @@ get(s, "name")`, false)
 // copied from (the clone source), not against a nil base.
 func TestEvalCloneTemplateFromDict(t *testing.T) {
 	grife := "kitchen:\n.name: \"The Den\"\n.desc: You are in {.name}.\n"
-	got, _, err := evalState(t, grife, "kitchen", `s: clone(kitchen)
+	got, _, err := evalState(t, grife, "kitchen", `s = clone(kitchen)
 s.desc`, false)
 	if err != nil {
 		t.Fatal(err)
@@ -793,7 +824,7 @@ func TestEvalReturnInLoop(t *testing.T) {
 
 func TestEvalContinueInLoop(t *testing.T) {
 	// `continue` skips to the next iteration.
-	got, _, err := evalString(t, `s: ""
+	got, _, err := evalString(t, `s = ""
 for x in [1,2,3,4] {
     if x % 2 == 0 { continue }
     s = s + str(x)
@@ -807,7 +838,7 @@ s`)
 
 func TestEvalForInDict(t *testing.T) {
 	grife := "stock:\n.a: 1\n.b: 2\n.c: 3\n"
-	got, _, err := evalState(t, grife, "stock", `sum: 0
+	got, _, err := evalState(t, grife, "stock", `sum = 0
 for k in stock {
     sum = sum + stock[k]
 }
@@ -819,7 +850,7 @@ sum`, true)
 }
 
 func TestEvalArrayRemoveMethods(t *testing.T) {
-	got, _, err := evalString(t, `a: [1,2,3]
+	got, _, err := evalString(t, `a = [1,2,3]
 a.removeAt(0)
 a.insertAt(1, 9)
 a.remove(9)
@@ -841,7 +872,7 @@ func TestEvalBaseFieldRead(t *testing.T) {
 
 func TestEvalSemicolonSeparator(t *testing.T) {
 	// `;` separates commands on one line, exactly like a newline.
-	got, _, err := evalString(t, `s: 0; s = s + 1; s = s + 2; s`)
+	got, _, err := evalString(t, `s = 0; s = s + 1; s = s + 2; s`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -849,7 +880,7 @@ func TestEvalSemicolonSeparator(t *testing.T) {
 }
 
 func TestEvalSemicolonInsideBraces(t *testing.T) {
-	got, _, err := evalString(t, `s: 0
+	got, _, err := evalString(t, `s = 0
 for x in [1,2,3] { s = s + x; }
 s`)
 	if err != nil {
@@ -956,7 +987,7 @@ func TestEvalErrorCarriesOwnerPath(t *testing.T) {
 func TestEvalObjectKeyword(t *testing.T) {
 	// `object` is a keyword yielding a fresh, empty dictionary value that can be
 	// populated directly.
-	got, _, err := evalString(t, `d: object
+	got, _, err := evalString(t, `d = object
 d["a"] = 1
 get(d, "a")`)
 	if err != nil {
@@ -1087,8 +1118,8 @@ func TestEvalIncDecAndCompound(t *testing.T) {
 	expect(t, eval(`.counter`), "7")
 
 	// The operators work on locals too.
-	expect(t, eval(`n: 10; n--; n`), "9")
-	expect(t, eval(`n: 2; n *= 5; n += 1; n`), "11")
+	expect(t, eval(`n = 10; n--; n`), "9")
+	expect(t, eval(`n = 2; n *= 5; n += 1; n`), "11")
 
 	// `++`/`--` require an int lvalue and a declared local.
 	st.Get("__game").Fields["label"] = model.NewString("x")
