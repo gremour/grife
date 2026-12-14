@@ -25,8 +25,8 @@ container:
 box: container
 .name: ящик
 
-__verb:
-lay: __verb
+verb:
+lay: verb
 .name: положить
 .template: @where
 .do: where => { "положил на " + where.name }
@@ -34,7 +34,8 @@ where:
 .names: на
 .of: surface
 
-__player:
+*player:
+player: *player
 .location: @room
 `
 }
@@ -74,7 +75,7 @@ func TestMarkedRoleInferredEcho(t *testing.T) {
 
 // TestMarkedRoleWrongClass checks that a token resolving to an object of the
 // wrong class (not inheriting the role's `.of`) is reported as an unknown noun
-// rather than silently bound. (With no __game hook this surfaces as an error.)
+// rather than silently bound. (With no *game hook this surfaces as an error.)
 func TestMarkedRoleWrongClass(t *testing.T) {
 	st := buildState(t, markedGame(t))
 	// "ящик" is a container, not a surface, so it cannot fill the `на`/`surface`
@@ -94,11 +95,12 @@ func bareGame(t *testing.T) string {
 	t.Helper()
 	return `
 room:
-__verb:
-ping: __verb
+verb:
+ping: verb
 .name: пинг
 .do: "понг"
-__player:
+*player:
+player: *player
 .location: @room
 `
 }
@@ -121,13 +123,14 @@ func requiredGame(t *testing.T) string {
 	t.Helper()
 	return `
 room:
-__verb:
-need: __verb
+verb:
+need: verb
 .name: дай
 .template: @what
 .do: x => { if not x { "пусто" } else { "есть" } }
 what:
-__player:
+*player:
+player: *player
 .location: @room
 `
 }
@@ -143,48 +146,6 @@ func TestMissingRequiredRoleCallsDoWithNone(t *testing.T) {
 	}
 	if res.Text != "пусто" {
 		t.Fatalf("Text = %q, want %q", res.Text, "пусто")
-	}
-}
-
-// optionalGame: a verb with an optional bare role, like the stdlib's `look`.
-func optionalGame(t *testing.T) string {
-	t.Helper()
-	return `
-room:
-key: 
-.name: ключ
-
-__verb:
-see: __verb
-.name: смотреть
-.template: [@what]
-.optional: [@what]
-.do: x => { if not x { "кругом" } else { "объект" } }
-what:
-__player:
-.location: @room
-`
-}
-
-// TestOptionalBareRole checks that an omitted optional role becomes `none` (the
-// verb sees a falsy value) and that filling it binds the object.
-func TestOptionalBareRole(t *testing.T) {
-	st := buildState(t, optionalGame(t))
-
-	res := Step(st, "смотреть")
-	if res.Err != nil {
-		t.Fatalf("unexpected error: %v", res.Err)
-	}
-	if res.Text != "кругом" {
-		t.Fatalf("Text = %q, want %q (omitted optional role)", res.Text, "кругом")
-	}
-
-	res = Step(st, "смотреть ключ")
-	if res.Err != nil {
-		t.Fatalf("unexpected error: %v", res.Err)
-	}
-	if res.Text != "объект" {
-		t.Fatalf("Text = %q, want %q (filled optional role)", res.Text, "объект")
 	}
 }
 

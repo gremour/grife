@@ -1,0 +1,3 @@
+# Exclude the build tooling and prior builds from the packaged VSIX.
+*.vsix
+build.sh

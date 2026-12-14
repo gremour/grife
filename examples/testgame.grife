@@ -1,4 +1,4 @@
-game: __game
+game: *game
 .title: Тестовая игра
 .author: Gremour
 .lang: ru
@@ -15,5 +15,5 @@ cellar: room
 .desc: "Здесь сыро и прохладно."
 .w: @kitchen
 
-__player:
+player: *player
 .location: @kitchen

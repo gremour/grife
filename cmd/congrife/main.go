@@ -133,7 +133,7 @@ func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, co
 	}
 
 	// Startup: the game's welcome and starting-location description, composed by
-	// the author inside the `__game.on_start` hook.
+	// the author inside the `*game.on_start` hook.
 	emit(executor.Start(st))
 
 	// Keep the player's recent commands so the up/down arrows can recall them

@@ -253,6 +253,9 @@ func (rt *runtime) arrayMethod(name string, arr *model.Value, args []*model.Valu
 		arr.Array = append(arr.Array[:i], arr.Array[i+1:]...)
 		return arr, nil
 	case "remove":
+		// remove removes the first element equal to the argument and returns a
+		// bool: true when an element was found and removed, false when the array
+		// did not contain the value (a silent no-op on absence).
 		if len(args) != 1 {
 			return nil, &rtError{msg: "remove expects 1 argument"}
 		}
@@ -263,10 +266,10 @@ func (rt *runtime) arrayMethod(name string, arr *model.Value, args []*model.Valu
 			}
 			if eq {
 				arr.Array = append(arr.Array[:i], arr.Array[i+1:]...)
-				return arr, nil
+				return model.NewBool(true), nil
 			}
 		}
-		return arr, nil
+		return model.NewBool(false), nil
 	case "join":
 		if len(args) != 1 {
 			return nil, &rtError{msg: "join expects 1 argument"}

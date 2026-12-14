@@ -26,7 +26,7 @@ var builtinNames = map[string]bool{
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
 	"get_all_objects": true, "decline_ru": true,
-	"arr": true, "exit": true,
+	"arr": true, "exit": true, "error": true,
 }
 
 // IsBuiltin reports whether name is a built-in function.
@@ -148,6 +148,25 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 		// it typically ends up with Exit=true in the executor's Result and the
 		// player stops the loop. exit() itself yields no value.
 		rt.exited = true
+		return model.NewValueNone(), nil
+	case "error":
+		// Signal a runtime/logic error in the script, e.g. when a field the
+		// author expected to be filled is missing. Unlike an engine-level runtime
+		// error this does not abort evaluation: it records the message (keeping
+		// the FIRST call's text if error() is invoked several times in one
+		// evaluate run) and, when the run completes, evaluate returns it as a
+		// non-nil error so the executor surfaces it for the author to fix the
+		// game logic. error() itself yields no value.
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "error expects 1 argument")
+		}
+		s, err := rt.toString(args[0])
+		if err != nil {
+			return nil, rt.errorf(pos, "%s", err.Error())
+		}
+		if rt.logicErr == nil {
+			rt.logicErr = rt.errorf(pos, "%s", s)
+		}
 		return model.NewValueNone(), nil
 	case "find_by_ancestor":
 		if len(args) != 1 {
@@ -493,7 +512,7 @@ func (rt *runtime) isDescendantOf(o *model.Object, protoID string) bool {
 // builtinGetAllObjects returns an array of references to every object in the
 // state, in insertion order. It is the "everything" mirror of
 // find_by_ancestor(proto): the caller (e.g. the `on_compile` hook) filters for
-// what it needs. Service objects (`__game`, `__verb`, `__player`, ...) are
+// what it needs. Service objects (`*game`, `verb`, `*player`, ...) are
 // included; hooks typically skip them by requiring a `.name`.
 func (rt *runtime) builtinGetAllObjects() (*model.Value, error) {
 	objs := rt.st.Objects()

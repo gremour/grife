@@ -70,7 +70,7 @@ func TestPlay(t *testing.T) {
 	}
 	// Startup text appears on stdout before the loop.
 	if !strings.Contains(got, "нужна помощь") {
-		t.Fatalf("stdout missing the __intro startup text:\n%s", got)
+		t.Fatalf("stdout missing the startup intro text:\n%s", got)
 	}
 	// The prompt is shown before each command.
 	if !strings.Contains(got, "> ") {
@@ -86,15 +86,16 @@ func TestPlay(t *testing.T) {
 // stdout (and not otherwise), while the verb's normal result goes to stdout in
 // both modes. Uses an inline game whose `foo` verb emits a debug line.
 func TestPlayVerbose(t *testing.T) {
-	const src = `__verb:
+	const src = `verb:
 .do: cmd => "unimplemented"
 
 room0:
 
-__player:
+*player:
+player: *player
 .location: @room0
 
-foo: __verb
+foo: verb
 .name: "тест"
 .do: () => {
     debug("hooked")
@@ -156,14 +157,15 @@ foo: __verb
 // function or string); unknown-verb/subject replies now come from the game's
 // hooks, not from the executor.
 func TestPlayErrorColoring(t *testing.T) {
-	const src = `__verb:
+	const src = `verb:
 .do: cmd => "unimplemented"
 room0:
 
-__player:
+*player:
+player: *player
 .location: @room0
 
-boom: __verb
+boom: verb
 .name: бум
 .do: 123
 `

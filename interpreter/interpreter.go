@@ -49,7 +49,7 @@ func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, param
 // inside the body re-dispatches the same method name on the receiver's
 // ancestors. recv is the object `.` resolves against and on whose parent chain
 // `super()` searches; name is the method's field name. The executor invokes
-// `__game` hooks and verbs through this entry so their overrides can call
+// `*game` hooks and verbs through this entry so their overrides can call
 // `super()` instead of copying the base code.
 func EvaluateMethod(st *model.State, recv *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, name string) (*model.Value, []string, []string, bool, error) {
 	return evaluate(st, recv, prog, params, args, lazy, []superFrame{{
@@ -97,12 +97,19 @@ func evaluate(st *model.State, base *model.Object, prog *model.Program, params s
 			case sigReturn:
 				// `return` reached the top of the evaluation, which only happens
 				// if the body is a function body; its value is the result.
+				// A logic error signalled via error() still takes precedence.
+				if rt.logicErr != nil {
+					return nil, rt.dbg, rt.prt, rt.exited, rt.logicErr
+				}
 				return fe.val, rt.dbg, rt.prt, rt.exited, nil
 			default:
 				return nil, rt.dbg, rt.prt, rt.exited, rt.errorf(model.Pos{}, "break/continue outside a loop")
 			}
 		}
 		return nil, rt.dbg, rt.prt, rt.exited, err
+	}
+	if rt.logicErr != nil {
+		return nil, rt.dbg, rt.prt, rt.exited, rt.logicErr
 	}
 	return v, rt.dbg, rt.prt, rt.exited, nil
 }
@@ -155,14 +162,15 @@ func (e *env) lookup(name string) (*model.Value, bool) {
 
 // runtime carries everything evaluation needs that is not part of the AST.
 type runtime struct {
-	st     *model.State
-	base   *model.Object
-	dbg    []string
-	prt    []string
-	lazy   bool
-	path   string       // owner snippet/function path (kitchen.desc) labeling errors.
-	exited bool         // set when the `exit` builtin requests the game to end.
-	supers []superFrame // the stack of enclosing method calls, for `super()`.
+	st       *model.State
+	base     *model.Object
+	dbg      []string
+	prt      []string
+	lazy     bool
+	path     string       // owner snippet/function path (kitchen.desc) labeling errors.
+	exited   bool         // set when the `exit` builtin requests the game to end.
+	logicErr error        // set by the `error` builtin: the first logic error signalled in this run.
+	supers   []superFrame // the stack of enclosing method calls, for `super()`.
 }
 
 // superFrame records one method call currently being executed, so that a

@@ -2,12 +2,14 @@
 # чтобы можно было создавать игры. Компилируйте её со своим файлом игры, чтобы
 # использовать базовый фукционал, либо делайте копию и редактируйте для своих нужд.
 #
-# Объекты с префиксом __ знакомы executor, который управляет шагами игры.
-
 # Объект с информацией об игре и специальными действиями на всякие случаи.
-# Наследуйте этот объект и переопределите поля .title, .author и если надо .extra.
-# Остальные поля переопределяйте по необходимости.
-__game:
+# Объявите ровно одного наследника `game: *game` и переопределите поля .title,
+# .author, .lang, .tags и если надо .extra. Остальные поля переопределяйте по необходимости.
+#
+# Объекты-синглтоны со звёздочкой в имени (*game, *player) — базы, у которых
+# обязателен ровно один прямой наследник (например "game: *game"). Это проверяет
+# компилятор.
+*game:
 .title: Неизвестная игра
 .author: Неизвестный автор
 .lang: unknown
@@ -15,7 +17,7 @@ __game:
 .on_compile: => {
     all = get_all_objects()
     for obj in all {
-        if not obj.name or obj.inherits(__verb) { continue }
+        if not obj.name or obj.inherits(verb) { continue }
         if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }
         if not obj.name_dat { obj.name_dat = decline_ru(obj.name, "dat") }
         if not obj.name_vin { obj.name_vin = decline_ru(obj.name, "vin") }
@@ -40,6 +42,7 @@ __game:
 room:
 .title: "<комната>"
 .desc: "<нет описания>"
+.inv: []
 .describe: => {
     exits = []
     if .n { exits.append("север") }
@@ -55,97 +58,137 @@ room:
     else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }
 }
 
-# Части света.
-
-world_dir:
-
-north: __verb, world_dir
-.name: север
-.syn: с
-.do: => { go.do(.) }
-.field: n
-
-south: __verb, world_dir
-.name: юг
-.syn: ю
-.do: => { go.do(.) }
-.field: s
-
-west: __verb, world_dir
-.name: запад
-.syn: з
-.do: => { go.do(.) }
-.field: w
-
-east: __verb, world_dir
-.name: восток
-.syn: в
-.do: => { go.do(.) }
-.field: e
-
-northwest: __verb, world_dir
-.name: северозапад
-.syn: [сз, северо-запад]
-.do: => { go.do(.) }
-.field: nw
-
-northeast: __verb, world_dir
-.name: северовосток
-.syn: [св, северо-восток]
-.do: => { go.do(.) }
-.field: ne
-
-southwest: __verb, world_dir
-.name: югозапад
-.syn: [юз, юго-запад]
-.do: => { go.do(.) }
-.field: sw
-
-southeast: __verb, world_dir
-.name: юговосток
-.syn: [юв, юго-восток]
-.do: => { go.do(.) }
-.field: se
-
-# Игрок — камера в мир. `__player.location` указывает на текущую комнату.
-# Скрипт игры ОБЯЗАТЕЛЬНО должен объявить объект __player определить .location
-# указывающий на стартовую комнату.
-#__player:
-#.location: @startingRoom
+# Игрок — камера в мир. `player.location` указывает на текущую комнату.
+# Скрипт игры ОБЯЗАТЕЛЬНО должен объявить объект `player: *player` и определить
+# `.location`, указывающий на стартовую комнату.
+*player:
+.location: none
+.inv: []
 
 # Глагол: ещё один объект, о котором знает executor. Когда игрок вводит команду,
 # первым словом является глагол. Executor ищет глагол, соответствующий
 # введённому игроком, и исполняет его функцию do.
 # Этот объект наследуют другие глаголы.
-__verb:
+verb:
 .do: "Этот глагол не реализован"
 .fast: false
 
-exit: __verb
+
+# Части света.
+
+world_dir:
+
+north: verb, world_dir
+.name: север
+.syn: с
+.do: => { go.do(.) }
+.field: n
+
+south: verb, world_dir
+.name: юг
+.syn: ю
+.do: => { go.do(.) }
+.field: s
+
+west: verb, world_dir
+.name: запад
+.syn: з
+.do: => { go.do(.) }
+.field: w
+
+east: verb, world_dir
+.name: восток
+.syn: в
+.do: => { go.do(.) }
+.field: e
+
+northwest: verb, world_dir
+.name: северозапад
+.syn: сз, северо-запад
+.do: => { go.do(.) }
+.field: nw
+
+northeast: verb, world_dir
+.name: северовосток
+.syn: св, северо-восток
+.do: => { go.do(.) }
+.field: ne
+
+southwest: verb, world_dir
+.name: югозапад
+.syn: юз, юго-запад
+.do: => { go.do(.) }
+.field: sw
+
+southeast: verb, world_dir
+.name: юговосток
+.syn: юв, юго-восток
+.do: => { go.do(.) }
+.field: se
+
+######################################################################
+# Роли
+######################################################################
+
+# Роли определяют слот объекта в синтаксисе глагола. Пример:
+# "достать салфетку из коробки"
+# У глагола "достать" 2 слота:
+# - что достать: существительное в винительном падеже, без предлога;
+# - откуда достать: существительное в родительном падеже с предлогом "из".
+# Роль может фильтровать допустимые объекты по родителю в иерархии наследования.
+
+role_what:
+.case: vin
+
+role_go_where:
+.case: vin
+.names: на
+.of: world_dir
+
+role_from_container:
+.case: rod
+.names: из
+.of: container
+
+role_from_surface_1:
+.case: rod
+.names: со
+.of: surface
+
+role_from_surface_2:
+.case: rod
+.names: с
+.of: surface
+
+role_from_surface:
+.roles: role_from_surface_1, role_from_surface_2
+
+
+######################################################################
+# Глаголы
+######################################################################
+
+exit: verb
 .name: выход
 .do: => { builtin.exit() }
 .fast: true
 
-help: __verb
+help: verb
 .name: помощь
 .do: "Это интерактивная игра. Пиши команды текстом, например:
 помощь: покажет эту подсказку;
-осмотреться: покажет описание локации, в которой ты находишься;
+осмотреться: (или просто \"осм\", или \"о\" покажет описание локации, в которой ты находишься;
 идти восток: (или просто \"восток\", или \"в\"): перейти в другую локацию на востоке;
 выход: завершить игру.
 ... TODO 
 "
 .fast: true
 
-role_what:
-.case: vin
-
 # Осмотреть: отображает описание объекта
-look: __verb
+look: verb
 .name: осмотреть
-.syn: осм
-.template: [@role_what]
-.optional: [@role_what]
+.syn: осм, о
+.template: @role_what
 .do: what => { 
     if not what { look_around.do() }
     else if what.describe { what.describe() }
@@ -154,25 +197,20 @@ look: __verb
 .fast: true
 
 # Осмотреться: отображает описание локации
-look_around: __verb
+look_around: verb
 .name: осмотреться
-.do: => { if not __player.location { "Твоё местоположение неизвестно" }; __player.location.describe() }
+.do: => { if not player.location { "Твоё местоположение неизвестно" }; player.location.describe() }
 .fast: true
 
-
-role_go_where:
-.case: vin
-.names: на
-.of: world_dir
-
 # Глагол перемещения.
-go: __verb
+go: verb
 .name: идти
-.syn: [иди, пойти]
+.syn: иди, пойти, шагать, шагай, переместиться, переместись
 .template: @role_go_where
 .do: dir => {
+    if not dir { return "Куда ты хочешь пойти?" }
     if not dir.field { return "Нет такого направления." }
-    curLoc = __player.location
+    curLoc = player.location
     if not curLoc { return "Твоё местоположение неизвестно." }
     target = curLoc[dir.field]
     if not target { return "Нет выхода в этом направлении." }
@@ -183,6 +221,38 @@ move_player: target => {
     if type_of(target) == "string" {
         return target
     }
-    __player.location = target
+    player.location = target
     target.describe()
 }
+
+take: verb
+.name: взять
+.syn: возьми, поднять, подними
+.template: @role_what, @role_from_surface
+.do: what, from => {
+    if not what { return "Что ты хочешь взять?" }
+    from_inv = not from? player.location.inv : from.inv
+    if not from_inv.remove(what) {
+        return "Здесь этого нет."
+    }
+    player.inv.append(what)
+}
+
+take_from: verb
+.name: достать
+.syn: достань, вынуть, вынь, вытащить, вытащи, извлечь, извлеки
+.template: @role_what, @role_from_container
+.do: what, from => {
+    if not what { return "Из чего ты хочешь достать?" }
+    take.do(what, from)
+}
+
+######################################################################
+# Предметы
+######################################################################
+
+container:
+.inv: []
+
+surface:
+.inv: []

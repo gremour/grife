@@ -832,26 +832,26 @@ func TestEvalTypeTools(t *testing.T) {
 		`type_of([1,2])`:  "int",
 		`is_array([1,2])`: "true",
 		`is_array("x")`:   "false",
-		`int(3.9)`:       "3",
-		`int("42")`:      "42",
-		`float(2)`:       "2",
-		`str(5)`:         "5",
-		`bool(1)`:        "true",
-		`bool(0)`:        "false",
-		`bool("")`:       "false",
-		`sum([1,2,3])`:   "6",
-		`arr(5)`:   "[5]",
-		`arr("x")`: "[x]",
-		`arr([1])`: "[1]",
+		`int(3.9)`:        "3",
+		`int("42")`:       "42",
+		`float(2)`:        "2",
+		`str(5)`:          "5",
+		`bool(1)`:         "true",
+		`bool(0)`:         "false",
+		`bool("")`:        "false",
+		`sum([1,2,3])`:    "6",
+		`arr(5)`:          "[5]",
+		`arr("x")`:        "[x]",
+		`arr([1])`:        "[1]",
 		// none passes through unchanged (an undeclared field stays detectable)
 		`arr(none)`: "none",
 		// an array value is returned unchanged, so mutation through it is also fine
-		`len(arr(7))`:       "1",
-		`len(none)`:         "0",
-		`arr(7)[0]`:         "7",
+		`len(arr(7))`:        "1",
+		`len(none)`:          "0",
+		`arr(7)[0]`:          "7",
 		`is_array(arr(7))`:   "true",
 		`is_array(arr([1]))`: "true",
-		`arr(7) + [8]`:      "[7, 8]",
+		`arr(7) + [8]`:       "[7, 8]",
 	} {
 		got, _, err := evalString(t, src)
 		if err != nil {
@@ -881,10 +881,10 @@ surface:
 table: surface
 `
 	cases := []struct{ snippet, want string }{
-		{`table.inherits(surface)`, "true"},  // direct parent
-		{`kitchen.inherits(room)`, "true"},   // inherited via one level
-		{`table.inherits(room)`, "false"},    // unrelated class
-		{`room.inherits(room)`, "false"},     // an object does not inherit itself
+		{`table.inherits(surface)`, "true"}, // direct parent
+		{`kitchen.inherits(room)`, "true"},  // inherited via one level
+		{`table.inherits(room)`, "false"},   // unrelated class
+		{`room.inherits(room)`, "false"},    // an object does not inherit itself
 	}
 	for _, c := range cases {
 		got, _, err := evalState(t, grife, "", c.snippet, true)
@@ -990,6 +990,79 @@ func TestEvalBaseFieldRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, got, "13")
+}
+
+func TestEvalArrayRemoveBool(t *testing.T) {
+	// remove returns true when the element was present and removes it, false
+	// when the array did not contain the value.
+	got, _, err := evalString(t, `a = [1,2,3]
+b = a.remove(2)
+c = a.remove(9)
+str(b) + " " + str(c) + " " + str(a)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true false [1, 3]")
+}
+
+func TestEvalInArray(t *testing.T) {
+	got, _, err := evalString(t, `a = [1,2,3]
+str(2 in a) + " " + str(9 in a)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true false")
+}
+
+func TestEvalNotIn(t *testing.T) {
+	got, _, err := evalString(t, `a = [1,2,3]
+str(2 not in a) + " " + str(9 not in a)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false true")
+}
+
+func TestEvalNotInPrecedence(t *testing.T) {
+	// `in`/`not in` bind tighter than `and`: `x not in a and y in a`.
+	got, _, err := evalString(t, `a = [1,2,3]
+str(9 not in a and 1 in a)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true")
+}
+
+func TestEvalInObjectField(t *testing.T) {
+	// `"field" in obj` reports whether the object carries the field.
+	got, _, err := evalState(t, "kitchen:\n.desc: \"Кухня\"\n", "kitchen",
+		`str("desc" in kitchen) + " " + str("knives" in kitchen)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true false")
+}
+
+func TestEvalInDict(t *testing.T) {
+	// `key in dict` reports whether the key is present in the dictionary.
+	got, _, err := evalState(t, "", "",
+		`d = object
+d["a"] = 1
+str("a" in d) + " " + str("b" in d)`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true false")
+}
+
+func TestEvalInNone(t *testing.T) {
+	// Reading an undeclared collection field yields none; `in` on none is false.
+	got, _, err := evalState(t, "kitchen:\n.desc: \"Кухня\"\n", "kitchen",
+		`str(1 in kitchen.missing) + " " + str("x" in kitchen.missing)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "false false")
 }
 
 func TestEvalSemicolonSeparator(t *testing.T) {
@@ -1218,7 +1291,7 @@ func TestEvalReadFieldOfNone(t *testing.T) {
 // mutate a base-object field with `++` / `--` and the compound assignments.
 // It verifies both the returned value and the post-mutation field value.
 func TestEvalIncDecAndCompound(t *testing.T) {
-	const game = "__game:\n.turn: 0\n.counter: 5\n"
+	const game = "*game:\n.turn: 0\n.counter: 5\n"
 
 	p := parser.New()
 	if err := p.AddFile("game.grife", []byte(game)); err != nil {
@@ -1228,7 +1301,7 @@ func TestEvalIncDecAndCompound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Finalize: %v", err)
 	}
-	base := st.Get("__game")
+	base := st.Get("*game")
 
 	// eval evaluates snippet against the shared state/base (mutable context).
 	eval := func(snippet string) string {
@@ -1269,7 +1342,7 @@ func TestEvalIncDecAndCompound(t *testing.T) {
 	expect(t, eval(`n = 2; n *= 5; n += 1; n`), "11")
 
 	// `++`/`--` require an int lvalue and a declared local.
-	st.Get("__game").Fields["label"] = model.NewString("x")
+	st.Get("*game").Fields["label"] = model.NewString("x")
 	expectErr(`.label++ `)     // string field: not int
 	expectErr(`.turn += "s" `) // mixed compound add
 	expectErr(`undeclared++ `) // unknown local
@@ -1307,7 +1380,7 @@ func evalMethod(t *testing.T, grife, obj, name string, args []*model.Value) (str
 // calls super() re-runs the same method name on the nearest ancestor defining
 // it, with the inheritor as the receiver so relative field reads resolve on it.
 func TestSuperDispatchesToParent(t *testing.T) {
-	const game = "__game:\n.greet: name => \"hi { name }!\"\ngame: __game\n.greet: name => super() + \" (extended)\"\n"
+	const game = "*game:\n.greet: name => \"hi { name }!\"\ngame: *game\n.greet: name => super() + \" (extended)\"\n"
 	got, _, err := evalMethod(t, game, "game", "greet", []*model.Value{model.NewString("world")})
 	if err != nil {
 		t.Fatal(err)
@@ -1319,7 +1392,7 @@ func TestSuperDispatchesToParent(t *testing.T) {
 // reads (`.turn`) against the inheritor, not against the ancestor where the
 // body is declared.
 func TestSuperRunsOnReceiver(t *testing.T) {
-	const game = "__game:\n.turn: 1\n.step: () => .turn + 1\ngame: __game\n.turn: 10\n.step: () => super() + 1\n"
+	const game = "*game:\n.turn: 1\n.step: () => .turn + 1\ngame: *game\n.turn: 10\n.step: () => super() + 1\n"
 	got, _, err := evalMethod(t, game, "game", "step", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1329,11 +1402,11 @@ func TestSuperRunsOnReceiver(t *testing.T) {
 
 // TestSuperForwardsOriginalArgs checks that a bare super() forwards the method's
 // original arguments to the ancestor; explicit arguments at the call site win.
-const superGame = "__game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: __game\n.fmt: a, b => \"[\" + super(b, a) + \"]\"\n"
+const superGame = "*game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: *game\n.fmt: a, b => \"[\" + super(b, a) + \"]\"\n"
 
 func TestSuperForwardsOriginalArgs(t *testing.T) {
 	// Bare super(): original args forwarded.
-	game2 := "__game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: __game\n.fmt: a, b => \"[\" + super() + \"]\"\n"
+	game2 := "*game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: *game\n.fmt: a, b => \"[\" + super() + \"]\"\n"
 	got, _, err := evalMethod(t, game2, "game", "fmt", []*model.Value{model.NewString("1"), model.NewString("2")})
 	if err != nil {
 		t.Fatal(err)
@@ -1363,7 +1436,7 @@ func TestSuperOutsideMethodErrors(t *testing.T) {
 
 func TestSuperNoAncestorErrors(t *testing.T) {
 	// An override whose parent chain has no definition of the method errors.
-	const game = "__game:\ngame: __game\n.greet: () => super()\n"
+	const game = "*game:\ngame: *game\n.greet: () => super()\n"
 	_, _, err := evalMethod(t, game, "game", "greet", nil)
 	if err == nil {
 		t.Fatal("expected an error when no ancestor defines the method")
@@ -1401,5 +1474,68 @@ func TestEvalExitBuiltin(t *testing.T) {
 	}
 	if exit2 {
 		t.Fatal("a normal program must not request exit")
+	}
+}
+
+// TestEvalErrorBuiltin checks that the `error` builtin signals a runtime/logic
+// error to the evaluator: the run returns a non-nil error carrying the message,
+// the statements around the call still execute, and when error() is called
+// several times in one run the FIRST call's message wins.
+func TestEvalErrorBuiltin(t *testing.T) {
+	prog := parseProg(t, `"start"; error("field X is missing") `)
+	v, _, prt, _, err := EvaluateRun(model.NewState(), nil, prog, "", nil, true)
+	if err == nil {
+		t.Fatal("expected a non-nil error after error()")
+	}
+	if !strings.Contains(err.Error(), "field X is missing") {
+		t.Fatalf("error %q does not carry the error() message", err.Error())
+	}
+	if v != nil {
+		t.Fatalf("error() run should yield no value, got %v", fmtValue(v))
+	}
+	// The statement before error() still ran (its printed string is buffered).
+	if len(prt) != 1 || prt[0] != "start" {
+		t.Fatalf("prt = %v, want the pre-error statement's output", prt)
+	}
+
+	// When error() is called several times in one run, the FIRST call's message
+	// is the one returned.
+	multi := parseProg(t, `error("first problem"); error("second problem") `)
+	_, _, _, _, err2 := EvaluateRun(model.NewState(), nil, multi, "", nil, true)
+	if err2 == nil {
+		t.Fatal("expected a non-nil error for multiple error() calls")
+	}
+	if !strings.Contains(err2.Error(), "first problem") {
+		t.Fatalf("error %q should carry the first error() message", err2.Error())
+	}
+	if strings.Contains(err2.Error(), "second problem") {
+		t.Fatalf("error %q must not carry the later error() message", err2.Error())
+	}
+
+	// Without calling error, no logic error is reported.
+	ok := parseProg(t, `1 + 1 `)
+	_, _, _, _, err3 := EvaluateRun(model.NewState(), nil, ok, "", nil, true)
+	if err3 != nil {
+		t.Fatalf("a normal program must not produce an error, got %v", err3)
+	}
+}
+
+// TestRefRendersIdentifier checks that stringifying a state-object reference
+// (via string interpolation, and equally via the str() builtin / ToString)
+// renders the object's identifier, so `"{kitchen}"` reads `kitchen`.
+func TestRefRendersIdentifier(t *testing.T) {
+	p := parser.New()
+	p.AddFile("game.grife", []byte("room:\nkitchen: room\n"))
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	prog := parseProg(t, `"kitchen id is {kitchen}" `)
+	v, _, _, _, err := EvaluateRun(st, nil, prog, "", nil, false)
+	if err != nil {
+		t.Fatalf("EvaluateRun: %v", err)
+	}
+	if v.Str != "kitchen id is kitchen" {
+		t.Fatalf("interpolation = %q, want %q", v.Str, "kitchen id is kitchen")
 	}
 }

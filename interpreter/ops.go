@@ -66,8 +66,57 @@ func (rt *runtime) evalBinary(n *model.Binary, env *env) (*model.Value, error) {
 			return nil, err
 		}
 		return model.NewBool(cmp), nil
+	case "in":
+		return rt.binaryIn(n.Pos, l, r)
+	case "not in":
+		v, err := rt.binaryIn(n.Pos, l, r)
+		if err != nil {
+			return nil, err
+		}
+		return model.NewBool(!v.Bool), nil
 	default:
 		return nil, rt.errorf(n.Pos, "unknown operator %q", n.Op)
+	}
+}
+
+// binaryIn implements the `x in coll` operator: membership in an array
+// (reference equality via rawEqual) or a key in a dictionary (string key). The
+// right operand may be `none` (an undeclared collection), which yields false.
+func (rt *runtime) binaryIn(pos model.Pos, l, r *model.Value) (*model.Value, error) {
+	switch r.Kind {
+	case model.KindArray:
+		for _, el := range r.Array {
+			eq, err := rt.rawEqual(l, el)
+			if err != nil {
+				continue
+			}
+			if eq {
+				return model.NewBool(true), nil
+			}
+		}
+		return model.NewBool(false), nil
+	case model.KindDict:
+		if l.Kind != model.KindString {
+			return nil, rt.errorf(pos, "'in' on a dictionary needs a string key, got %s", l.Kind)
+		}
+		_, ok := r.Dict[l.Str]
+		return model.NewBool(ok), nil
+	case model.KindRef:
+		// `"field" in obj` reports whether the object carries the field (own or
+		// inherited). The left side must be a string field name.
+		if l.Kind != model.KindString {
+			return nil, rt.errorf(pos, "'in' on an object needs a string field name, got %s", l.Kind)
+		}
+		obj := rt.st.Get(r.Ref)
+		if obj == nil {
+			return model.NewBool(false), nil
+		}
+		_, ok := rt.st.Lookup(obj, l.Str)
+		return model.NewBool(ok), nil
+	case model.KindNone:
+		return model.NewBool(false), nil
+	default:
+		return nil, rt.errorf(pos, "cannot use 'in' on %s", r.Kind)
 	}
 }
 

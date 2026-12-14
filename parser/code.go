@@ -728,6 +728,16 @@ func (p *codeParser) advance() token {
 	return t
 }
 
+// peek returns the token `off` tokens ahead of the current one without
+// consuming anything; at the end of input it repeatedly returns EOF.
+func (p *codeParser) peek(off int) token {
+	i := p.i + off
+	if i >= len(p.toks) {
+		return p.toks[len(p.toks)-1]
+	}
+	return p.toks[i]
+}
+
 // expect consumes the current token, demanding it be kind k, else errors.
 func (p *codeParser) expect(k tokenKind, what string) (token, error) {
 	if p.cur().kind != k {
@@ -1094,23 +1104,34 @@ func (p *codeParser) parseComparison() (model.Expr, error) {
 	}
 	for {
 		var op string
-		switch p.cur().kind {
-		case tokEq:
-			op = "=="
-		case tokNeq:
-			op = "!="
-		case tokLt:
-			op = "<"
-		case tokGt:
-			op = ">"
-		case tokLe:
-			op = "<="
-		case tokGe:
-			op = ">="
-		default:
-			return left, nil
+		pos := p.cur().pos
+		// `x not in y` is a single comparison-level operator, equivalent to
+		// `not (x in y)` and with the same precedence as `in`.
+		if p.cur().kind == tokNot && p.peek(1).kind == tokIn {
+			p.advance() // 'not'
+			p.advance() // 'in'
+			op = "not in"
+		} else {
+			switch p.cur().kind {
+			case tokEq:
+				op = "=="
+			case tokNeq:
+				op = "!="
+			case tokLt:
+				op = "<"
+			case tokGt:
+				op = ">"
+			case tokLe:
+				op = "<="
+			case tokGe:
+				op = ">="
+			case tokIn:
+				op = "in"
+			default:
+				return left, nil
+			}
+			p.advance()
 		}
-		pos := p.advance().pos
 		right, err := p.parseAdditive()
 		if err != nil {
 			return nil, err

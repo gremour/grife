@@ -70,7 +70,7 @@ func TestStepSuccess(t *testing.T) {
 }
 
 // TestStepUnknownVerb checks that a command matching no verb is answered by the
-// game's `__game.unknown_verb` hook (from the stdlib) instead of a hard-coded
+// game's `*game.unknown_verb` hook (from the stdlib) instead of a hard-coded
 // error, and that it does not stop the loop.
 func TestStepUnknownVerb(t *testing.T) {
 	st := loadGame(t)
@@ -86,13 +86,13 @@ func TestStepUnknownVerb(t *testing.T) {
 	}
 }
 
-// TestStepUnknownVerbFallback checks a state with no __game (hence no
+// TestStepUnknownVerbFallback checks a state with no *game (hence no
 // unknown_verb hook) still reports an unknown verb rather than going silent.
 func TestStepUnknownVerbFallback(t *testing.T) {
-	st := buildState(t, "room:\n__player:\n.location: @room")
+	st := buildState(t, "room:\nplayer:\n.location: @room")
 	res := Step(st, "полететь")
 	if res.Err == nil {
-		t.Fatalf("expected an Err without a __game hook, got %+v", res)
+		t.Fatalf("expected an Err without a *game hook, got %+v", res)
 	}
 	if !strings.Contains(res.Err.Error(), "unknown verb") {
 		t.Fatalf("Err = %q, want it to mention 'unknown verb'", res.Err)
@@ -100,7 +100,7 @@ func TestStepUnknownVerbFallback(t *testing.T) {
 }
 
 // TestStepUnknownSubject checks that a command whose verb exists but whose
-// subject names no object is answered by the `__game.unknown_noun` hook.
+// subject names no object is answered by the `*game.unknown_noun` hook.
 func TestStepUnknownSubject(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "идти подвал")
@@ -115,13 +115,13 @@ func TestStepUnknownSubject(t *testing.T) {
 	}
 }
 
-// TestStepUnknownNounFallback checks a state with no __game hook still reports
+// TestStepUnknownNounFallback checks a state with no *game hook still reports
 // a missing subject: a verb with a role whose argument names no object.
 func TestStepUnknownNounFallback(t *testing.T) {
-	st := buildState(t, "__verb:\nfoo: __verb\n.name: фы\n.template: @what\nwhat:\n.do: what => { \"ок\" }\nroom:\n__player:\n.location: @room")
+	st := buildState(t, "verb:\nfoo: verb\n.name: фы\n.template: @what\nwhat:\n.do: what => { \"ок\" }\nroom:\nplayer:\n.location: @room")
 	res := Step(st, "фы подвал")
 	if res.Err == nil {
-		t.Fatalf("expected an Err without a __game hook, got %+v", res)
+		t.Fatalf("expected an Err without a *game hook, got %+v", res)
 	}
 	if !strings.Contains(res.Err.Error(), "no подвал here") {
 		t.Fatalf("Err = %q, want it to mention the missing subject", res.Err)
@@ -147,15 +147,15 @@ func TestStepExit(t *testing.T) {
 // parsing issues.)
 func TestStepStringDo(t *testing.T) {
 	st := model.NewState()
-	verbProto := model.NewObject("__verb", nil)
+	verbProto := model.NewObject("verb", nil)
 	st.Add(verbProto)
-	helper := model.NewObject("__helper", []string{"__verb"})
+	helper := model.NewObject("helper", []string{"verb"})
 	helper.Fields["name"] = model.NewString("справка")
 	helper.Fields["do"] = model.NewString("Вот подсказка.\nВторая строка.")
 	st.Add(helper)
-	player := model.NewObject("__player", nil)
-	player.Fields["location"] = model.NewRef("__player")
-	st.Add(player) // player is __player itself; its location references itself
+	player := model.NewObject("player", nil)
+	player.Fields["location"] = model.NewRef("player")
+	st.Add(player) // player is player itself; its location references itself
 
 	res := Step(st, "справка")
 	if res.Err != nil {
@@ -169,7 +169,7 @@ func TestStepStringDo(t *testing.T) {
 	}
 }
 
-// hookGameState builds a small game with a `__game` object carrying all three
+// hookGameState builds a small game with a `*game` object carrying all three
 // lifecycle hooks, so Start/BeforeTurn/AfterTurn can be exercised in isolation.
 func hookGameState(t *testing.T) *model.State {
 	t.Helper()
@@ -177,13 +177,14 @@ func hookGameState(t *testing.T) *model.State {
 room:
 kitchen: room
 
-__game:
+*game:
 .title: "Тест"
 .on_start: => { "СТАРТ" }
 .before_turn: verb => { debug("BEFORE") ; "ПРЕД" }
 .after_turn: verb => { debug("AFTER") ; "ПОСЛЕ" }
 
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -197,7 +198,7 @@ __player:
 	return st
 }
 
-// TestLifecycleHooks checks that __game.on_start runs as part of startup (via
+// TestLifecycleHooks checks that *game.on_start runs as part of startup (via
 // Start) and that before_turn/after_turn run around each turn. Their text and
 // debug output are surfaced like any other result.
 func TestLifecycleHooks(t *testing.T) {
@@ -244,21 +245,22 @@ func TestTurnHooksReceiveVerb(t *testing.T) {
 room:
 kitchen: room
 
-__verb:
+verb:
 
-__game:
+*game:
 .turn: 0
 .before_turn: verb => { "before " + verb.name }
 .after_turn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
 
-__player:
+*player:
+player: *player
 .location: @kitchen
 
-wait: __verb
+wait: verb
 .name: ждать
 .do: "жду"
 
-go: __verb
+go: verb
 .name: идти
 .fast: true
 .do: "пошёл"
@@ -272,7 +274,7 @@ go: __verb
 		t.Fatalf("Finalize: %v", err)
 	}
 	turn := func() string {
-		v, _ := st.Lookup(st.Get("__game"), "turn")
+		v, _ := st.Lookup(st.Get("*game"), "turn")
 		return fmt.Sprintf("%d", v.Int)
 	}
 
@@ -312,13 +314,14 @@ func TestTurnHooksUnknownVerb(t *testing.T) {
 room:
 kitchen: room
 
-__verb:
+verb:
 
-__game:
+*game:
 .turn: 0
 .after_turn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
 
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -375,7 +378,7 @@ func TestResolveVerbSynonyms(t *testing.T) {
 	}
 
 	// Since «осмотреться» became its own verb, `look_around` (which inherits
-	// __verb), it resolves to that verb, not to a `look` synonym.
+	// verb), it resolves to that verb, not to a `look` synonym.
 	if v := ResolveVerb(st, "осмотреться"); v == nil || v.ID != "look_around" {
 		t.Fatalf("ResolveVerb(осмотреться) = %v, want the look_around verb", v)
 	}
@@ -393,22 +396,22 @@ func TestResolveVerbSynForms(t *testing.T) {
 room:
 kitchen: room
 
-__verb:
+verb:
 
 # A verb whose syn is a single string (not an array).
-stop: __verb
+stop: verb
 .name: стоп
 .syn: стой
 
 # A verb whose syn holds a single reference.
-goNorth: __verb
+goNorth: verb
 .name: идти
 .syn: @northward
 northward:
 .name: на север
 
 # A verb whose syn is an array of references.
-gather: __verb
+gather: verb
 .name: собрать
 .syn: [@collect, @grab]
 collect:
@@ -416,7 +419,8 @@ collect:
 grab:
 .name: хватай
 
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -450,23 +454,24 @@ __player:
 }
 
 // TestStartRunsOnlyOnStart checks that executor.Start does not hard-code the
-// __intro/__look startup verbs: their text appears only if the author's on_start
+// intro/look startup verbs: their text appears only if the author's on_start
 // hook invokes them. Start's sole job is to run the on_start hook.
 func TestStartRunsOnlyOnStart(t *testing.T) {
 	src := `
 room:
 kitchen: room
 
-__verb:
-__intro: __verb
+verb:
+intro: verb
 .do: "WELCOME"
-__look: __verb
+look: verb
 .do: "DESC"
 
-__game:
+*game:
 .on_start: => { "ONSTART" }
 
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -487,7 +492,7 @@ __player:
 }
 
 // TestHooksRunOnInheritor checks that the lifecycle hooks resolve against the
-// author's inheritor of `__game` rather than the stdlib base: on_start and
+// author's inheritor of `*game` rather than the stdlib base: on_start and
 // before_turn called on `game` pick up `game`'s overrides, and a relative field
 // read (`.title`) inside a hook returns the inheritor's value.
 func TestHooksRunOnInheritor(t *testing.T) {
@@ -495,18 +500,19 @@ func TestHooksRunOnInheritor(t *testing.T) {
 room:
 kitchen: room
 
-__game:
+*game:
 .title: "Баз"
 .on_start: => { "BASE" }
 .before_turn: verb => { "BASE BEFORE " + .title }
 
-game: __game
+game: *game
 .title: "Игра"
 .on_start: => { "СТАРТ " + .title }
 .before_turn: verb => { "ПРЕД " + .title }
 .turn: 0
 
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -538,7 +544,7 @@ __player:
 	}
 }
 
-// TestStepRequiresPlayer checks that a state without __player is reported as an
+// TestStepRequiresPlayer checks that a state without player is reported as an
 // error rather than being processed.
 func TestStepRequiresPlayer(t *testing.T) {
 	st := model.NewState()
@@ -546,20 +552,20 @@ func TestStepRequiresPlayer(t *testing.T) {
 	if res.Err == nil {
 		t.Fatalf("expected an Err, got %+v", res)
 	}
-	if !strings.Contains(res.Err.Error(), "__player") {
-		t.Fatalf("Err = %q, want it to mention __player", res.Err)
+	if !strings.Contains(res.Err.Error(), "player") {
+		t.Fatalf("Err = %q, want it to mention player", res.Err)
 	}
 }
 
 // TestValidate checks the executor's contract on the state: a playable state
-// must define __player whose location is not none but a reference to an existing
+// must define player whose location is not none but a reference to an existing
 // object.
 func TestValidate(t *testing.T) {
 	kitchen := model.NewObject("kitchen", nil)
 	newState := func() *model.State { return model.NewState() }
 	withPlayer := func(st *model.State, loc *model.Value) *model.State {
 		st.Add(kitchen)
-		p := model.NewObject("__player", nil)
+		p := model.NewObject("player", nil)
 		p.Fields["location"] = loc
 		st.Add(p)
 		return st
@@ -576,7 +582,7 @@ func TestValidate(t *testing.T) {
 		{"player without location", func() *model.State {
 			st := newState()
 			st.Add(kitchen)
-			st.Add(model.NewObject("__player", nil))
+			st.Add(model.NewObject("player", nil))
 			return st
 		}, true},
 		{"location none", func() *model.State {

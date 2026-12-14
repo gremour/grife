@@ -52,7 +52,7 @@ func main() {
 	if err := executor.Validate(st); err != nil {
 		fail("invalid game: %v", err)
 	}
-	if err := requireGameRoot(st); err != nil {
+	if err := checkSingletons(st); err != nil {
 		fail("invalid game: %v", err)
 	}
 
@@ -74,7 +74,7 @@ func main() {
 	}
 
 	// Write the game manifest next to the game file. It carries the game's
-	// metadata (title/author/extra) from its `__game` inheritor in a JSON file
+	// metadata (title/author/extra) from its `*game` inheritor in a JSON file
 	// meant to travel with the game, e.g. so a future game library can list and
 	// describe games without loading the whole state.
 	if err := writeManifest(*out, st); err != nil {
@@ -93,8 +93,8 @@ type manifest struct {
 
 // writeManifest derives the manifest path from the game's own path — the same
 // directory and base name, with a `.json` extension (game.grifegm ->
-// game.json) — and writes the `__game` metadata there. It is an error only if
-// reading the metadata fails; a game without a `__game` object simply yields an
+// game.json) — and writes the `*game` metadata there. It is an error only if
+// reading the metadata fails; a game without a `*game` object simply yields an
 // empty manifest.
 func writeManifest(gamePath string, st *model.State) error {
 	dir := filepath.Dir(gamePath)
@@ -115,7 +115,7 @@ func writeManifest(gamePath string, st *model.State) error {
 }
 
 // readManifest extracts the game metadata (title/author/extra) from the state
-// as plain strings, taken from the author's `__game` inheritor (see
+// as plain strings, taken from the author's `*game` inheritor (see
 // executor.GameObject), so the overrides land in the manifest rather than the
 // stdlib defaults. Each field is optional: a missing game object or a
 // missing/none field yields "". A field whose value is not a string yields an
@@ -151,20 +151,47 @@ func fail(format string, args ...any) {
 	os.Exit(1)
 }
 
-// requireGameRoot checks that the state has exactly one object inheriting the
-// stdlib's `__game` root — the released game object. This is release-time
+// checkSingletons verifies, for every singleton base (an object id with a
+// leading '*', e.g. `*game`, `*player`), that the state declares exactly one
+// direct inheritor, named after the base without its '*'. This is release-time
 // (compiler) validation only: the executor is deliberately lenient and falls
-// back to the base `__game` when no inheritor is present, but a released game
-// must name exactly one game object so the manifest and hooks are unambiguous.
-func requireGameRoot(st *model.State) error {
-	switch inh := executor.GameObjects(st); len(inh) {
-	case 0:
-		return fmt.Errorf("no object inherits __game; declare the game, e.g. 'game: __game'")
-	case 1:
-		return nil
-	default:
-		return fmt.Errorf("%d objects inherit __game; want exactly one", len(inh))
+// back to the base when no inheritor is present (raw states and tests), but a
+// released game must declare each singleton exactly once so its hooks, the
+// manifest and relative references are unambiguous.
+func checkSingletons(st *model.State) error {
+	for _, o := range st.Objects() {
+		if !strings.HasPrefix(o.ID, "*") {
+			continue
+		}
+		name := strings.TrimPrefix(o.ID, "*")
+		var direct []*model.Object
+		for _, c := range st.Objects() {
+			if c.ID == o.ID {
+				continue
+			}
+			for _, par := range c.Parents {
+				if par == o.ID {
+					direct = append(direct, c)
+					break
+				}
+			}
+		}
+		switch len(direct) {
+		case 0:
+			return fmt.Errorf("no object inherits %s; declare exactly one, e.g. '%s: %s'", o.ID, name, o.ID)
+		case 1:
+			if direct[0].ID != name {
+				return fmt.Errorf("the inheritor of %s must be named %q, got %q", o.ID, name, direct[0].ID)
+			}
+		default:
+			names := make([]string, len(direct))
+			for i, d := range direct {
+				names[i] = d.ID
+			}
+			return fmt.Errorf("%d objects inherit %s (%s); want exactly one", len(direct), o.ID, strings.Join(names, ", "))
+		}
 	}
+	return nil
 }
 
 func usage() {

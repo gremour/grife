@@ -10,26 +10,27 @@ import (
 	"github.com/gremour/grife/parser"
 )
 
-// gameAt writes a minimal game (with a `game` object inheriting `__game`) to a
+// gameAt writes a minimal game (with a `game` object inheriting `*game`) to a
 // .grifegm-style path and returns the parsed state. The inheritor overrides the
 // base metadata, so the manifest must reflect the inheritor, not the stdlib
 // defaults.
 func gameState(t *testing.T) string {
 	t.Helper()
 	src := `
-__game:
+*game:
 .title: "Базовое"
 .author: "база"
 .extra: "default"
 
-game: __game
+game: *game
 .title: "Тестовая"
 .author: "Gremour"
 .extra: "e-mail: x@y.ru"
 
 room:
 kitchen: room
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -61,7 +62,7 @@ func TestWriteManifest(t *testing.T) {
 			t.Errorf("manifest missing %q in:\n%s", sub, got)
 		}
 	}
-	// The inheritor's overrides must win over the base __game's defaults.
+	// The inheritor's overrides must win over the base *game's defaults.
 	for _, sub := range []string{"Базовое", "база", "default"} {
 		if contains(got, sub) {
 			t.Errorf("manifest must use the inheritor's values, got the base default %q in:\n%s", sub, got)
@@ -73,7 +74,8 @@ func TestWriteManifestMissingGame(t *testing.T) {
 	src := `
 room:
 kitchen: room
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()
@@ -99,8 +101,8 @@ __player:
 
 func contains(s, sub string) bool { return len(s) >= len(sub) && indexOf(s, sub) >= 0 }
 
-// requireGameRootState parses src and returns Finalize's state.
-func requireGameRootState(t *testing.T, src string) *model.State {
+// checkSingletonsState parses src and returns Finalize's state.
+func checkSingletonsState(t *testing.T, src string) *model.State {
 	t.Helper()
 	p := parser.New()
 	if err := p.AddFile("t", []byte(src)); err != nil {
@@ -113,44 +115,55 @@ func requireGameRootState(t *testing.T, src string) *model.State {
 	return st
 }
 
-// TestRequireGameRoot checks that grifec accepts a game with exactly one object
-// inheriting `__game` and rejects zero or multiple inheritors.
-func TestRequireGameRoot(t *testing.T) {
+// TestCheckSingletons checks that grifec accepts a game with exactly one direct
+// inheritor of every singleton base (`*game`, `*player`), named after the base,
+// and rejects zero or multiple inheritors as well as a wrongly-named one.
+func TestCheckSingletons(t *testing.T) {
 	cases := []struct {
 		name string
 		src  string
-		want bool // true => requireGameRoot should return nil
+		want bool // true => checkSingletons should return nil
 	}{
 		{
-			"exactly one inheritor",
-			"__game:\n.turn: 0\ngame: __game\n__player:\n.location: @kitchen\nroom:\nkitchen: room",
+			"valid game",
+			"*game:\n.turn: 0\ngame: *game\n*player:\nplayer: *player\n.location: @kitchen\nroom:\nkitchen: room",
 			true,
 		},
 		{
-			"no inheritor",
-			"__game:\n.turn: 0\nroom:\nkitchen: room\n__player:\n.location: @kitchen",
+			"no game inheritor",
+			"*game:\n.turn: 0\nroom:\nkitchen: room",
 			false,
 		},
 		{
-			"two inheritors",
-			"__game:\n.turn: 0\ngame: __game\ngame2: __game\nroom:\nkitchen: room\n__player:\n.location: @kitchen",
+			"no player inheritor",
+			"*game:\n.turn: 0\ngame: *game\n*player:\nroom:\nkitchen: room",
 			false,
 		},
 		{
-			"no __game at all",
-			"room:\nkitchen: room\n__player:\n.location: @kitchen",
+			"two game inheritors",
+			"*game:\n.turn: 0\ngame: *game\ngame2: *game\n*player:\nplayer: *player\n.location: @kitchen\nroom:\nkitchen: room",
 			false,
+		},
+		{
+			"wrongly-named player inheritor",
+			"*game:\n.turn: 0\ngame: *game\n*player:\nhero: *player\n.location: @kitchen\nroom:\nkitchen: room",
+			false,
+		},
+		{
+			"no singleton bases at all",
+			"room:\nkitchen: room",
+			true,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			st := requireGameRootState(t, c.src)
-			err := requireGameRoot(st)
+			st := checkSingletonsState(t, c.src)
+			err := checkSingletons(st)
 			if c.want && err != nil {
-				t.Fatalf("requireGameRoot errored: %v", err)
+				t.Fatalf("checkSingletons errored: %v", err)
 			}
 			if !c.want && err == nil {
-				t.Fatalf("requireGameRoot accepted a state with the wrong number of __game inheritors ")
+				t.Fatalf("checkSingletons accepted a state it should reject: %s", c.name)
 			}
 		})
 	}
@@ -171,23 +184,24 @@ func indexOf(s, sub string) int {
 // still a stub here, so a filled form equals the nominative name.)
 func TestOnCompileFillsCaseForms(t *testing.T) {
 	src := `
-__game:
+*game:
 .on_compile: => {
     all = get_all_objects()
     for obj in all {
-        if not obj.name or obj.inherits(__verb) { continue }
+        if not obj.name or obj.inherits(verb) { continue }
         if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }
     }
 }
-game: __game
-__verb:
+game: *game
+verb:
 room:
 kitchen: room
 .name: кухня
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
-	st := requireGameRootState(t, src)
+	st := checkSingletonsState(t, src)
 
 	kitchen := st.Get("kitchen")
 	if kitchen == nil {
