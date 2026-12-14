@@ -43,7 +43,7 @@ The language is called **Grife** (after the `.grife` file extension).
   error model, and debugging.
 - `architecture-stdlib.md` — the recorded decisions for the **standard library**
   (`stdlib/`), the grife-defined game mechanics on top of the engine: the base
-  objects (`__game`, `__verb`, `room`), the verb/command model (roles), and
+  objects (`*game`, `verb`, `room`), the verb/command model (roles), and
   grammatical morphology (cases: `name`/`name_*`, `word`, `rn`,
   `decline_ru`). Complements `architecture.md`.
 - `examples/basic.grife` — a basic example of the language syntax: declaring
@@ -62,6 +62,8 @@ The language is called **Grife** (after the `.grife` file extension).
 - `builtin/` — implementations of the built-in functions exported to grife.
 - `serializer/` — converts a state to/from GOB bytes (no file I/O; the player
   decides how to store/read the bytes).
+- `highlight/vscode/` — the VS Code extension for syntax highlighting (TextMate
+  grammar, built into a `.vsix`; see the rebuild rule below).
 - `examples/` — `.grife` example files.
 
 See `layout.md` for full details.
@@ -80,6 +82,39 @@ that is the next step. `architecture.md` describes how it should be built.
   `examples/testgame.grife`.** When the user asks to fix or change the code in
   these two files, leave the existing `#` comments exactly as the user wrote
   them. This is an explicit user preference.
+
+## Recording architectural decisions
+
+`architecture.md` (and `architecture-stdlib.md` for the standard library) are the
+source of truth on semantics. **Record every relevant design decision there as
+part of the same change — do not leave it only in code, comments, or tests.**
+
+This applies whenever a change introduces or alters language/builtin/executor
+semantics, for example: a new built-in function (`error`, `exit`, ...), how a
+value renders to a string (e.g. an object reference stringifies to its
+identifier), a new hook or verb role, the error model, or `Result` field
+semantics. These files are decision records: no code, semantics only.
+
+## VS Code highlight extension and the rebuild rule
+
+The VS Code extension under `highlight/vscode/` provides TextMate syntax
+highlighting from `highlight/vscode/syntaxes/grife.tmLanguage.json`. It ships as
+a pre-built `*.vsix` archive in that folder, which is a snapshot taken at build
+time.
+
+**Whenever you change the highlighting logic** — any pattern in
+`grife.tmLanguage.json`, or otherwise any extension source under
+`highlight/vscode/` (`package.json`, `language-configuration.json`,
+`sample.grife`) — **rebuild the VSIX** so the shipped archive stays in sync.
+Do it right away with:
+
+```bash
+highlight/vscode/build.sh
+```
+
+This regenerates `highlight/vscode/Grife-<version>.vsix`. See the
+`build-grife-vsix` skill for full instructions and how to verify the rebuilt
+archive matches the current grammar.
 
 ## Reminder: keep README.md's completed-features list in sync
 

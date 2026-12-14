@@ -33,7 +33,7 @@ func loadGame(t *testing.T) *model.State {
 }
 
 // TestRoundTrip proves a State survives Marshal→Unmarshal intact: data (the
-// __player.location reference), object/function collections, and the parsed
+// player.location reference), object/function collections, and the parsed
 // code-layer AST (so a `go.do(east)` call still evaluates after decoding).
 func TestRoundTrip(t *testing.T) {
 	st := loadGame(t)
@@ -49,13 +49,13 @@ func TestRoundTrip(t *testing.T) {
 	}
 
 	// The reference payload must round-trip.
-	player := back.Get("__player")
+	player := back.Get("player")
 	if player == nil {
-		t.Fatal("decoded state has no __player")
+		t.Fatal("decoded state has no player")
 	}
 	loc, ok := back.Lookup(player, "location")
 	if !ok || loc.Kind != model.KindRef || loc.Ref != "kitchen" {
-		t.Fatalf("decoded __player.location = %+v, want ref to kitchen", loc)
+		t.Fatalf("decoded player.location = %+v, want ref to kitchen", loc)
 	}
 
 	// Function/object collections must survive.
@@ -68,7 +68,7 @@ func TestRoundTrip(t *testing.T) {
 
 	// The code-layer AST must survive: run a move against the decoded state and
 	// expect the cellar description, which requires interpreter bodies for
-	// go.do, move_player and __describe to decode correctly.
+	// go.do, move_player and room.describe to decode correctly.
 	prog, err := parser.ParseProgram(`go.do(east)`, model.Pos{File: "t", Line: 1, Col: 1})
 	if err != nil {
 		t.Fatalf("ParseProgram: %v", err)
@@ -106,18 +106,19 @@ func TestRoundTripEmpty(t *testing.T) {
 // reads `.title` relative to its owner, so the restored Base is observable.
 func TestRoundTripTemplateBase(t *testing.T) {
 	src := `
-__game:
+*game:
 .title: "база"
 .intro: {
     "<b>{.title}</b>\nАвтор"
 }
 
-game: __game
+game: *game
 .title: "Игра"
 
 room:
 kitchen: room
-__player:
+*player:
+player: *player
 .location: @kitchen
 `
 	p := parser.New()

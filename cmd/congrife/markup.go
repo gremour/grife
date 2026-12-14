@@ -3,8 +3,8 @@ package main
 import "regexp"
 
 // A game may place simple emphasis markup — <b>…</b> and <i>…</i> — in the text
-// returned by its verbs (see __describe in stdlib/stdru.grife, which wraps the
-// room title and the exits list). congrife renders this markup with ANSI colors
+// returned by its verbs (see `room.describe` in stdlib/stdru.grife, which wraps
+// the room title and the exits list). congrife renders this markup with ANSI colors
 // when the output is a real terminal, and silently strips the tags when it is
 // piped, so redirected output stays clean plain text.
 var (

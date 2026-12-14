@@ -277,6 +277,41 @@ room:
 	assert.Equal(t, []string{"room"}, attic.Parents)
 }
 
+// TestSingletonBase checks the `*`-singleton syntax: a leading `*` on the
+// declaration id declares a singleton base (kept as part of the object id), and
+// a normal object may inherit it by naming that base as a parent.
+func TestSingletonBase(t *testing.T) {
+	s := mustParse(t, `
+*game:
+.title: x
+game: *game
+player: *player
+*player:
+`)
+	base := s.Get("*game")
+	require.NotNil(t, base, "singleton base *game must exist under its starred id")
+	if _, ok := s.Lookup(base, "title"); !ok {
+		t.Fatal("*game has no .title")
+	}
+	game := s.Get("game")
+	require.NotNil(t, game)
+	assert.Equal(t, []string{"*game"}, game.Parents)
+	player := s.Get("player")
+	require.NotNil(t, player)
+	assert.Equal(t, []string{"*player"}, player.Parents)
+}
+
+// TestSingletonBaseInvalidName checks that a `*` is only a valid prefix of an
+// identifier (its body must still be a plain identifier), so `*` alone, a
+// midway `*`, or a doubled `*` is rejected.
+func TestSingletonBaseInvalidName(t *testing.T) {
+	for _, src := range []string{"*:\n", "a*b:\n", "**game:\n"} {
+		p := New()
+		err := p.AddFile("t", []byte(src+"room:\n"))
+		require.Error(t, err, "src %q should fail", src)
+	}
+}
+
 func TestRefField(t *testing.T) {
 	s := mustParse(t, `
 kitchen:

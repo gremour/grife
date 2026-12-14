@@ -10,7 +10,7 @@ deliberate:
   the interpreter, the built-in namespace, the executor, serialization. What the
   engine itself knows and does.
 - `architecture-stdlib.md` — the **standard library**: the base game objects
-  (`__game`, `__verb`, `room`), the verb/command model, and grammatical
+  (`*game`, `verb`, `room`), the verb/command model, and grammatical
   morphology (cases). What is expressed **in grife**, as data and `=>`
   functions, on top of the interpreter.
 
@@ -31,19 +31,22 @@ on. It ships as one grife file (`stdlib/stdru.grife`), compiled together with th
 author's game file. A game author may either compile the stdlib alongside their
 own file or copy and edit it.
 
-Objects whose name starts with `__` are **service objects** understood by the
-executor. The `__` prefix is a collision-avoiding convention (the executor owns
-these names; authors should not declare `__`-prefixed identifiers unless
-redefining the stdlib itself). The executor does not reserve `__` mechanically —
-it is sugar, not enforced magic.
+An id with a leading `*` (`*game`, `*player`) name a **singleton base** — a
+service object a game inherits exactly once, the inheritor named after the base
+without its `*` (e.g. `game: *game`, `player: *player`). The compiler enforces
+exactly one *direct* inheritor with the expected name. Because `*` is not a valid
+identifier character in the code layer, a singleton base is **not addressable
+from code** — it exists solely for inheritance; the code always references the
+inheritor (`player.location`). Other service objects (the `verb` base, the
+roles) are ordinary, non-reserved names.
 
 The stdlib provides:
 
-- `__game` — the gameplay object: metadata + lifecycle hooks (see §4).
-- `__verb` — the prototype (base object) every verb inherits (see §6).
+- `*game` — the gameplay object: metadata + lifecycle hooks (see §4).
+- `verb` — the prototype (base object) every verb inherits (see §6).
 - `room` — the base room object.
 - Compass direction verbs built on `go` (see §6.3).
-- Helper/rendering functions (`describe`, `move_player`) and the `__player`
+- Helper/rendering functions (`describe`, `move_player`) and the `player`
   contract (see §3).
 
 ---
@@ -56,11 +59,11 @@ objects the author writes in grife and inherits as needed.
 
 The minimal world contract the executor requires:
 
-- **`__player`** — the eyes through which the world is seen and the actor. Its
+- **`player`** — the eyes through which the world is seen and the actor. Its
   `location` field points at the current room. The executor reads
-  `__player.location` when an action needs a room reference; it does **not**
+  `player.location` when an action needs a room reference; it does **not**
   interpret `location` magically — it is an ordinary player↔room link.
-- **`__game` inheritor** — exactly one object inheriting `__game`; carries the
+- **`*game` inheritor** — exactly one object inheriting `*game`; carries the
   metadata and lifecycle hooks (§4).
 
 Conventions for moving between rooms:
@@ -79,33 +82,35 @@ Conventions for moving between rooms:
   ```
 
 - `location` is not magic: on entering a room the script reassigns
-  `__player.location` and renders the new room's title/description.
+  `player.location` and renders the new room's title/description.
 - Compass words (see §6.3) map to the `go` verb, which resolves the direction
   field of the current room and moves the player.
 
 ---
 
-## 3. The `__player` contract
+## 3. The `player` contract
 
-The script must declare an object inheriting `__player` and set `.location` to
-the starting room:
+The script must declare the player **inheritor** (named `player`, inheriting the
+`*player` singleton base) and set `.location` to the starting room:
 
 ```grife
-__player:
+*player:
+player: *player
 .location: @kitchen
 ```
 
-The stdlib ships a commented-out `__player` template so the author fills in a
-real starting room. The executor's start/release validation (also run by the
-compiler) requires that `__player.location` name an existing room.
+The stdlib ships the `*player` singleton base; the author names its single
+inheritor `player` and fills in a real starting room. The executor's
+start/release validation (also run by the compiler) requires that
+`player.location` name an existing room.
 
 ---
 
-## 4. Lifecycle hooks on `__game`
+## 4. Lifecycle hooks on `*game`
 
-The engine recognizes a fixed set of **hook** fields on the `__game` inheritor.
+The engine recognizes a fixed set of **hook** fields on the `*game` inheritor.
 Each is evaluated like a verb's `do` (a `=>` function, or a plain string rendered
-to text). The stdlib declares defaults on the base `__game`; a game inherits it
+to text). The stdlib declares defaults on the base `*game`; a game inherits it
 and overrides what it needs.
 
 - `on_start` — runs once during startup, before the first turn. Single point of
@@ -114,18 +119,18 @@ and overrides what it needs.
   known. Receives the resolved `verb` (or `none`).
 - `after_turn` — runs after each real turn. Receives the resolved `verb`; the
   default body increments `.turn` unless the verb is `.fast`.
-- `unknown_verb` — called when the command's first word matches no `__verb`;
+- `unknown_verb` — called when the command's first word matches no `verb`;
   receives the unresolved word bound to a single `name` parameter.
 - `unknown_noun` — called when a subject names no object; receives the word as
   `name`.
 
-Hooks resolve fields against the **inheritor**, never the base `__game`, so an
+Hooks resolve fields against the **inheritor**, never the base `*game`, so an
 override takes effect and a relative read like `.title` returns the inheritor's
 value. This is what lets `after_turn`'s `.turn++` mutate the gameplay object, not
 the stdlib base:
 
 ```grife
-game: __game
+game: *game
 .after_turn: verb => { debug("Конец хода {.turn}"); super() }
 ```
 
@@ -138,8 +143,8 @@ Signal example for a hook body (from `stdru.grife`):
 .unknown_noun: name => { "Не вижу здесь { name }." }
 ```
 
-A missing `__game`/inheritor or missing hook is a silent no-op; a hook that
-yields `none` produces no output text. Without a `__game`, the executor falls
+A missing `*game`/inheritor or missing hook is a silent no-op; a hook that
+yields `none` produces no output text. Without a `*game`, the executor falls
 back to a generic English error.
 
 ---
@@ -161,11 +166,11 @@ Wherever this document says a field "may be a single value or an array", that
 field is read as a list: a single value is wrapped in a one-element list, an
 array passes through, and absent/`none` becomes an empty list. This is how
 `.syn: иди` and `.syn: [иди, пойти]` both work while the executor always sees a
-list. Absent is expressed as `none` and is falsy, so `if not .optional` in grife
+list. Absent is expressed as `none` and is falsy, so `if not .opened` in grife
 detects it naturally.
 
-The list-like fields of the stdlib are `.syn`, `.template`, `.optional`,
-`.roles`, `.names`, and `.name_format`.
+The list-like fields of the stdlib are `.syn`, `.template`, `.roles`,
+`.names`, and `.name_format`.
 
 All external-facing identifiers in the stdlib — object ids, field names, and the
 built-in names they use (`type_of`, `decline_ru`) — follow
@@ -180,13 +185,13 @@ lifecycle-hook fields are written `on_start`, `before_turn`, `after_turn`,
 
 ### 6.1 The current minimal model (implemented)
 
-A **verb is an object inheriting `__verb`**. The executor performs a minimal
+A **verb is an object inheriting `verb`**. The executor performs a minimal
 parse per command:
 
 1. **Whitespace compaction** — the line is split into words; the first word is the
    verb, the rest are its arguments.
 2. **Verb resolution** — the first word is looked up among all objects inheriting
-   (transitively) from `__verb`, matched by the verb's `name` or any of its
+   (transitively) from `verb`, matched by the verb's `name` or any of its
    `syn` synonyms.
 3. **Subject resolution** — each remaining word is looked up among all objects by
    `name` (no conjunctions, cases or prepositions yet).
@@ -197,13 +202,13 @@ parse per command:
 The verb carries its metadata as ordinary fields:
 
 ```grife
-__verb:
+verb:
 .do: "This verb is not implemented"
 .fast: false
 ```
 
 ```grife
-go: __verb
+go: verb
 .name: идти
 .syn: [иди, пойти]
 .do: dir => { ... }
@@ -220,11 +225,11 @@ go: __verb
 
 ### 6.2 Direction verbs and the bare `.`
 
-Compass direction words are ordinary `__verb` objects whose `do` hands **itself**
+Compass direction words are ordinary `verb` objects whose `do` hands **itself**
 to the `go` verb via the bare dot:
 
 ```grife
-north: __verb
+north: verb
 .name: север
 .syn: с
 .do: => { go.do(.) }
@@ -242,12 +247,12 @@ aliases (`n`/`север`, `с`/`север`, …) live in the direction-verb da
 `go` reads the direction field off the current room and moves the player:
 
 ```grife
-go: __verb
+go: verb
 .name: идти
 .syn: [иди, пойти]
 .do: dir => {
     if not dir.field { return "Нет такого направления." }
-    curLoc: __player.location
+    curLoc: player.location
     if not curLoc { return "Твоё местоположение неизвестно." }
     target: curLoc[dir.field]
     if not target { return "Нет выхода в этом направлении." }
@@ -377,7 +382,7 @@ Signature `rn(obj, case)`. It:
 4. joins the kept tokens with a single space.
 
 `rn` never declines a word itself. The `name_*` fields were filled by the
-`__game.on_compile` hook (§7.6), or written by hand to override an exception.
+`*game.on_compile` hook (§7.6), or written by hand to override an exception.
 
 Examples, case `rod`:
 
@@ -415,7 +420,7 @@ The grife script chooses which case to render depending on the sentence.
   time.** `rn` (§7.5) and any manual script only *read* the ready `name_*` fields
   — they never call `decline_ru`.
 - A **post-parse pass** fills in the missing forms: after all objects are parsed,
-  grifec runs the `__game.on_compile` hook, which walks every declinable word
+  grifec runs the `*game.on_compile` hook, which walks every declinable word
   (items and `word` objects whose `fixed_case` is falsy) and populates the missing
   `name_rod … name_pr` case fields — only where the author did not define them
   explicitly — using `decline_ru(word, case, word.gender)`. `fixed_case: true`
@@ -530,10 +535,9 @@ element is a role reference (leaf, like `what`, or combined,
 like `into`):
 
 ```grife
-hammer: __verb
+hammer: verb
 .name: забить
 .template: [@what, @into, @with]
-.optional: [@into, @with]
 .do: what, into, with => { ... }
 ```
 
@@ -553,14 +557,12 @@ Binding rules:
   parameters (the interpreter enforces "too many arguments"), and the order
   matches.
 
-### 8.5 Optional roles
+### 8.5 Missing roles
 
-`.optional` lists the roles (a single ref or array; §5) that may be
-**omitted** by the player. Roles not listed are required. The executor does **not**
-hard-code a "required role missed" diagnostic: a missing role (required or
-optional) is materialized as a `none` argument and passed to `do`, so the verb
-itself phrases the "чего/куда" message (e.g. `go` answers "Нет такого
-направления.").
+Every role in `.template` may be omitted by the player. The executor does **not**
+hard-code a "role missed" diagnostic: a missing role is materialized as a `none`
+argument and passed to `do`, so the verb itself phrases the "чего/куда" message
+(e.g. `go` answers "Куда ты хочешь пойти?").
 
 Because `do` binds positionally, an omitted role **in the middle** must be
 materialized as an explicit `none` argument so later roles do not shift. The
@@ -593,7 +595,7 @@ specific verbs, prepositions or classes hard-coded:
    parse", and it applies **only** among bare roles.
 5. Lay the found arguments out in `.template` order as the positional arguments
    of the `do` call (the `do` parameter names are just author hints), filling
-   missing optional roles with `none` (§8.5).
+   missing roles with `none` (§8.5).
 
 **Forgotten-marker echo.** A marked role may be filled by a bare token that
 satisfies the role's `.of` class even when its marker is absent — the author
@@ -658,10 +660,9 @@ into:                            # slot "куда": a narrower subset of `onto`
 with:                            # slot "чем": bare OR "с помощью"
 .roles: [@with_bare, @with_help]
 
-hammer: __verb
+hammer: verb
 .name: забить
 .template: [@what, @into, @with]
-.optional: [@into, @with]
 .do: what, into, with => { ... }
 ```
 
@@ -683,11 +684,10 @@ different classes. Its combined role reuses the same leaves (`on_surface`,
 onto:
 .roles: [@on_surface, @in_container]
 
-place: __verb
+place: verb
 .name: положить
 .syn: [поставить, класть]
 .template: [@what, @onto]
-.optional: [@onto]
 .do: what, onto => { ... }
 ```
 
@@ -709,8 +709,8 @@ a template:
   either uses distinct markers or is split into separate verbs.
 - **Beyond two roles** ("забить гвоздь в стол молотком ..."):
   `.template: [@a, @b, @c]` is just a list of any length, and because binding is
-  positional via `.template` order and optionality is explicit, adding a third
-  role does not disturb the scheme (see §8.4).
+  positional via `.template` order (missing roles read as `none`, §8.5), adding
+  a third role does not disturb the scheme (see §8.4).
 
 ---
 
@@ -755,7 +755,7 @@ room:
 ```
 
 Rooms and items are thereby the same shape — whichever object an action refers to
-(`__player.location`, a `what` argument, a `move_player` target) renders via
+(`player.location`, a `what` argument, a `move_player` target) renders via
 `obj.describe()`. The movement verb and the "look around" verb call it directly.
 
 ### 9.3 `describe` and `look`
@@ -763,7 +763,7 @@ Rooms and items are thereby the same shape — whichever object an action refers
 `look` (see §8) uses the same convention:
 
 ```grife
-look: __verb
+look: verb
 ...
 .do: what => {
     if not what { look_around.do() }   # no object → look around the room
@@ -786,10 +786,10 @@ line.
 - **Cases only for generation.** `.case` drives `rn` when building
   phrases; parsing is driven by markers and classes. The single exception is bare
   role disambiguation (§8.5).
-- **Uniform list fields.** `.syn`, `.template`, `.optional`, `.roles`,
+- **Uniform list fields.** `.syn`, `.template`, `.roles`,
   `.names` are read as lists (§5: `none`/absent → empty, single →
   one-element, array → as-is). This is why "single or array" authorship is
   consistent everywhere.
-- **Absent = `none`.** An unspecified `.names` is a bare role; an omitted
-  `.optional` role is `none` inside `do`; missing forms are filled by the
-  post-parse hook.
+- **Absent = `none`.** An unspecified `.names` is a bare role; a role omitted
+  from the player's command is `none` inside `do` (§8.5); missing forms are
+  filled by the post-parse hook.

@@ -10,6 +10,7 @@
     { "include": "#snippet" },
     { "include": "#string" },
     { "include": "#array" },
+    { "include": "#function-block" },
     { "include": "#bare-array" },
     { "include": "#reference" },
     { "include": "#number" },
@@ -108,6 +109,28 @@
         { "include": "#reference" },
         { "include": "#number" },
         { "include": "#constant" }
+      ]
+    },
+
+    "function-block": {
+      "name": "meta.function.grife",
+      "comment": "A function value with a block body: `what, from => { ... }`. The leading [ \\t]* creates a position tie with #bare-array (which begins at a space), so this rule -- listed first -- wins and the parameter list is not swallowed as a comma-separated array.",
+      "begin": "[ \\t]*(?:[A-Za-z_]\\w*)\\s*(?:,\\s*[A-Za-z_]\\w*)*\\s*=>\\s*\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "keyword.operator.assignment.grife" } },
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.grife" } },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#snippet" },
+        { "include": "#string" },
+        { "include": "#keyword" },
+        { "include": "#function-arrow" },
+        { "include": "#number" },
+        { "include": "#constant" },
+        { "include": "#function-call" },
+        { "include": "#member" },
+        { "include": "#operator" },
+        { "include": "#identifier" }
       ]
     },
 

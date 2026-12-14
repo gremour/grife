@@ -327,7 +327,11 @@ func (p *Parser) parseObject(pos Pos, line string) error {
 	if id == "" {
 		return parseErrorf(pos, "object name is empty")
 	}
-	if !isIdentifier(id) {
+	// A leading '*' declares a singleton base (`*game`, `*player`), a
+	// library object meant only for inheritance. Its body must still be a
+	// plain identifier; the '*' is stored as part of the object's id.
+	body := strings.TrimPrefix(id, "*")
+	if !isIdentifier(body) {
 		return parseErrorf(pos, "invalid object name %q", id)
 	}
 	if _, exists := p.pos[id]; exists {
@@ -359,11 +363,18 @@ func (p *Parser) parseObject(pos Pos, line string) error {
 			name := strings.TrimSpace(raw)
 			// A leading '@' in a parent list is accepted and ignored.
 			name = strings.TrimPrefix(name, "@")
+			// A leading '*' names a singleton base (e.g. `player: *player`)
+			// and is kept as part of the parent id.
+			singleton := strings.HasPrefix(name, "*")
+			name = strings.TrimPrefix(name, "*")
 			if name == "" {
 				return parseErrorf(pos, "empty parent name in object %q", id)
 			}
 			if !isIdentifier(name) {
 				return parseErrorf(pos, "invalid parent name %q in object %q", name, id)
+			}
+			if singleton {
+				name = "*" + name
 			}
 			parents = append(parents, name)
 		}

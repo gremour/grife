@@ -472,6 +472,13 @@ func (c *codeChecker) checkBinary(n *model.Binary) stype {
 		// Truthiness is not restricted statically; keep `x and y` permissive and
 		// leave any type mismatch to runtime.
 		return stype{kind: stBool}
+	case "in":
+		// `x in coll`: right side should be an array or dictionary; membership
+		// yields a bool. Type checking of the collection is deferred to runtime.
+		return stype{kind: stBool}
+	case "not in":
+		// `x not in y` is `not (x in y)` and has the same type behaviour.
+		return stype{kind: stBool}
 	default:
 		return stype{kind: stUnknown}
 	}

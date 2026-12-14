@@ -88,7 +88,7 @@ func Example_game() {
 	}
 
 	// Where is the player now?
-	loc, err := evalDriver(st, "__player.location")
+	loc, err := evalDriver(st, "player.location")
 	if err != nil {
 		fmt.Println("read location error:", err)
 		return

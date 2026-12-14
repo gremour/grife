@@ -47,7 +47,7 @@ func isAssignStmt(s model.Stmt) bool {
 // is treated as a `print(...)` call: its text is appended to the printed output
 // rather than silently discarded. This is sugar for "echo this string" — it
 // covers a bare string literal, a call that returns a string (e.g.
-// `__intro.do()`), and an `if` branch whose value is a string, but never an
+// `look.do()`), and an `if` branch whose value is a string, but never an
 // assignment. The final statement keeps its role as the implicit return value
 // (so a final string is returned, not printed). Assignment statements never
 // print. Sugared statements that jump the flow (return/break/continue) are
