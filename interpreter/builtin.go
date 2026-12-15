@@ -523,17 +523,43 @@ func (rt *runtime) builtinGetAllObjects() (*model.Value, error) {
 	return model.NewArray(elems, model.KindRef), nil
 }
 
-// builtinDeclineRu produces one grammatical-case form of a Russian name. Full
-// Russian morphology is not implemented yet; the stub returns its first
-// argument unchanged so callers (the `on_compile` hook) can be wired up and
-// exercised now, with the real declension added later. Expected signature is
-// decline_ru(word, case) where `word` is a string (or the array-of-strings form
-// used for names) and `case` is one of "rod", "dat", "vin", "tv", "pr".
+// builtinDeclineRu produces one grammatical-case form of a Russian word from
+// its nominative. Signature: decline_ru(word, case[, gender]). `word` is a
+// single token (a `word` object's `.name`, or an item's `.name`); `case` is one
+// of "rod"/"dat"/"vin"/"tv"/"pr" ("im" returns the word unchanged — the
+// nominative is the base form). `gender` is optional; when absent (or `none`)
+// it is guessed from the ending. Part of speech (adjective vs noun) is guessed
+// from the ending; see interpreter/decline.go.
 func (rt *runtime) builtinDeclineRu(pos model.Pos, args []*model.Value) (*model.Value, error) {
-	if len(args) < 1 || len(args) > 2 {
-		return nil, rt.errorf(pos, "decline_ru expects 2 arguments (word, case)")
+	if len(args) < 2 || len(args) > 3 {
+		return nil, rt.errorf(pos, "decline_ru expects 2 or 3 arguments (word, case, gender)")
 	}
-	return args[0], nil
+	word := args[0]
+	if word.Kind != model.KindString {
+		return nil, rt.errorf(pos, "decline_ru word must be a string")
+	}
+	cc := args[1]
+	if cc.Kind != model.KindString {
+		return nil, rt.errorf(pos, "decline_ru case must be a string")
+	}
+	var gender byte
+	if len(args) == 3 {
+		g := args[2]
+		if g.Kind == model.KindString {
+			switch g.Str {
+			case "m":
+				gender = 'm'
+			case "f":
+				gender = 'f'
+			case "n":
+				gender = 'n'
+			default:
+				return nil, rt.errorf(pos, "decline_ru gender must be \"m\", \"f\" or \"n\"")
+			}
+		}
+		// none or a non-string gender is treated as "guess".
+	}
+	return model.NewString(declineRu(word.Str, cc.Str, gender)), nil
 }
 
 // deep_equals compares values structurally (recursively), unlike `==` which is

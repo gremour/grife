@@ -90,7 +90,7 @@ func evaluate(st *model.State, base *model.Object, prog *model.Program, params s
 	if base != nil {
 		rt.base = base
 	}
-	v, err := rt.evalStmts(prog.Body, env)
+	v, _, err := rt.evalStmts(prog.Body, env)
 	if err != nil {
 		if fe, ok := err.(*flowErr); ok {
 			switch fe.sig {

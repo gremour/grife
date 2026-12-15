@@ -448,25 +448,24 @@ nav: () => {
     "moved"
 }
 
-# The 'name' and its case forms let the player address objects grammatically.
-# 'name' is the nominative case itself (there is no name_im). Case suffixes:
-# rod, dat, vin, tv, pr. Adjectives use 'adj' (+ numbered 'adj1', 'adj2', ...).
-# 'name_format' declares the word order as a plain list of field names: "adj name"
-# (deliberately not {..}, which would look like a snippet). Render with the
-# built-in render_name(obj, format, case); it substitutes each field's case form.
-# Missing forms are auto-filled by a post-parse hook using the Go 'decline_ru'.
+# A full name is an ordered list of word OBJECTS, not a single string. Each word
+# is itself a grife object (typically of class 'word') holding its own 'name'
+# (always a single token — "серебрянный ключ" is two words) and the case forms it
+# needs (.name_rod, .name_vin, .name_dat, and so on). 'name' itself is the
+# nominative: there is no name_im form. The item declares its words in display
+# order in '.name_format' — an ARRAY of object references, structurally the noun
+# analogue of a verb's '.template' (deliberately named '.name_format', not
+# '.template'). The head noun (the item itself) is referenced where it belongs; a
+# bare noun needs no '.name_format'. Missing case forms are auto-filled by
+# *game.on_compile using the Go 'decline_ru'; render the list for a case with
+# obj.rn(case).
+silver:
+.name: серебрянный
+
 silverKey: item
-.name: "ключ"
-.name_rod: "ключа"
-.name_vin: "ключ"
-.name_dat: "ключу"
-.name_tv: "ключом"
-.name_pr: "ключе"
-.adj: "серебрянный"
-.adj_rod: "серебрянного"
-.name_format: "adj name"
-.full_rod: render_name(silverKey, silverKey.name_format, "rod")
-#   -> { .full_rod }  prints "серебрянного ключа"
+.name: ключ
+.name_format: [@silver, @silverKey]       # rendered "серебрянный ключ"
+#   rn(silverKey, "rod") -> "серебрянного ключа"
 
 # ---------------------------------------------------------------------------
 # 20. A complete little verb using the conventions above.

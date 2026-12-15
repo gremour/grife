@@ -26,91 +26,90 @@ type flowErr struct {
 
 func (e *flowErr) Error() string { return "flow control" }
 
-// isBareStringStmt reports whether s is an expression statement carrying a
-// string literal (plain or interpolated). It is the AST-side guard for the
-// bare-string print sugar, so only string *literals* written as standalone
-// statements print — a call or an `if` returning a string keeps that value.
-// isAssignStmt reports whether s is an assignment (x: v, .field: v, obj.k = v,
-// obj["k"] = v). An assignment's value is consumed by the assignment itself, so
-// it is never a candidate for the implicit-print sugar: only genuinely
-// *unassigned* string values print.
-func isAssignStmt(s model.Stmt) bool {
-	_, ok := s.(*model.Assign)
-	return ok
-}
-
-// evalStmts evaluates a statement list and returns its trailing value. Loop and
-// return signals are propagated as *flowErr so the innermost handler can act;
-// the top-level caller translates them (see EvaluateArgs).
+// evalStmts evaluates a statement list and returns its trailing value together
+// with `bare` — whether that trailing value is an *unassigned* expression result
+// (a candidate for the bare-value print sugar) rather than the product of an
+// assignment. Loop and return signals are propagated as *flowErr so the
+// innermost handler can act; the top-level caller translates them (see
+// EvaluateArgs).
 //
-// An intermediate statement whose value is a string and is not assigned anywhere
-// is treated as a `print(...)` call: its text is appended to the printed output
-// rather than silently discarded. This is sugar for "echo this string" — it
-// covers a bare string literal, a call that returns a string (e.g.
-// `look.do()`), and an `if` branch whose value is a string, but never an
-// assignment. The final statement keeps its role as the implicit return value
-// (so a final string is returned, not printed). Assignment statements never
-// print. Sugared statements that jump the flow (return/break/continue) are
-// skipped.
-func (rt *runtime) evalStmts(stmts []model.Stmt, env *env) (*model.Value, error) {
+// An intermediate statement whose value is a string and is a bare value — an
+// expression statement, a call that returns a string (e.g. `look.do()`), or an
+// `if`/block branch whose final value is itself bare — is treated as a
+// `print(...)` call: its text is appended to the printed output rather than
+// silently discarded. A value produced by an *assignment* never prints, even
+// when it surfaces through an `if` or a block (assignment consumes its own
+// value). The final statement keeps its role as the implicit return value (so a
+// final string is returned, not printed). Sugared statements that jump the flow
+// (return/break/continue) are skipped.
+func (rt *runtime) evalStmts(stmts []model.Stmt, env *env) (*model.Value, bool, error) {
 	var last *model.Value
+	bare := false
 	for i, s := range stmts {
-		v, err := rt.evalStmt(s, env)
+		v, isBare, err := rt.evalStmt(s, env)
 		if err != nil {
 			if fe, ok := err.(*flowErr); ok {
 				if fe.sig == sigReturn {
 					// Abort the whole function/snippet carrying the value.
-					return fe.val, fe
+					return fe.val, false, fe
 				}
-				return nil, err
+				return nil, false, err
 			}
-			return nil, err
+			return nil, false, err
 		}
-		// Implicit-print sugar: an intermediate statement that evaluates to a
-		// string and is not an assignment is printed rather than silently
-		// discarded. (The final string is the implicit return value instead.)
-		if i < len(stmts)-1 && v != nil && v.Kind == model.KindString && !isAssignStmt(s) {
+		// Implicit-print sugar: an intermediate statement that evaluates to an
+		// *unassigned* string is printed rather than silently discarded. A value
+		// produced by an assignment is never printed. (The final string is the
+		// implicit return value instead.)
+		if i < len(stmts)-1 && v != nil && v.Kind == model.KindString && isBare {
 			rt.prt = append(rt.prt, v.Str)
 			continue
 		}
 		if v != nil {
 			last = v
+			bare = isBare
 		}
 	}
 	if last == nil {
 		last = model.NewValueNone()
+		bare = false
 	}
-	return last, nil
+	return last, bare, nil
 }
 
-// evalStmt evaluates one statement. It returns its value (or nil), or a
-// *flowErr when a break/continue/return must jump out.
-func (rt *runtime) evalStmt(s model.Stmt, env *env) (*model.Value, error) {
+// evalStmt evaluates one statement. It returns its value, `bare` (whether the
+// value is an unassigned expression result, i.e. a candidate for the implicit
+// print sugar), or a *flowErr when a break/continue/return must jump out.
+func (rt *runtime) evalStmt(s model.Stmt, env *env) (*model.Value, bool, error) {
 	switch n := s.(type) {
 	case *model.ExprStmt:
-		return rt.evalExpr(n.X, env)
+		v, err := rt.evalExpr(n.X, env)
+		return v, true, err
 
 	case *model.BlockStmt:
 		child := newEnv(env)
 		return rt.evalStmts(n.Body, child)
 
 	case *model.Assign:
-		return rt.evalAssign(n, env)
+		v, err := rt.evalAssign(n, env)
+		return v, false, err
 
 	case *model.If:
 		return rt.evalIf(n, env)
 
 	case *model.ForIn:
-		return rt.evalForIn(n, env)
+		v, err := rt.evalForIn(n, env)
+		return v, false, err
 
 	case *model.ForCond:
-		return rt.evalForCond(n, env)
+		v, err := rt.evalForCond(n, env)
+		return v, false, err
 
 	case *model.Break:
-		return nil, &flowErr{sig: sigBreak}
+		return nil, false, &flowErr{sig: sigBreak}
 
 	case *model.Continue:
-		return nil, &flowErr{sig: sigContinue}
+		return nil, false, &flowErr{sig: sigContinue}
 
 	case *model.Return:
 		v := model.NewValueNone()
@@ -118,13 +117,13 @@ func (rt *runtime) evalStmt(s model.Stmt, env *env) (*model.Value, error) {
 			var err error
 			v, err = rt.evalExpr(n.Value, env)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
-		return v, &flowErr{sig: sigReturn, val: v}
+		return v, false, &flowErr{sig: sigReturn, val: v}
 
 	default:
-		return nil, rt.errorf(model.Pos{}, "unknown statement %T", n)
+		return nil, false, rt.errorf(model.Pos{}, "unknown statement %T", n)
 	}
 }
 
@@ -143,10 +142,10 @@ func truthy(v *model.Value) bool {
 	}
 }
 
-func (rt *runtime) evalIf(n *model.If, env *env) (*model.Value, error) {
+func (rt *runtime) evalIf(n *model.If, env *env) (*model.Value, bool, error) {
 	cond, err := rt.evalExpr(n.Cond, env)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	ok := truthy(cond)
 	var body []model.Stmt
@@ -156,7 +155,7 @@ func (rt *runtime) evalIf(n *model.If, env *env) (*model.Value, error) {
 		body = n.Else
 	}
 	if len(body) == 0 {
-		return model.NewValueNone(), nil
+		return model.NewValueNone(), false, nil
 	}
 	child := newEnv(env)
 	return rt.evalStmts(body, child)
@@ -165,7 +164,7 @@ func (rt *runtime) evalIf(n *model.If, env *env) (*model.Value, error) {
 // runBody evaluates a loop body, returning a *flowErr if a break, continue or
 // return fired. The caller (loop) decides how to react.
 func (rt *runtime) runBody(body []model.Stmt, env *env) (*flowErr, error) {
-	_, err := rt.evalStmts(body, env)
+	_, _, err := rt.evalStmts(body, env)
 	if err != nil {
 		if fe, ok := err.(*flowErr); ok {
 			return fe, nil

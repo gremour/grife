@@ -128,6 +128,125 @@ func TestStepUnknownNounFallback(t *testing.T) {
 	}
 }
 
+// TestStepDeclinedSubjectAddressesByCaseForm checks that a subject is resolved
+// not only by its nominative `name` but also by its `name_*` case forms
+// (§8: "the executor looks up an object not only via `name` but also via the
+// `name_*` forms"). `взять шкатулку` names wooden_box by its accusative
+// `name_vin` (on_compile filled `name_vin` from `decline_ru("шкатулка","vin")`
+// = "шкатулку"), even though the object is declared only as `.name: шкатулка`.
+func TestStepDeclinedSubjectAddressesByCaseForm(t *testing.T) {
+	st := loadGame(t)
+	// grifec runs `on_compile` (which fills the `name_*` forms via decline_ru)
+	// before serializing; mirror that so the accusative form exists.
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+	res := Step(st, "взять шкатулку")
+	if res.Err != nil {
+		t.Fatalf("unexpected error: %v", res.Err)
+	}
+	if strings.Contains(res.Text, "Не вижу здесь") {
+		t.Fatalf("accusative 'шкатулку' was not resolved by name_vin: Text = %q", res.Text)
+	}
+}
+
+// invIDs returns the object ids in o's `.inv` list.
+func invIDs(t *testing.T, st *model.State, o *model.Object) []string {
+	t.Helper()
+	v, ok := st.Lookup(o, "inv")
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, e := range v.Array {
+		out = append(out, e.Ref)
+	}
+	return out
+}
+
+// TestVerbsTakePut checks the physical-handling verbs end to end: `take` finds a
+// box lying reachable on a table via `find_holder`, `take_from` extracts a key
+// from a held container, and `put` places a held item onto a surface ("на") or
+// into a container ("в"), with role class filtering routing the marker.
+func TestVerbsTakePut(t *testing.T) {
+	st := loadGame(t)
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+	table := st.Get("table")
+	box := st.Get("wooden_box")
+	player := st.Get("player")
+
+	// `взять шкатулку` finds the box reachable on the table (kitchen.inv →
+	// table.inv) even with no explicit `from`.
+	if res := Step(st, "взять шкатулку"); res.Err != nil {
+		t.Fatalf("take: %v (text=%q)", res.Err, res.Text)
+	}
+	if got := invIDs(t, st, table); containsID(got, "wooden_box") {
+		t.Fatalf("box still on table after taking it: %v", got)
+	}
+	if got := invIDs(t, st, player); !containsID(got, "wooden_box") {
+		t.Fatalf("box not in inventory after taking it: %v", got)
+	}
+
+	// `положить шкатулку на стол` places it back on the surface ("на"→surface).
+	if res := Step(st, "положить шкатулку на стол"); res.Err != nil {
+		t.Fatalf("put_on: %v (text=%q)", res.Err, res.Text)
+	}
+	if got := invIDs(t, st, table); !containsID(got, "wooden_box") {
+		t.Fatalf("box not back on table after put_on: %v", got)
+	}
+
+	// `взять шкатулку со стола` takes it from the surface by the "со" marker.
+	if res := Step(st, "взять шкатулку со стола"); res.Err != nil {
+		t.Fatalf("take_from surface: %v (text=%q)", res.Err, res.Text)
+	}
+
+	// The key was inside the box all along: take_from by the "из" marker pulls
+	// it out of the held container, then put puts it back in ("в"→container).
+	if res := Step(st, "достать ключ из шкатулки"); res.Err != nil {
+		t.Fatalf("take_from container: %v (text=%q)", res.Err, res.Text)
+	}
+	if got := invIDs(t, st, player); !containsID(got, "ornate_key") {
+		t.Fatalf("key not in inventory after take_from: %v", got)
+	}
+	if res := Step(st, "положить ключ в шкатулку"); res.Err != nil {
+		t.Fatalf("put_in: %v (text=%q)", res.Err, res.Text)
+	}
+	if got := invIDs(t, st, box); !containsID(got, "ornate_key") {
+		t.Fatalf("key not back in box after put_in: %v", got)
+	}
+
+	// `положить ключ` with no place goes into the room's `.inv`, where it stays
+	// reachable for a later bare `take`. First pull the key out of the box.
+	kitchen := st.Get("kitchen")
+	if res := Step(st, "достать ключ из шкатулки"); res.Err != nil {
+		t.Fatalf("take key back out: %v (text=%q)", res.Err, res.Text)
+	}
+	if res := Step(st, "положить ключ"); res.Err != nil {
+		t.Fatalf("put into room: %v (text=%q)", res.Err, res.Text)
+	}
+	if got := invIDs(t, st, kitchen); !containsID(got, "ornate_key") {
+		t.Fatalf("key not in kitchen after bare put: %v", got)
+	}
+	if res := Step(st, "взять ключ"); res.Err != nil {
+		t.Fatalf("take after put into room: %v (text=%q)", res.Err, res.Text)
+	}
+	if got := invIDs(t, st, player); !containsID(got, "ornate_key") {
+		t.Fatalf("key not back in inventory after re-take: %v", got)
+	}
+}
+
+// containsID reports whether ids contains id.
+func containsID(ids []string, id string) bool {
+	for _, s := range ids {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
 // TestStepExit checks that the exit verb (which calls the `exit` builtin) stops
 // the loop after the turn, without producing output or an error.
 func TestStepExit(t *testing.T) {

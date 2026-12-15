@@ -237,11 +237,12 @@ parse-time error. `arr` only widens reads that opt in.
   `box: item, container`. Fields are resolved **left-to-right** through the full
   parent list (walking each parent's own ancestors). If several parents define the
   same field, the **leftmost** one wins.
-- **Diamond inheritance is forbidden**: any two parents in the list must not share
-  **any common ancestor** (transitively, at any depth). `vase: glass, fragile`
-  is rejected when both `glass` and `fragile` inherit a common root (e.g. both
-  inherit `thing`), because they share `thing`. This check runs at parse time,
-  keeping field resolution unambiguous.
+- **Diamond inheritance is allowed.** Two parents may share a common ancestor
+  (transitively, at any depth). `vase: glass, fragile` is fine even when both
+  `glass` and `fragile` inherit a common `thing`. Field resolution still follows
+  the left-to-right rule above: the leftmost parent's winning value (including a
+  value found on their shared ancestor) takes precedence. Only **cycles** are
+  rejected — a parent must not be reachable from itself (`A: B`, `B: A`).
 - **Inheritance is a reference, not a copy.** The child references the parent
   object. Non-overridden parent fields are read live: changing `room.foo` after
   `kitchen` is declared is visible at `kitchen.foo`.
@@ -858,9 +859,11 @@ not to fully type-check code ahead of execution.
   statement that evaluates to a *string* and does not assign it anywhere is sugar
   for `print(...)`: it is appended to the printed-output buffer instead of being
   silently discarded. This covers a bare string literal, a call that returns a
-  string (e.g. `look.do()` in a hook), and an `if` branch whose value is a
-  string. It **never** fires for an assignment (`x = "..."`, `.field = "..."`),
-  because an assignment's value is consumed by the assignment itself. The
+  string (e.g. `look.do()` in a hook), and an `if`/block branch whose value is
+  itself a bare string. It **never** fires for a value produced by an *assignment*
+  (`x = "..."`, `.field = "..."`), because an assignment's value is consumed by
+  the assignment — including when the assigned value surfaces through an `if` or
+  block (`if c { x = "..." }` prints nothing). The
   **final** statement keeps its role as the implicit return value (so a final
   string is returned, not printed) — `=> { "intro"; doThings() }` prints `intro`
   and returns `doThings()`'s value. Printed lines are collected across nested
@@ -1022,19 +1025,22 @@ lookAround:          # helper object, NOT a verb
   .fixed_case: true
   ```
 
-- **`rn(obj, case)` renders the full name** (a grife function in stdru, not a Go
-  built-in): it takes `words = arr(obj.name_format)` (absent → `[obj]`, i.e. the
-  bare noun), and for each word slot reads that word's **already-computed case
-  form** — for the `rod` case, a declinable word's `name_rod`; a `fixed_case` word
-  is rendered verbatim (its `.name`, the same in every case, e.g. the genitive
-  "великана" in "ключ великана"). So "Здесь нет серебрянного ключа" is produced
-  as `rn(silverKey, "rod")`. `rn` only *reads* ready `name_*` fields — it never
-  declines words itself.
+- **`rn` is a method `obj.rn(case)` on the `named` base class** (grife in stdru,
+  not a Go built-in; the "rn" name is a shorthand for "rendered name"). It takes
+  `words = arr(obj.name_format)` and for each word slot reads that word's
+  **already-computed case form** — for the `rod` case, a declinable word's
+  `name_rod`; a `fixed_case` word is rendered verbatim (its `.name`, the same in
+  every case, e.g. the genitive "великана" in "ключ великана"). So "Здесь нет
+  серебрянного ключа" renders as `silverKey.rn("rod")`. `rn` only *reads* ready
+  `name_*` fields — it never declines words itself.
   A plain string can of course be assembled manually too, e.g.
   `"Здесь нет {.name_rod}"`.
 - The **grife script chooses** which case form to render depending on the sentence.
 - The **executor** looks up an object mentioned by the user not only via `name` but
-  also via the `name_*` forms, so the user can address an object in any case.
+  also via the `name_*` forms (`name_rod … name_pr`), so the user can address an
+  object in any grammatical case — `взять шкатулку` resolves an object declared
+  only as `name: шкатулка` through its accusative `name_vin`. This is implemented
+  in `executor.objectNamed`.
 - **Russian case generation is kept in the engine as a single Go built-in**:
   `decline_ru(word, case, gender)`. It stays in Go because full Russian
   morphology is far too complex to reimplement in the mini language, and a
@@ -1098,7 +1104,13 @@ lookAround:          # helper object, NOT a verb
   function performs the computation: picking all things in the room, things inside
   transparent containers, the user's inventory, other characters' inventories,
   "omnipresent" things (the sky, etc.) — whatever the game's standard-library model
-  dictates.
+  dictates. *(Incremental start: the stdlib's handling verbs currently probe
+  reachability per action via `find_holder(item, loc)` (see
+  architecture-stdlib.md §8.9) instead of maintaining the `visible`/`reachable`
+  service arrays; those arrays remain the fuller goal. The executor's subject
+  resolution (`resolveObject`) deliberately does **not** filter by location — it
+  finds an object by `name_*` anywhere, and grife decides whether it is in fact
+  here to act on.)*
 - **Lifecycle hooks live on the game's `*game` inheritor.** The engine recognizes
   three optional hooks, each evaluated like a verb's `do` (a `=>` function
   (or a plain string) rendered to text) by the executor:
@@ -1204,8 +1216,8 @@ lookAround:          # helper object, NOT a verb
 | Numeric ops | `int`/`float` distinct, no promotion (mixed arithmetic is an error); `int/int` integer division; `%` int only; mixed comparisons are errors (explicit conversion required) |
 | Array ops | homogeneous element type (`[]` = `none`, remembered once typed); indexing, Go-style slicing, `len` (`len(none)==0`); `a.append(x)` mutates & returns array; `+` never mutates (array+array/array+value = new array); `remove` (returns bool), `removeAt`, `insertAt` |
 | String ops | methods on strings (`s.startsWith`, `s.endsWith`, `s.contains`, `s.split`) and `arr.join(sep)`; concatenation via `+`; no character-level analysis; strings must be quoted in code; multi-line strings are raw by default, `m"..."` folds EOLs (single EOL→space, blank line→one EOL); escapes `\\` `\"` `\'` `\n` `\{` `\}`; unrecognized escape `\x` → `x`; interchangeable `"`/`'` delimiters; code-layer `{...}` interpolation splices evaluated expressions |
-| Morphology | declinable words carry `_case` forms (`rod/dat/vin/tv/pr`); `name` is the nominative (no `name_im`); a full name is an ordered list of `word` objects in the item's `.name_format` (the item itself is the head noun; `.name` is a single token, never containing a space); a word declines by default, `.fixed_case: true` renders it verbatim (e.g. the genitive "великана" in "ключ великана"). Render the full name via the grife function `rn(obj, case)` (stdlib), which walks `.name_format` and reads each slot's ready case form (`name_rod`, …), verbatim for fixed words. Russian generation stays in the engine as the Go built-in `decline_ru(word, case, gender)`, which fills each word's `name_*` fields at compile time (the author may hand-write exceptions); `rn` reads only ready fields. The surrounding scheme is stdlib grife, run by the `on_compile` hook over the sources. Authors can override any form or support another language by redefining `rn` |
-| Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond forbidden (no common ancestor between any two parents, checked at parse). `room:` = root (no parent); `object`/`clone(obj)` create new runtime instances (generated IDs, see §8.6); `deep_clone(obj)` breaks inheritance; `super()` in an overridden method re-dispatches it on the nearest ancestor |
+| Morphology | declinable words carry `_case` forms (`rod/dat/vin/tv/pr`); `name` is the nominative (no `name_im`); a full name is an ordered list of `word` objects in the item's `.name_format` (the item itself is the head noun; `.name` is a single token, never containing a space); a word declines by default, `.fixed_case: true` renders it verbatim (e.g. the genitive "великана" in "ключ великана"). Render the full name via the `rn` method `obj.rn(case)` (stdlib, on `named`), which walks `.name_format` and reads each slot's ready case form (`name_rod`, …), verbatim for fixed words. The executor resolves a mentioned object by `name` or any `name_*` case form, so the player can address it in any case. Russian generation stays in the engine as the Go built-in `decline_ru(word, case, gender)`, which fills each word's `name_*` fields at compile time (the author may hand-write exceptions); `rn` reads only ready fields. The surrounding scheme is stdlib grife, run by the `on_compile` hook over the sources. Authors can override any form or support another language by redefining `rn` |
+| Inheritance | dot-objects, lists of parents (multiple inheritance); left-to-right resolution, leftmost field wins. Reference (not copy): non-overridden parent fields live. Diamond allowed (parents may share an ancestor; leftmost wins), only cycles rejected. `room:` = root (no parent); `object`/`clone(obj)` create new runtime instances (generated IDs, see §8.6); `deep_clone(obj)` breaks inheritance; `super()` in an overridden method re-dispatches it on the nearest ancestor |
 | Snippets | lazy evaluation, multiline `{ ... }`, `;`/newline separate; nested string code supported recursively with a depth guard; strings must be quoted in code — a multi-line string is raw by default, `m"..."` folds single EOLs to spaces and blank lines to one EOL; `\{` escapes a literal brace |
 | Object access | bare `.` = current object; dictionary paths; object references in the data layer written with a leading `@` (`obj.field: @other`); `@` accepted and ignored in parent lists (`a: @b` == `a: b`) |
 | Scopes | `{ }` base, `if/else`, `for x in y { }` (single loop variable; y array → elements, dict → keys with values via `y[x]`, int → 0..y-1, none → empty loop; index via a manual counter, no two-var form) and `for cond { }` (condition-controlled loop; no separate `while`), scope-local variables. `=` declares-or-assigns in Python style (`total = v` creates a local if new, mutates if existing); a bare *global* name (declared object/function) cannot be reassigned a value — only its fields can be assigned; `.` discriminates object field vs local variable. `break`/`continue` in loops; no `switch` |
@@ -1220,6 +1232,6 @@ lookAround:          # helper object, NOT a verb
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
 | Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
 | Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops when a verb calls the `exit` builtin; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input()` built-in; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `visible`/`reachable`; lifecycle hooks on `*game.on_start/before_turn/after_turn` (plus `unknown_verb`/`unknown_noun` for unparseable commands), invoked by the executor/player around startup and each turn; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; singleton bases (`*game`, `*player`) carry a leading `*` and are inherited exactly once by a direct inheritor named after the base (compiler-checked, and not addressable from code — the code names the inheritor `game`/`player`); morphology via `name_*` and `word` (`.name_format` list, `.fixed_case`) rendered by `rn` (reads ready forms; engine `decline_ru` fills them at compile time; scheme in stdlib); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
-| Output | `print()` built-in and unassigned-string sugar emit text into a printed-output `[]string`, collected separately from `debug()` and prepended to the command's result text by the executor; any non-final statement that evaluates to a string and does not assign it (literal, call result, `if` branch) is sugar for `print(...)` |
+| Output | `print()` built-in and unassigned-string sugar emit text into a printed-output `[]string`, collected separately from `debug()` and prepended to the command's result text by the executor; any non-final statement that evaluates to a string and does not assign it (literal, call result, `if`/block branch whose value is a bare string) is sugar for `print(...)`; a value produced by an assignment never prints, even surfaced through `if`/block |
 | Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game plus a `.json` manifest of the `*game` metadata (`title`/`author`/`extra`) beside it; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
 | Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds, `cmd/congrife` for playing |

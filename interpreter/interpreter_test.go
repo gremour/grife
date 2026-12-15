@@ -566,6 +566,23 @@ func TestEvalIfBranchStringPrints(t *testing.T) {
 	}
 }
 
+// TestEvalIfEndingInAssignmentDoesNotPrint checks the implicit-print escape
+// hatch: an `if` whose chosen branch *ends in an assignment* must not print the
+// assigned value. The value was consumed by the assignment, so it is not a bare
+// string (regression for a `name_pr`-style artifact in `stdru.rn`).
+func TestEvalIfEndingInAssignmentDoesNotPrint(t *testing.T) {
+	grife := "room:\nroom0: room\n"
+	got, prt, err := evalStatePrint(t, grife, "room", `if room0 { cased = "name_pr" }
+"final"`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "final")
+	if len(prt) != 0 {
+		t.Fatalf("print buffer = %v, want empty (if ending in assignment must not print)", prt)
+	}
+}
+
 // TestEvalCannotRebindGlobal verifies the runtime declare-or-assign guard: a
 // bare name that is a global object/function cannot be reassigned a value —
 // only its fields may be assigned (`kitchen.knives = 10`, not `kitchen = 10`).
@@ -917,18 +934,42 @@ func TestEvalGetAllObjects(t *testing.T) {
 	}
 }
 
-// TestEvalDeclineRuStub checks the current decline_ru stub returns its word
-// unchanged, so on_compile-style wiring already works before real morphology.
-func TestEvalDeclineRuStub(t *testing.T) {
+// TestEvalDeclineRu checks decline_ru produces real Russian case forms and
+// honours an explicit gender / a guessed part of speech.
+func TestEvalDeclineRu(t *testing.T) {
 	grife := "room:\nkitchen: room\n.name: кухня\n"
-	for _, src := range []string{`decline_ru("кухня", "rod")`, `decline_ru(kitchen.name, "rod")`} {
-		got, _, err := evalState(t, grife, "", src, true)
+	cases := []struct{ expr, want string }{
+		// feminine noun, gender guessed from the ending
+		{`decline_ru("кухня", "rod")`, "кухни"},
+		{`decline_ru(kitchen.name, "dat")`, "кухне"},
+		{`decline_ru(kitchen.name, "tv")`, "кухней"},
+		{`decline_ru(kitchen.name, "pr")`, "кухне"},
+		// the nominative is the base form: "im" returns the word unchanged
+		{`decline_ru("кухня", "im")`, "кухня"},
+		// masculine noun with explicit gender
+		{`decline_ru("стол", "rod", "m")`, "стола"},
+		{`decline_ru("стол", "tv", "m")`, "столом"},
+		{`decline_ru("ключ", "rod", "m")`, "ключа"},
+		{`decline_ru("ключ", "tv", "m")`, "ключом"},
+		// adjective detected by its ending ("ый" -> hard masculine)
+		{`decline_ru("дубовый", "rod")`, "дубового"},
+		{`decline_ru("дубовый", "pr")`, "дубовом"},
+		// feminine adjective ("ая")
+		{`decline_ru("деревянная", "rod")`, "деревянной"},
+		{`decline_ru("деревянная", "vin")`, "деревянную"},
+	}
+	for _, c := range cases {
+		got, _, err := evalState(t, grife, "", c.expr, true)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("decline_ru(%s): %v", c.expr, err)
 		}
-		if got != "кухня" {
-			t.Fatalf("decline_ru(%q) = %q, want the stub declension \"кухня\"", src, got)
+		if got != c.want {
+			t.Fatalf("decline_ru(%s) = %q, want %q", c.expr, got, c.want)
 		}
+	}
+	// An invalid gender is an error.
+	if _, _, err := evalState(t, grife, "", `decline_ru("стол", "rod", "x")`, true); err == nil {
+		t.Fatal("decline_ru with a bad gender should error")
 	}
 }
 

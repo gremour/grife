@@ -365,10 +365,25 @@ func synValueMatches(st *model.State, v *model.Value, word string) bool {
 	return false
 }
 
-// objectNamed reports whether o's `name` field equals word.
+// caseSuffixes are the oblique Russian case field suffixes, in the canonical
+// order of §7.2. The nominative is the base `name` field itself.
+var caseSuffixes = []string{"rod", "dat", "vin", "tv", "pr"}
+
+// objectNamed reports whether o's `name` field, or one of its declinable
+// `name_*` case forms (`name_rod … name_pr`), equals word. Thus the player can
+// address an object in any grammatical case, not just the nominative (§8:
+// "the executor looks up an object not only via `name` but also via the
+// `name_*` forms").
 func objectNamed(st *model.State, o *model.Object, word string) bool {
-	v, ok := st.Lookup(o, "name")
-	return ok && v.Kind == model.KindString && v.Str == word
+	if v, ok := st.Lookup(o, "name"); ok && v.Kind == model.KindString && v.Str == word {
+		return true
+	}
+	for _, sfx := range caseSuffixes {
+		if v, ok := st.Lookup(o, "name_"+sfx); ok && v.Kind == model.KindString && v.Str == word {
+			return true
+		}
+	}
+	return false
 }
 
 // isDescendant reports whether o inherits from ancestorID, either directly or

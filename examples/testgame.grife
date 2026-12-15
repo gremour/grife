@@ -5,15 +5,43 @@ game: *game
 .tags: example
 .extra: e-mail: gremour@mail.ru
 
+player: *player
+.location: @kitchen
+
 kitchen: room
 .title: "Кухня"
 .desc: "Уютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол."
 .e: @cellar
+.inv: [@table]
+
+oaken:
+.name: дубовый
+
+table: surface, furniture
+.name: стол
+.name_format: @oaken, @table
+.desc: Видавший древние времена дубовый стол. В царапинах и пятнах, но прочный.
+.inv: [@wooden_box]
+
+ornate:
+.name: резной
+
+ornate_key: portable
+.name: ключ
+.name_format: @ornate, @ornate_key
+.desc: Ключ покрыт искусной резьбой.
+
+wooden_f:
+.name: деревянная
+.gender: f
+
+wooden_box: container, portable
+.name: шкатулка
+.name_format: @wooden_f, @wooden_box
+.desc: Лакированная шкатулка из орехового дерева.
+.inv: [@ornate_key]
 
 cellar: room
 .title: "Погреб кухни"
 .desc: "Здесь сыро и прохладно."
 .w: @kitchen
-
-player: *player
-.location: @kitchen
