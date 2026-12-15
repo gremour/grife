@@ -870,6 +870,30 @@ not to fully type-check code ahead of execution.
   function calls (a helper's prints propagate to its caller) and are placed in
   front of the command's result text by the executor.
 
+**Sentence normalization of player-facing output.** Every text the player sees on
+stdout — the command's result text plus all `print()`/bare-string output (and the
+`on_start`/`before_turn`/`after_turn`/`unknown_verb`/`unknown_noun` hook texts,
+which are player output too) — is passed through a single **sentence
+normalizer** before being returned in `Result.Text`. The normalizer:
+
+- capitalizes the first letter of each sentence;
+- appends a trailing `.` when the text does not already end in sentence-ending
+  punctuation.
+
+A sentence is delimited by one of `.` `!` `?` `…`. A terminator only closes a
+sentence when it is followed by whitespace (or is the final rune), so the pass
+never splits an e-mail (`mail.ru`), a decimal (`3.5`) or an abbreviation
+(`и т.д.`). Leading/trailing whitespace is trimmed. Because `.` alone (not `!`,
+`?`) can appear mid-text and still not close a sentence unless a break follows,
+the appended terminator is always `.`. Normalization applies **only** to the
+player-facing text: `debug()` lines and errors (`Result.Debug`, `Result.Err`)
+pass through untouched. The shipped stdlib already writes its output fully
+capitalized and punctuated, so for real games the pass is mostly idempotent; it
+mostly guards commands/aspects where the author's snippet returns a bare
+lower-case fragment. Render/formatting markers (e.g. `<b>`, `<i>` in room
+descriptions) are opaque to the pass: a tagged line whose start is not preceded
+by a sentence terminator keeps the author's own capitalization.
+
 ---
 
 ## 11.5 Commands, verbs, and the command loop
