@@ -180,8 +180,7 @@ func indexOf(s, sub string) int {
 
 // TestOnCompileFillsCaseForms checks that grifec's compile-time `on_compile`
 // hook runs and that its state mutations survive into the state that is later
-// serialized: an object missing its case forms gets them filled. (decline_ru is
-// still a stub here, so a filled form equals the nominative name.)
+// serialized: an object missing its case forms gets them filled.
 func TestOnCompileFillsCaseForms(t *testing.T) {
 	src := `
 *game:
@@ -219,7 +218,8 @@ player: *player
 	if !ok {
 		t.Fatal("on_compile did not fill kitchen.name_rod")
 	}
-	if v.Kind != model.KindString || v.Str != "кухня" {
-		t.Fatalf("kitchen.name_rod = %+v, want the stub declension \"кухня\"", v)
+	// "кухня" (feminine, guessed) declines to the genitive "кухни".
+	if v.Kind != model.KindString || v.Str != "кухни" {
+		t.Fatalf("kitchen.name_rod = %+v, want the declension \"кухни\"", v)
 	}
 }

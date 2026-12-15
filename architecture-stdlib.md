@@ -362,22 +362,23 @@ marker. It is **removed**. Word order now falls out of the **`.name_format`
 array** of references (the object list), and declinable-vs-fixed is a per-word
 `.fixed_case` flag. There is no template string to parse.
 
-### 7.5 Rendering: `rn(obj, case)` reads ready forms
+### 7.5 Rendering: obj.rn(case) reads ready forms
 
-`rn` renders the full name of an object in a given case. It is a **grife function
-in stdru** — *not* a Go built-in — so a non-Russian game can substitute a
-different inflector per language without touching the engine: the whole *scheme*
-(which fields, `.name_format` traversal, ordering) lives in grife, and `rn`
-delegates *nothing* to `decline_ru`. It reads only the case forms that already
-exist as `name_*` fields on each word.
+`rn` renders the full name of an object in a given case. It is a **method on the
+`named` base class, written in grife in stdru** — *not* a Go built-in — so a
+non-Russian game can substitute a different inflector per language without
+touching the engine: the whole *scheme* (which fields, `.name_format`
+traversal, ordering) lives in grife, and `rn` delegates *nothing* to
+`decline_ru`. It reads only the case forms that already exist as `name_*` fields
+on each word.
 
-Signature `rn(obj, case)`. It:
+Signature `obj.rn(case)`. It:
 
-1. takes `words = arr(obj.name_format)`; if empty, treats the word list as
-   `[obj]` (just the item's own name);
-2. for each word slot, if `get(word, "fixed_case") == true`, or `case` is `im`,
-   uses the token `get(word, "name")` verbatim;
-3. otherwise reads the ready form `get(word, "name_" + case)` — which `on_compile`
+1. walks `words = arr(obj.name_format)` (the ordered word list; a bare noun has
+   none, and rendering the bare noun's own `.name` directly is a fallback to add);
+2. for each word slot, if `word.fixed_case == true`, or `case` is `im`
+   (nominative, so the base `name` is used), renders `word.name` verbatim;
+3. otherwise reads the ready form `word["name_" + case]` — which `on_compile`
    pre-filled (or the author hand-wrote) — and uses it;
 4. joins the kept tokens with a single space.
 
@@ -386,10 +387,10 @@ Signature `rn(obj, case)`. It:
 
 Examples, case `rod`:
 
-- `rn(key, "rod")` → "ключа" (no `.name_format`)
-- `rn(silverKey, "rod")` → "серебрянного ключа"
-- `rn(richKey, "rod")` → "ключа чистого золота"
-- `rn(resnoyKey, "rod")` → "резного ключа великана"
+- `key.rn("rod")` → "ключа" (no `.name_format`)
+- `silverKey.rn("rod")` → "серебрянного ключа"
+- `richKey.rn("rod")` → "ключа чистого золота"
+- `resnoyKey.rn("rod")` → "резного ключа великана"
 
 A plain phrase can still be assembled by hand when the sentence needs one fixed
 form — e.g. via the item's own `name_rod`:
@@ -413,9 +414,19 @@ The grife script chooses which case to render depending on the sentence.
   `.name_im`, §7.2), so declination never re-derives the nominative. `gender` is
   `"m"`/`"f"`/`"n"` (or `none` to guess) — the gender of the word, needed for
   correct noun and gender-agreeing adjective declension; it comes from the
-  object's `.gender` field. The result is the inflected form, a single string.
-  *(Currently a stub: it returns `word` unchanged; the real morphology is the
-  next milestone.)*
+  object's `.gender` field, or is guessed from the ending when absent/`none`.
+  `.gender` may be omitted: the part of speech (adjective vs noun) and, for a
+  noun lacking an explicit gender, the gender are guessed from the ending (see
+  below). The result is the inflected form, a single string.
+- **The part of speech and gender are guessed from the ending** when not given
+  explicitly. A word ending in an adjective suffix (`-ый/-ий/-ой`, `-ая/-яя`,
+  `-ое/-ее`) declines as an adjective; anything else declines as a noun. A noun's
+  gender is taken from `.gender` when present, else guessed: `-а/-я` → feminine,
+  `-о/-е` → neuter, hard consonant → masculine, `-ь` → feminine by default
+  (ambiguous; pass `.gender` to override). The inflection is **ending-driven** and
+  pragmatic, not a full morphological analyser — an unusual word (e.g. a `-ий`
+  noun like `гений`) may be mis-split. The author overrides any such exception by
+  hand-writing a `name_*` form (§7.6).
 - **`decline_ru` is the only thing that generates forms, and it runs at compile
   time.** `rn` (§7.5) and any manual script only *read* the ready `name_*` fields
   — they never call `decline_ru`.
@@ -428,11 +439,11 @@ The grife script chooses which case to render depending on the sentence.
   forms are baked into the released game. Because it fills *only* what is missing,
   the author can hand-write any single form to override `decline_ru` on exceptions.
   Each `name_*` is a single string, like `name` itself.
-- **The rendering function `rn(obj, case)` is grife in stdru** (§7.5), not a Go
-  built-in. It reads ready `name_*` fields; the *scheme* (`.name_format`
-  traversal, `.fixed_case` handling, ordering) is stdlib grife. This lets an
-  author override the scheme or support another language (typically by redefining
-  `rn` on the game root) on top of the same mechanism.
+- **The rendering method `rn` is grife `obj.rn(case)` on `named` in stdru**
+  (§7.5), not a Go built-in. It reads ready `name_*` fields; the *scheme*
+  (`.name_format` traversal, `.fixed_case` handling, ordering) is stdlib grife.
+  This lets an author override the scheme or support another language (typically
+  by redefining `rn` on the `named` base) on top of the same mechanism.
 - The **executor** looks up an object mentioned by the user not only via `name`
   but also via the `name_*` forms, so the player can address an object in any
   case ("возьми ключа" from the genitive still resolves the key).
@@ -711,6 +722,62 @@ a template:
   `.template: [@a, @b, @c]` is just a list of any length, and because binding is
   positional via `.template` order (missing roles read as `none`, §8.5), adding
   a third role does not disturb the scheme (see §8.4).
+
+### 8.9 Physical handling verbs (`take` / `put`) and reachability
+
+The stdlib ships the handling verbs as ordinary `verb` objects in `stdlib/stdru.grife`,
+implementing the common IF loop of taking and placing items. Two engine behaviours
+make them work, and both are described (not invented) by this design; their Go
+implementation in the executor is recorded here:
+
+- **Role class and role-list references accept both a reference and an id
+  string.** A role's `.of` (the class its object must inherit) and a combined
+  role's `.roles` (its leaves) may be written either as `@`-references or as bare
+  ids; the executor normalizes both (`executor.asRefs`). The class filter
+  (`classFits`) is honoured: "на" only accepts a `surface`, "в" only a
+  `container`.
+- **Physical reachability is probed with a grife helper, not hard-coded in Go.**
+  The executor's `resolveObject` does **not** restrict subjects by location — a
+  bare "взять шкатулку" finds the object wherever `name_*` says it is. Deciding
+  *whether an object is, in fact, here to take* is a **stdlib grife** concern: the
+  verb bodies call `find_holder(item, loc)`, which walks the current room's `.inv`
+  and, recursively, the `surface`/`container` items inside it, returning the
+  object whose `.inv` actually holds `item` (or `none`). That keeps the
+  "what is reachable" rule author-overridable (design §Visibility), as the engine
+  stays deliberately ignorant of rooms/inventories.
+
+The verbs in `stdlib/stdru.grife`:
+
+```grife
+role_what:              # a bare accusative argument
+role_from_surface:      # "со"/"с" + a surface
+role_from_container:    # "из" + a container
+role_on_surface:        # "на" + a surface
+role_in_container:      # "в" + a container
+role_onto:              # combined: role_on_surface, role_in_container
+
+take: verb              # .name: взять   — pick up a reachable item
+take_from: verb         # .name: достать — take out of a container
+put: verb               # .name: положить — place onto a surface or into a container
+```
+
+- `take what` (no `from`) finds `what` via `find_holder(what, player.location)` and
+  moves it to `player.inv`; `take what со surface` / `из container` removes it from
+  that object's `.inv`. Either way the item must actually be reachable — a missing
+  item answers "Здесь этого нет.".
+- `put` requires the item to be **held** (`what in player.inv`) and moves it into
+  the target's `.inv`; the target is bound by the marker it was authored with
+  ("на"→surface, "в"→container). A `put` **without a target** moves the item into
+  the room's own `.inv` (`player.location.inv`), where it remains reachable for a
+  later bare `take`.
+- To be reachable, static furniture must be listed in the room's `.inv` (e.g.
+  `kitchen.inv: [@table]`); loose items go in the room `.inv`, and container/surface
+  contents in their own `.inv`. This is the straightforward "what is in the room"
+  convention that `find_holder` walks.
+
+*(The distinct `put`/`put_on`/`put_in` names all reduce to this single `put` verb:
+its combined `onto` role expresses the on/in distinction through the marker and the
+class filter, exactly as §8.7's `place` example describes.)*
 
 ---
 

@@ -237,17 +237,12 @@ func Example_features() {
 	// shelf: @item
 	//   .holds: [@book]
 	//
+	// silver:
+	//   .name: "серебрянный"
+	//
 	// silverKey: @item
-	//   .adj: "серебрянный"
-	//   .adj_rod: "серебрянного"
-	//   .full_rod: "render_name(silverKey, silverKey.name_format, \"rod\")"
 	//   .name: "ключ"
-	//   .name_dat: "ключу"
-	//   .name_format: "adj name"
-	//   .name_pr: "ключе"
-	//   .name_rod: "ключа"
-	//   .name_tv: "ключом"
-	//   .name_vin: "ключ"
+	//   .name_format: [@silver, @silverKey]
 	//
 	// verb:
 	//   .action: cmd => "unimplemented"

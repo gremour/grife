@@ -17,12 +17,12 @@
 .on_compile: => {
     all = get_all_objects()
     for obj in all {
-        if not obj.name or obj.inherits(verb) { continue }
-        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }
-        if not obj.name_dat { obj.name_dat = decline_ru(obj.name, "dat") }
-        if not obj.name_vin { obj.name_vin = decline_ru(obj.name, "vin") }
-        if not obj.name_tv  { obj.name_tv  = decline_ru(obj.name, "tv") }
-        if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, "pr") }
+        if not obj.name or obj.inherits(verb) or obj.fixed_case { continue }
+        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod", obj.gender) }
+        if not obj.name_dat { obj.name_dat = decline_ru(obj.name, "dat", obj.gender) }
+        if not obj.name_vin { obj.name_vin = decline_ru(obj.name, "vin", obj.gender) }
+        if not obj.name_tv  { obj.name_tv  = decline_ru(obj.name, "tv", obj.gender) }
+        if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, "pr", obj.gender) }
     }
 }
 
@@ -54,6 +54,7 @@ room:
     if .sw { exits.append("юго-запад") }
     if .se { exits.append("юго-восток") }
     base = "<b>{ .title }</b>\n{ .desc }"
+    if len(.inv) > 0 { base = "{base}\nЗдесь есть {describe_inv(.inv)}" }
     if len(exits) == 0 { "{base}\n<i>Выходов нет</i>" }
     else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }
 }
@@ -163,6 +164,22 @@ role_from_surface_2:
 role_from_surface:
 .roles: role_from_surface_1, role_from_surface_2
 
+# Роли для глагола "положить": одно и то же "onto"-место выражается либо
+# предлогом "на" (поверхность), либо "в" (контейнер) — данные сами решают,
+# какой класс подходит (design §8.7).
+role_on_surface:
+.case: vin
+.names: на
+.of: surface
+
+role_in_container:
+.case: vin
+.names: в
+.of: container
+
+role_onto:
+.roles: role_on_surface, role_in_container
+
 
 ######################################################################
 # Глаголы
@@ -231,11 +248,20 @@ take: verb
 .template: @role_what, @role_from_surface
 .do: what, from => {
     if not what { return "Что ты хочешь взять?" }
-    from_inv = not from? player.location.inv : from.inv
-    if not from_inv.remove(what) {
-        return "Здесь этого нет."
+    if not what.inherits(portable) { return "{what.rn("vin")} не унести." }
+    if from {
+        if not from.inv.remove(what) {
+            return "Здесь этого нет."
+        }
+    } else {
+        holder = find_holder(what, player.location)
+        if not holder {
+            return "Здесь этого нет."
+        }
+        holder.inv.remove(what)
     }
     player.inv.append(what)
+    "Ты взял {what.rn("vin")}."
 }
 
 take_from: verb
@@ -243,16 +269,97 @@ take_from: verb
 .syn: достань, вынуть, вынь, вытащить, вытащи, извлечь, извлеки
 .template: @role_what, @role_from_container
 .do: what, from => {
-    if not what { return "Из чего ты хочешь достать?" }
+    if not what { return "Что ты хочешь достать?" }
+    if not from { return "Из чего ты хочешь достать?" }
     take.do(what, from)
+}
+
+put: verb
+.name: положить
+.syn: поставить, класть, положи
+.template: @role_what, @role_onto
+.do: what, onto => {
+    if not what { return "Что ты хочешь положить?" }
+    if not player.inv.remove(what) {
+        return "У тебя этого нет."
+    }
+    if not onto {
+        player.location.inv.append(what)  # положить просто в комнату
+    } else {
+        onto.inv.append(what)
+    }
+    "Готово."
 }
 
 ######################################################################
 # Предметы
 ######################################################################
 
-container:
-.inv: []
+named:
+.rn: case => {
+    if not .name_format {
+        return .name
+    }
+    res = []
+    cased_name = "name"
+    if case != "" and case != none and case != "im" {
+        cased_name = "name_{case}"
+    }
+    for part in .name_format {
+        res.append(part.fixed_case ? part.name : part[cased_name])
+    }
+    res.join(" ")
+}
 
-surface:
+portable: named
+
+# find_holder returns the object whose `.inv` list contains `item`, searching the
+# inventory reachable at `loc`: an item loose in the room itself (returns `loc`),
+# or inside any surface/container sitting in the room, recursively. It is the
+# physical-reachability probe behind `take`/`put` (design §Visibility): without
+# it the engine cannot know where a box "lies". Returns none when absent.
+find_holder: item, loc => {
+    if not loc or not loc.inv { return none }
+    if item in loc.inv { return loc }
+    for holder in loc.inv {
+        if holder.inv {
+            if item in holder.inv { return holder }
+            inner = find_holder(item, holder)
+            if inner { return inner }
+        }
+    }
+    none
+}
+
+furniture: named
+
+distant: named
+
+describe_inv: inv => {
+    if len(inv) == 0 {
+        return "пусто"
+    }
+    if len(inv) == 1 {
+        return inv[0].rn("im")
+    }
+    names = []
+    for item in inv[:len(inv)-1] {
+        names.append(item.rn("im"))
+    }
+    return "{names.join(", ")} и {inv[len(inv)-1].rn("im")}" 
+}
+
+container: named
 .inv: []
+.is_open: false
+.describe: => {
+    desc = .desc? .desc + "\n" : ""
+    "{desc}В {.rn("pr")} {describe_inv(.inv)}"
+}
+
+surface: named
+.inv: []
+.describe: => {
+    desc = .desc? .desc + "\n" : ""
+    "{desc}На {.rn("pr")} {describe_inv(.inv)}"
+}

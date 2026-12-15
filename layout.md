@@ -69,7 +69,8 @@ Parses grife files. It accepts the raw file bytes and produces a `State`.
 - `AddFile(name string, data []byte) error` — feed one file; `name` is used for
   diagnostics (file : line : col).
 - `Finalize() (State, error)` — after all files are added, build the initial
-  game state, including parse-time checks (e.g. diamond-inheritance rejection).
+  game state, including parse-time checks (cycles are rejected; diamond
+  inheritance is allowed and resolves left-to-right).
 - The resulting `State` must be printable in a human-readable form.
 
 ### `executor`

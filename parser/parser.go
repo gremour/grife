@@ -7,7 +7,8 @@
 //     parents and @-references are kept by ID at this stage and not resolved yet.
 //   - Finalize resolves references and inheritance once every file has been
 //     added: it rejects duplicate object IDs is not done here (done in AddFile),
-//     verifies parents exist, and detects inheritance cycles and diamonds.
+//     verifies parents exist, and detects inheritance cycles (diamonds are
+//     allowed; left-to-right parent resolution decides field precedence).
 //
 // Code blocks `{ ... }` inside field values are not parsed or executed at this
 // stage: each block is stored as a model.Snippet (raw text + file + line).
@@ -483,8 +484,9 @@ func (p *Parser) parseQualifiedField(pos Pos, line string) error {
 
 // Finalize resolves inheritance for the accumulated objects and returns the
 // ready state. It checks that every parent exists, that inheritance has no
-// cycles or diamonds, and that every @-reference in a field value points at an
-// existing object (no dangling references).
+// cycles (diamonds are allowed: a shared ancestor is fine, and a field is
+// resolved left-to-right across the parent list), and that every @-reference in
+// a field value points at an existing object (no dangling references).
 func (p *Parser) Finalize() (*model.State, error) {
 	for _, o := range p.state.Objects() {
 		for _, parentID := range o.Parents {
@@ -505,26 +507,6 @@ func (p *Parser) Finalize() (*model.State, error) {
 	for _, o := range p.state.Objects() {
 		if err := p.checkCycles(o.ID); err != nil {
 			return nil, p.render(err)
-		}
-	}
-	// Diamond detection: the ancestors of any parent must be disjoint from the
-	// ancestors of every later parent (no shared common ancestor).
-	for _, o := range p.state.Objects() {
-		if len(o.Parents) < 2 {
-			continue
-		}
-		for i := 0; i < len(o.Parents); i++ {
-			ancI := ancestorSet(p.state, o.Parents[i])
-			for j := i + 1; j < len(o.Parents); j++ {
-				ancJ := ancestorSet(p.state, o.Parents[j])
-				for has := range ancI {
-					if ancJ[has] {
-						return nil, p.render(parseErrorf(p.pos[o.ID],
-							"object %q has a diamond: parents %q and %q share ancestor %q",
-							o.ID, o.Parents[i], o.Parents[j], has))
-					}
-				}
-			}
 		}
 	}
 	for name, fn := range p.fns {
@@ -658,23 +640,6 @@ func (p *Parser) checkRefs(o *model.Object, field string, v *model.Value) error 
 		// Blocks hold code, not @-references; nothing more to validate here.
 	}
 	return nil
-}
-
-// ancestorSet returns the set of ancestors of id including id itself.
-func ancestorSet(st *model.State, id string) map[string]bool {
-	out := make(map[string]bool)
-	var walk func(cur string)
-	walk = func(cur string) {
-		if out[cur] {
-			return
-		}
-		out[cur] = true
-		for _, par := range st.Get(cur).Parents {
-			walk(par)
-		}
-	}
-	walk(id)
-	return out
 }
 
 // checkCycles reports an error if a cycle is reachable from start.

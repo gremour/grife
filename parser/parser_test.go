@@ -478,12 +478,20 @@ func TestInheritanceCycle(t *testing.T) {
 }
 
 func TestDiamond(t *testing.T) {
-	// glass and fragile both inherit thing -> vase is a diamond.
+	// glass and fragile both inherit thing -> vase is a diamond. Diamonds are
+	// allowed; a field is resolved left-to-right across the parent list.
 	p := New()
-	require.NoError(t, p.AddFile("a.grife", []byte("thing:\nglass: thing\nfragile: thing\nvase: glass, fragile\n")))
-	_, err := p.Finalize()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "diamond")
+	require.NoError(t, p.AddFile("a.grife", []byte(
+		"thing:\n.foo: from-thing\n"+
+			"glass: thing\n.foo: from-glass\n"+
+			"fragile: thing\n.foo: from-fragile\n"+
+			"vase: glass, fragile\n")))
+	st, err := p.Finalize()
+	require.NoError(t, err)
+	// Leftmost parent subtree wins: glass (and its ancestor thing) beat fragile.
+	v, ok := st.Lookup(st.Get("vase"), "foo")
+	require.True(t, ok)
+	require.Equal(t, "from-glass", v.Str)
 }
 
 func TestFieldOutsideObject(t *testing.T) {

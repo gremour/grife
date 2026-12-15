@@ -108,9 +108,18 @@ func (m *roleTokenizer) fillRole(roleID string) slotFill {
 			continue
 		}
 		names := listStrings(m.st, leaf, "names")
+		// `.of` names the class the role's object must belong to. The author
+		// writes it as a bare reference to the class object (`.of: surface`),
+		// which the parser stores as a ref; accept both a ref (use its id) and a
+		// plain string, so the class filter is honoured.
 		of := ""
-		if v, ok := m.st.Lookup(leaf, "of"); ok && v.Kind == model.KindString {
-			of = v.Str
+		if v, ok := m.st.Lookup(leaf, "of"); ok {
+			switch v.Kind {
+			case model.KindString:
+				of = v.Str
+			case model.KindRef:
+				of = v.Ref
+			}
 		}
 
 		if len(names) > 0 {
@@ -243,16 +252,23 @@ func listStrings(st *model.State, o *model.Object, field string) []string {
 	return asStrings(v)
 }
 
-// asRefs maps a value to a list of referenced object ids.
+// asRefs maps a value to a list of object ids. Per the uniform list convention
+// (§5) an element may be either a reference (KindRef, e.g. `@role_what`) or a
+// plain string id (e.g. `.roles: role_from_surface_1, role_from_surface_2`); both
+// yield their own id string.
 func asRefs(v *model.Value) []string {
 	switch v.Kind {
 	case model.KindRef:
 		return []string{v.Ref}
+	case model.KindString:
+		return []string{v.Str}
 	case model.KindArray:
 		var out []string
 		for _, e := range v.Array {
 			if e.Kind == model.KindRef {
 				out = append(out, e.Ref)
+			} else if e.Kind == model.KindString {
+				out = append(out, e.Str)
 			}
 		}
 		return out
