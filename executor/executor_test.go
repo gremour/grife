@@ -63,7 +63,7 @@ func TestStepSuccess(t *testing.T) {
 	// "идти восток" has no marker, but `go`'s role expects one («на»): the
 	// executor infers the forgotten preposition and echoes the corrected command
 	// as the first printed line, before the room's description.
-	want := "(идти на восток)\n<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>"
+	want := "(идти на восток)\n<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>."
 	if res.Text != want {
 		t.Fatalf("Text = %q, want %q", res.Text, want)
 	}
@@ -328,7 +328,7 @@ func TestLifecycleHooks(t *testing.T) {
 	if start.Err != nil {
 		t.Fatalf("Start error: %v", start.Err)
 	}
-	if start.Text != "СТАРТ" {
+	if start.Text != "СТАРТ." {
 		t.Fatalf("Start text = %q, want the on_start output", start.Text)
 	}
 
@@ -337,8 +337,8 @@ func TestLifecycleHooks(t *testing.T) {
 	if bt.Err != nil {
 		t.Fatalf("BeforeTurn error: %v", bt.Err)
 	}
-	if bt.Text != "ПРЕД" {
-		t.Fatalf("BeforeTurn text = %q, want %q", bt.Text, "ПРЕД")
+	if bt.Text != "ПРЕД." {
+		t.Fatalf("BeforeTurn text = %q, want %q", bt.Text, "ПРЕД.")
 	}
 	if len(bt.Debug) != 1 || bt.Debug[0] != "BEFORE" {
 		t.Fatalf("BeforeTurn debug = %v, want [BEFORE]", bt.Debug)
@@ -349,8 +349,8 @@ func TestLifecycleHooks(t *testing.T) {
 	if at.Err != nil {
 		t.Fatalf("AfterTurn error: %v", at.Err)
 	}
-	if at.Text != "ПОСЛЕ" {
-		t.Fatalf("AfterTurn text = %q, want %q", at.Text, "ПОСЛЕ")
+	if at.Text != "ПОСЛЕ." {
+		t.Fatalf("AfterTurn text = %q, want %q", at.Text, "ПОСЛЕ.")
 	}
 	if len(at.Debug) != 1 || at.Debug[0] != "AFTER" {
 		t.Fatalf("AfterTurn debug = %v, want [AFTER]", at.Debug)
@@ -420,8 +420,8 @@ go: verb
 	if bt.Err != nil {
 		t.Fatalf("BeforeTurn error: %v", bt.Err)
 	}
-	if bt.Text != "before ждать" {
-		t.Fatalf("BeforeTurn text = %q, want %q", bt.Text, "before ждать")
+	if bt.Text != "Before ждать." {
+		t.Fatalf("BeforeTurn text = %q, want %q", bt.Text, "Before ждать.")
 	}
 }
 
@@ -457,8 +457,8 @@ player: *player
 	if at.Err != nil {
 		t.Fatalf("AfterTurn(unknown verb) errored: %v", at.Err)
 	}
-	if at.Text != "state 1" {
-		t.Fatalf("AfterTurn text = %q, want %q", at.Text, "state 1")
+	if at.Text != "State 1." {
+		t.Fatalf("AfterTurn text = %q, want %q", at.Text, "State 1.")
 	}
 }
 
@@ -605,7 +605,7 @@ player: *player
 	if res.Err != nil {
 		t.Fatalf("Start error: %v", res.Err)
 	}
-	if res.Text != "ONSTART" {
+	if res.Text != "ONSTART." {
 		t.Fatalf("Start text = %q, want only the on_start output (welcome/desc must not be auto-added)", res.Text)
 	}
 }
@@ -649,7 +649,7 @@ player: *player
 	if start.Err != nil {
 		t.Fatalf("Start error: %v", start.Err)
 	}
-	if start.Text != "СТАРТ Игра" {
+	if start.Text != "СТАРТ Игра." {
 		t.Fatalf("Start text = %q, want the inheritor's on_start output", start.Text)
 	}
 
@@ -658,7 +658,7 @@ player: *player
 	if bt.Err != nil {
 		t.Fatalf("BeforeTurn error: %v", bt.Err)
 	}
-	if bt.Text != "ПРЕД Игра" {
+	if bt.Text != "ПРЕД Игра." {
 		t.Fatalf("BeforeTurn text = %q, want the inheritor's override with .title resolved", bt.Text)
 	}
 }

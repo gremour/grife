@@ -72,7 +72,7 @@ func Start(st *model.State) *Result {
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
-	return &Result{Text: text, Debug: dbg}
+	return normalizeResult(text, dbg)
 }
 
 // Step parses and executes one command line against st. It resolves the verb
@@ -158,13 +158,13 @@ func Step(st *model.State, line string) *Result {
 		return &Result{Exit: true, Debug: dbg}
 	}
 	if val == nil {
-		return &Result{Text: strings.Join(prt, "\n"), Debug: dbg}
+		return normalizeResult(strings.Join(prt, "\n"), dbg)
 	}
 	text, err := interpreter.ToString(val)
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
-	return &Result{Text: prependText(text, prt), Debug: dbg}
+	return normalizeResult(prependText(text, prt), dbg)
 }
 
 // evalField evaluates a field value that is either a plain string (rendered
@@ -243,7 +243,7 @@ func fallbackHook(st *model.State, field, word string, def error) *Result {
 	if text == "" {
 		return &Result{Debug: dbg, Err: def}
 	}
-	return &Result{Text: text, Debug: dbg}
+	return normalizeResult(text, dbg)
 }
 
 // OnCompile runs the game's compile-time `*game.on_compile` hook, if any. It is
@@ -265,7 +265,7 @@ func BeforeTurn(st *model.State, verb *model.Object) *Result {
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
-	return &Result{Text: text, Debug: dbg}
+	return normalizeResult(text, dbg)
 }
 
 // AfterTurn runs the game's optional `*game.after_turn` hook, if any. It is
@@ -277,7 +277,7 @@ func AfterTurn(st *model.State, verb *model.Object) *Result {
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
-	return &Result{Text: text, Debug: dbg}
+	return normalizeResult(text, dbg)
 }
 
 // verbArg builds the hook argument value for the resolved verb: a reference to

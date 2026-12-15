@@ -122,7 +122,7 @@ foo: verb
 	}
 
 	outOff := feed(false, false)
-	if !strings.Contains(outOff, "done") {
+	if !strings.Contains(outOff, "Done.") {
 		t.Fatalf("normal result must be on stdout in non-verbose mode:\n%s", outOff)
 	}
 	if strings.Contains(outOff, "hooked") {
@@ -136,7 +136,7 @@ foo: verb
 	if !strings.Contains(outOn, "[DEBUG] hooked") {
 		t.Fatalf("debug line missing its [DEBUG] prefix on stdout with -v:\n%s", outOn)
 	}
-	if !strings.Contains(outOn, "done") {
+	if !strings.Contains(outOn, "Done.") {
 		t.Fatalf("normal result missing with -v:\n%s", outOn)
 	}
 
@@ -146,7 +146,7 @@ foo: verb
 	if !strings.Contains(outCol, ansiBrown+"[DEBUG] hooked"+ansiReset) {
 		t.Fatalf("debug line not colored when color is on:\n%s", outCol)
 	}
-	if strings.Contains(outCol, "[DEBUG] done") {
+	if strings.Contains(outCol, "[DEBUG] Done.") {
 		t.Fatalf("the verb's normal result must not be debug-colored:\n%s", outCol)
 	}
 }

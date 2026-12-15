@@ -51,8 +51,8 @@ func TestMarkedRoleExplicit(t *testing.T) {
 	if strings.HasPrefix(res.Text, "(") {
 		t.Fatalf("explicit marker must not be echoed, got %q", res.Text)
 	}
-	if res.Text != "положил на стол" {
-		t.Fatalf("Text = %q, want %q", res.Text, "положил на стол")
+	if res.Text != "Положил на стол." {
+		t.Fatalf("Text = %q, want %q", res.Text, "Положил на стол.")
 	}
 }
 
@@ -144,8 +144,8 @@ func TestMissingRequiredRoleCallsDoWithNone(t *testing.T) {
 	if res.Err != nil {
 		t.Fatalf("unexpected error: %v", res.Err)
 	}
-	if res.Text != "пусто" {
-		t.Fatalf("Text = %q, want %q", res.Text, "пусто")
+	if res.Text != "Пусто." {
+		t.Fatalf("Text = %q, want %q", res.Text, "Пусто.")
 	}
 }
 
@@ -158,7 +158,7 @@ func TestStdlibRoleScenarios(t *testing.T) {
 	if res.Err != nil {
 		t.Fatalf("unexpected error: %v", res.Err)
 	}
-	wantLook := "<b>Кухня</b>\nУютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол.\n<i>Выходы: восток</i>"
+	wantLook := "<b>Кухня</b>\nУютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол.\nЗдесь есть дубовый стол\n<i>Выходы: восток</i>."
 	if res.Text != wantLook {
 		t.Fatalf("осмотреться Text = %q, want %q", res.Text, wantLook)
 	}
@@ -172,7 +172,7 @@ func TestStdlibRoleScenarios(t *testing.T) {
 	if strings.HasPrefix(res.Text, "(") {
 		t.Fatalf("bare direction verb must not be echoed, got %q", res.Text)
 	}
-	wantCellar := "<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>"
+	wantCellar := "<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>."
 	if res.Text != wantCellar {
 		t.Fatalf("восток Text = %q, want %q", res.Text, wantCellar)
 	}

@@ -19,6 +19,11 @@ This is in the early stage of development right now. What is done:
 - `grifec` compiler that translates a list of `.grife` files into binary release file `.grifegm` to play with (future) player;
 - `congrife` basic console player to play `.grifegm` files.
 
+In progress:
+
+- Tweaking existing features;
+- Developing standard library `stdru.grife`
+
 # Disclaimer
 
 TL;DR:
