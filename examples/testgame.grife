@@ -6,6 +6,7 @@ game: *game
 .extra: e-mail: gremour@mail.ru
 
 player: *player
+.desc: "Повар. Просто повар."
 .location: @kitchen
 
 kitchen: room

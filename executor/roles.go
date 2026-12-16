@@ -206,13 +206,28 @@ func (m *roleTokenizer) nextFitting(of string) (*model.Object, int) {
 
 // resolveObject returns the object whose `name` or one of whose `syn` synonyms
 // matches word, or nil.
+//
+// Singleton bases (ids with a leading `*`, e.g. `*player`) are never resolved by
+// name: they are non-addressable scaffolding that carries the shared name / case
+// forms (`name_*`) and behaviour (`describe`, ...) for their single inheritor.
+// A command like "осмотреть себя" must resolve to the inheritor (`player`),
+// whose author overrides (`.desc`, `.describe`, ...) then take effect — not to
+// the base `*player`, whose own `.desc` is undefined. Skipping the base is safe
+// because the inheritor inherits every name field, so it matches whenever the
+// base would.
 func (m *roleTokenizer) resolveObject(word string) *model.Object {
 	for _, o := range m.st.Objects() {
+		if strings.HasPrefix(o.ID, "*") {
+			continue
+		}
 		if objectNamed(m.st, o, word) {
 			return o
 		}
 	}
 	for _, o := range m.st.Objects() {
+		if strings.HasPrefix(o.ID, "*") {
+			continue
+		}
 		if synMatches(m.st, o, word) {
 			return o
 		}

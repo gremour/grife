@@ -63,8 +63,15 @@ room:
 # Скрипт игры ОБЯЗАТЕЛЬНО должен объявить объект `player: *player` и определить
 # `.location`, указывающий на стартовую комнату.
 *player:
-.location: none
+.name: я
+.name_rod: себя
+.name_vin: себя
+.name_dat: себе
+.name_tv: собой
+.name_pr: себе
+.describe: => { '{.desc}{len(.inv)>0?"\nУ тебя есть "+describe_inv(.inv):""}' }
 .inv: []
+.location: none
 
 # Глагол: ещё один объект, о котором знает executor. Когда игрок вводит команду,
 # первым словом является глагол. Executor ищет глагол, соответствующий
