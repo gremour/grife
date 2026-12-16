@@ -515,6 +515,10 @@ func (p *Parser) Finalize() (*model.State, error) {
 	if err := p.codePass(); err != nil {
 		return nil, p.render(err)
 	}
+	// Carry the parsed files' source lines into the state as optional debug
+	// info, so runtime errors rendered after deserialization (in the player) can
+	// point into the source like parse errors do. Dropping it shrinks the binary.
+	p.state.Sources = p.sources
 	return p.state, nil
 }
 
@@ -557,7 +561,7 @@ func (p *Parser) codePass() error {
 					if b == nil {
 						continue
 					}
-					ast, err := ParseProgram(b.Text, model.Pos{File: b.File, Line: b.Line})
+					ast, err := ParseProgram(b.Text, p.snippetBasePos(b))
 					if err != nil {
 						return err
 					}
@@ -591,7 +595,7 @@ func (p *Parser) codePass() error {
 // used to label runtime errors from this body.
 func (p *Parser) parseAndCheckFn(fn *model.Function, lazy bool, path string) (*model.Program, error) {
 	body := trimOuterBraces(fn.Body)
-	ast, err := ParseProgram(body, model.Pos{File: fn.File, Line: fn.Line})
+	ast, err := ParseProgram(body, codeBasePos(fn.Body, fn.File, fn.Line))
 	if err != nil {
 		return nil, err
 	}
@@ -612,6 +616,50 @@ func trimOuterBraces(b string) string {
 		return strings.TrimSpace(b[1 : len(b)-1])
 	}
 	return b
+}
+
+// codeBasePos returns the absolute source position of a code body's first
+// statement. `line` is the recorded position of the body's opening `{` (or, for
+// a single-line `=>` value, its declaration line); `rawBody` is the body exactly
+// as stored, which — for a `=>` function — still carries the newline(s) that
+// separate the opening `{` from its first statement. When `{` ends its own line,
+// adjusting for those newlines keeps every AST node (and so every runtime
+// diagnostic and code-layer parse error) on its true source line; otherwise the
+// naive base would point every line one low.
+func codeBasePos(rawBody, file string, line int) model.Pos {
+	base := model.Pos{File: file, Line: line}
+	rest := rawBody
+	if open := strings.IndexByte(rest, '{'); open >= 0 {
+		rest = rest[open:] // start at the opening `{`
+	}
+	for i := 1; i < len(rest); i++ {
+		c := rest[i]
+		if c == '\n' {
+			base.Line++
+		} else if c != ' ' && c != '\t' && c != '\r' {
+			break
+		}
+	}
+	return base
+}
+
+// snippetBasePos returns the absolute source position of a lazy-snippet body's
+// first statement. Unlike `=>` bodies, a snippet's stored text loses its leading
+// whitespace (readBlock trims it), so the brace→statement newline gap is
+// recovered from the retained source line instead: when everything after the `{`
+// on its own line is whitespace, the body begins on the following line.
+func (p *Parser) snippetBasePos(b *model.Snippet) model.Pos {
+	base := model.Pos{File: b.File, Line: b.Line}
+	if lines, ok := p.sources[b.File]; ok && b.Line >= 1 && b.Line <= len(lines) {
+		rest := lines[b.Line-1]
+		if b.Col > 0 && b.Col <= len(rest) {
+			rest = rest[b.Col:] // the remainder of the brace line, after the `{`
+		}
+		if strings.TrimSpace(rest) == "" {
+			base.Line++
+		}
+	}
+	return base
 }
 
 // checkRefs recursively validates every KindRef in v, reporting any reference

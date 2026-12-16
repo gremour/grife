@@ -12,6 +12,7 @@
 *game:
 .title: Неизвестная игра
 .author: Неизвестный автор
+.desc: Описание игры
 .lang: unknown
 .tags: []
 .on_compile: => {
@@ -28,8 +29,11 @@
 
 .on_start: => { .intro; look.do() }
 .intro: {
-    "<b>{.title}</b>\nАвтор: {.author}\n{ .extra? .extra+"\n": "" }"
-    'Если нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
+    "<b>{.title}</b>"
+    "Автор: {.author}"
+    "{.extra? .extra: ""}"
+    "{.desc}"
+    '\nЕсли нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
 }
 .before_turn: verb => { }
 .after_turn: verb => { if not verb.fast{ .turn++ } }
@@ -71,7 +75,9 @@ room:
 .name_pr: себе
 .describe: => { '{.desc}{len(.inv)>0?"\nУ тебя есть "+describe_inv(.inv):""}' }
 .inv: []
+.inv_limit: none
 .location: none
+.sublocation: none
 
 # Глагол: ещё один объект, о котором знает executor. Когда игрок вводит команду,
 # первым словом является глагол. Executor ищет глагол, соответствующий
@@ -158,18 +164,23 @@ role_from_container:
 .names: из
 .of: container
 
-role_from_surface_1:
+role_from_surface1:
 .case: rod
 .names: со
 .of: surface
 
-role_from_surface_2:
+role_from_surface2:
 .case: rod
 .names: с
 .of: surface
 
+role_from_surface3:
+.case: rod
+.names: из
+.of: surface
+
 role_from_surface:
-.roles: role_from_surface_1, role_from_surface_2
+.roles: role_from_surface1, role_from_surface2, role_from_surface3
 
 # Роли для глагола "положить": одно и то же "onto"-место выражается либо
 # предлогом "на" (поверхность), либо "в" (контейнер) — данные сами решают,
@@ -187,6 +198,36 @@ role_in_container:
 role_onto:
 .roles: role_on_surface, role_in_container
 
+role_board_in_surface:
+.case: vin
+.names: в
+.of: surface
+
+role_board_on_surface:
+.case: vin
+.names: на
+.of: surface
+
+role_board:
+.roles: @role_board_in_surface, @role_board_on_surface
+
+role_unboard_from1:
+.case: rod
+.names: из
+.of: surface
+
+role_unboard_from2:
+.case: rod
+.names: с
+.of: surface
+
+role_unboard_from3:
+.case: rod
+.names: со
+.of: surface
+
+role_unboard:
+.roles: role_unboard_from1, role_unboard_from2, role_unboard_from3
 
 ######################################################################
 # Глаголы
@@ -216,6 +257,7 @@ look: verb
 .do: what => { 
     if not what { look_around.do() }
     else if what.describe { what.describe() }
+    else if what.desc { return what.desc }
     else { "Это ничем не примечательно." }
 }
 .fast: true
@@ -237,7 +279,13 @@ go: verb
     curLoc = player.location
     if not curLoc { return "Твоё местоположение неизвестно." }
     target = curLoc[dir.field]
-    if not target { return "Нет выхода в этом направлении." }
+    if not target {
+        if curloc.noexit {
+            return curloc.noexit
+        } else {
+            return "Нет выхода в этом направлении."
+        }
+    }
     move_player(target)
 }
 
@@ -245,6 +293,7 @@ move_player: target => {
     if type_of(target) == "string" {
         return target
     }
+    if player.sublocation { player.sublocation = none }
     player.location = target
     target.describe()
 }
@@ -256,8 +305,10 @@ take: verb
 .do: what, from => {
     if not what { return "Что ты хочешь взять?" }
     if not what.inherits(portable) { return "{what.rn("vin")} не унести." }
+
+    holder = none
     if from {
-        if not from.inv.remove(what) {
+        if what not in from.inv {
             return "Здесь этого нет."
         }
     } else {
@@ -265,8 +316,14 @@ take: verb
         if not holder {
             return "Здесь этого нет."
         }
-        holder.inv.remove(what)
     }
+
+    if player.inv_limit and len(player.inv) >= player.inv_limit {
+        return "У тебя слишком много предметов"
+    }
+
+    source = from? from: holder
+    source.inv.remove(what)    
     player.inv.append(what)
     "Ты взял {what.rn("vin")}."
 }
@@ -287,15 +344,46 @@ put: verb
 .template: @role_what, @role_onto
 .do: what, onto => {
     if not what { return "Что ты хочешь положить?" }
-    if not player.inv.remove(what) {
-        return "У тебя этого нет."
+    if what not in player.inv {
+        return "Чтобы что-нибудь положить, надо сначала это взять."
     }
-    if not onto {
-        player.location.inv.append(what)  # положить просто в комнату
-    } else {
-        onto.inv.append(what)
+    target = onto? onto: player.location
+    if target.inv_limit and len(target.inv) >= target.inv_limit {
+        return  "Здесь нет места."
     }
-    "Готово."
+    player.inv.remove(what)
+    target.inv.append(what)
+    "Ты положил {what.name_vin}."
+}
+
+get_in: verb
+.name: залезть
+.syn: залезь, залезай, зайти, зайди, сесть, садись, войти, входи
+.template: @role_board
+.do: where => {
+    player.sublocation = where
+}
+
+get_out: verb
+.name: вылезть
+.syn: вылезь, вылезай, выйти, выйти
+.template: @role_unboard
+.do: what => {
+    if player.sublocation != what {
+        return "Ты не там."
+    }
+    stand_up.do(.)
+}
+
+stand_up: verb
+.name: встать
+.syn: встань, подняться, поднимись
+.do: => {
+    if not player.sublocation {
+        return "Ты и так стоишь."
+    }
+    player.sublocation = none
+    "Ты встал."
 }
 
 ######################################################################
@@ -312,8 +400,13 @@ named:
     if case != "" and case != none and case != "im" {
         cased_name = "name_{case}"
     }
-    for part in .name_format {
-        res.append(part.fixed_case ? part.name : part[cased_name])
+    for part in arr(.name_format) {
+        debug("rn part=[{part}] cased_name={cased_name}")
+        if part.fixed_case {
+            res.append(part.name)
+        } else {
+            res.append(part[cased_name])
+        }
     }
     res.join(" ")
 }
@@ -338,22 +431,34 @@ find_holder: item, loc => {
     none
 }
 
-furniture: named
+# Описание предмета есть в описании комнаты.
+predescribed:
+.predescribed: true
 
-distant: named
+furniture: predescribed, named
+
+distant: predescribed, named
 
 describe_inv: inv => {
-    if len(inv) == 0 {
+    debug("inv={inv}")
+    describable = [] 
+    for item in inv {
+        debug("describe_inv item=[{item}] predescribed={item.predescribed} name_format={item.name_format}")
+        if not item.predescribed {
+            describable.append(item)
+        }
+    }
+    if len(describable) == 0 {  
         return "пусто"
     }
-    if len(inv) == 1 {
-        return inv[0].rn("im")
+    if len(describable) == 1 {
+        return describable[0].rn("im")
     }
     names = []
-    for item in inv[:len(inv)-1] {
+    for item in describable[:len(describable)-1] {
         names.append(item.rn("im"))
     }
-    return "{names.join(", ")} и {inv[len(inv)-1].rn("im")}" 
+    return "{names.join(", ")} и {describable[len(describable)-1].rn("im")}" 
 }
 
 container: named
@@ -363,6 +468,7 @@ container: named
     desc = .desc? .desc + "\n" : ""
     "{desc}В {.rn("pr")} {describe_inv(.inv)}"
 }
+.inv_limit: none
 
 surface: named
 .inv: []
@@ -370,3 +476,4 @@ surface: named
     desc = .desc? .desc + "\n" : ""
     "{desc}На {.rn("pr")} {describe_inv(.inv)}"
 }
+.inv_limit: none

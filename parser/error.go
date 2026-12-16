@@ -3,7 +3,6 @@ package parser
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/gremour/grife/model"
 )
@@ -51,38 +50,13 @@ func (e *ParseError) Unwrap() error { return nil }
 // renderError produces the Rust-style diagnostic for err if it is a *ParseError,
 // given the full source line it refers to; for any other error it falls back to
 // err.Error(). The caret run spans from the reported column to the end of the
-// line, which is enough to point at the offending token.
+// line, which is enough to point at the offending token. The location-and-caret
+// block is shared with the player's runtime diagnostics (model.RenderSourceBlock)
+// so parse and runtime errors render identically.
 func renderError(err error, line string) string {
 	var pe *ParseError
 	if errors.As(err, &pe) {
-		gutter := fmt.Sprintf("%d", pe.Pos.Line)
-		margin := len(gutter) + 1 // room for the ` | ` separator plus one space
-
-		var sb strings.Builder
-		fmt.Fprintf(&sb, "error: %s\n", pe.Msg)
-		if pe.Pos.Col > 0 {
-			fmt.Fprintf(&sb, "%s--> %s:%d:%d\n", strings.Repeat(" ", margin), pe.Pos.File, pe.Pos.Line, pe.Pos.Col)
-		} else {
-			fmt.Fprintf(&sb, "%s--> %s:%d\n", strings.Repeat(" ", margin), pe.Pos.File, pe.Pos.Line)
-		}
-		fmt.Fprintf(&sb, "%s | %s\n", gutter, line)
-
-		// Caret line: spaces to the column, then a run of '^'. The leading
-		// repeat uses margin so the '|' colon lines up with the gutter line's.
-		caretLen := 0
-		if pe.Pos.Col > 0 {
-			caretLen = len(line) - (pe.Pos.Col - 1)
-			if caretLen < 1 {
-				caretLen = 1
-			}
-		}
-		// Guard Col < 1 up front: a negative repeat count would panic.
-		indent := ""
-		if pe.Pos.Col > 0 {
-			indent = strings.Repeat(" ", pe.Pos.Col-1)
-		}
-		fmt.Fprintf(&sb, "%s| %s%s\n", strings.Repeat(" ", margin), indent, strings.Repeat("^", caretLen))
-		return sb.String()
+		return "error: " + pe.Msg + "\n" + model.RenderSourceBlock(pe.Pos, line)
 	}
 	return err.Error()
 }

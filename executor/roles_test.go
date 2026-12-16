@@ -153,12 +153,14 @@ func TestMissingRequiredRoleCallsDoWithNone(t *testing.T) {
 // a bare direction verb) via loadGame for a few end-to-end commands.
 func TestStdlibRoleScenarios(t *testing.T) {
 	// "осмотреться" is a bare verb with no template; it describes the current
-	// room. The player starts in the kitchen.
+	// room. The player starts in the kitchen. The table is `furniture`, which
+	// inherits `predescribed`, so it is not listed in "Здесь есть..." (its
+	// description lives in the room's own desc).
 	res := Step(loadGame(t), "осмотреться")
 	if res.Err != nil {
 		t.Fatalf("unexpected error: %v", res.Err)
 	}
-	wantLook := "<b>Кухня</b>\nУютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол.\nЗдесь есть дубовый стол\n<i>Выходы: восток</i>."
+	wantLook := "<b>Кухня</b>\nУютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол.\nЗдесь есть пусто\n<i>Выходы: восток</i>."
 	if res.Text != wantLook {
 		t.Fatalf("осмотреться Text = %q, want %q", res.Text, wantLook)
 	}

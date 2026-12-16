@@ -2,3 +2,123 @@
 # загадкой: как перевезти их на другой берег реки, если волк съест козу,
 # а коза -- капусту, если крестьянин оставит их наедине.
 
+game: *game
+.title: Волк, коза и капуста
+.author: Gremour
+.desc: Классическая загадка о перевозе через реку волка, козы и капусты.
+.lang: ru
+.tags: demo
+.extra: e-mail: gremour@mail.ru
+
+player: *player
+.location: @west_side
+.desc: Обычный крестьянин, немного подуставший от бесконечной работы в полях.
+
+west_side: room
+.title: На краю поля
+.desc: m"Пшеничное поле простирается во все стороны, кроме восточной:
+здесь его обрезает быстрая река, обдающая освежающими брызгами воды.
+
+На берегу реки стоит лодка."
+.noexit: "Сейчас не время идти в поле."
+.e: "Ты уверен, что не переберёшься через реку вплавь. Надо плыть на лодке."
+.inv: @wolf, @goat, @cabbage, @boat, @wheat
+
+east_side: room
+.title: На окраине леса
+.desc: m"На этой стороне развернулся плотный дремучий лес.
+На востоке журчит всё та же быстрая река.
+
+На берегу реки стоит лодка."
+.noexit: "Пораздумав, ты решил не идти в лес. Там могут быть разбойники!"
+.w: "Ты уверен, что не переберёшься через реку вплавь. Надо плыть на лодке."
+
+boat: surface, furniture
+.name: лодка
+.desc: Старенькая деревянная лодка. Тесная, для одного человека. Может ещё мешок картошки поместится.
+.inv_limit: 1
+
+swim: verb
+.name: плыть
+.syn: плыви, переплыть, переплыви, чалить, отчалить
+.template: @role_go_where
+.optional: @role_go_where
+.do: where => {
+    if where != east and where != west {
+        return "Не время для сплава по реке."
+    }
+    if where == east and player.location == east_side {
+        return "В лес не уплыть"
+    }
+    if where == west and player.location == west_side {
+        return "В поле не уплыть"
+    }
+    plaer.location.inv.remove(boat)
+    where.inv.append(boat)
+    move_player(where)
+}
+
+wolf: portable
+.name: волк
+.name_format: @gray
+.desc: Дикий серый волк. Похоже голодный. Палец в рот не клади!
+
+gray:
+.name: серый
+.syn: @wild
+
+wild:
+.name: дикий
+
+goat: portable
+.name: коза
+.desc: Обычная коза. Похоже голодная. Но наученная не есть пшеницу.
+
+cabbage: portable
+.name: капуста
+.desc: Выращенная тобой с любовью капуста.
+
+river: distant
+.name: река
+.name_format: @fast, @water
+.syn: @water
+.desc: "Быстрая река несёт воды с севера на юг."
+
+fast:
+.name: быстрая
+
+water: distant
+.name: вода
+
+field: distant
+.name: поле
+.name_format: @wheatly, @field
+.desc: "Широко раскинулось пшеничное поле, нет ему конца и края."
+
+wheatly:
+.name: пшеничное
+
+forest: distant
+.name: лес
+.name_format: @dense, @forest
+.desc: "Дремучий лес хранит в себе темноту и кто знает какие опасности."
+
+dense:
+.name: дремучий
+.syn: темный, непроглядный, опасный
+
+wheat: predescribed, furniture
+.name: пшеница 
+.name_format: @ripe, @wheat
+.desc: "Спелая пшеница растёт на поле"
+
+ripe:
+.name: спелая
+
+rip_off: verb
+.name: сорвать
+.syn: сорви
+.template: @role_what
+.do: => {
+    "Барин велел не трогать пшеницу. Не надо."
+}
