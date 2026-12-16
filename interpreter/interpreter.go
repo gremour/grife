@@ -189,23 +189,43 @@ type superFrame struct {
 
 // errorf records the first error, formatting a message with the position and,
 // when one is known, the owning snippet/function path. Only the first error is
-// kept (the engine stops on it).
+// kept (the engine stops on it). Besides the flat one-line `msg` (returned as-is
+// by Error), it stores the bare cause and the owner-path trace separately so the
+// player can re-render the error Rust-style (see model.RenderError).
 func (rt *runtime) errorf(pos model.Pos, format string, args ...any) error {
 	msg := fmt.Sprintf(format, args...)
+	flat := msg
 	if pos.File != "" || pos.Line != 0 {
-		msg = fmt.Sprintf("%s:%d:%d: %s", pos.File, pos.Line, pos.Col, msg)
+		flat = fmt.Sprintf("%s:%d:%d: %s", pos.File, pos.Line, pos.Col, flat)
 	}
 	if rt.path != "" {
-		msg = rt.path + ": " + msg
+		flat = rt.path + ": " + flat
 	}
-	return &rtError{pos: pos, msg: msg, path: rt.path}
+	return &rtError{pos: pos, msg: flat, path: rt.path, cause: msg, trace: rt.path}
 }
 
-// rtError is a runtime error discovered while evaluating the code layer.
+// rtError is a runtime error discovered while evaluating the code layer. `msg`
+// is the flat one-line string (owner trace + position + cause) that Error()
+// returns; `cause` and `trace` plus `pos` let a caller rebuild it Rust-style.
 type rtError struct {
-	pos  model.Pos
-	msg  string
-	path string
+	pos   model.Pos
+	msg   string
+	path  string
+	cause string // the bare cause message, without position or owner path.
+	trace string // owner-path call trace, `outer -> inner` ("" when unknown).
 }
 
 func (e *rtError) Error() string { return e.msg }
+
+// Position reports the error's source position (zero when unknown).
+func (e *rtError) Position() model.Pos { return e.pos }
+
+// Header is the one-line message for a Rust-style diagnostic: the owner-path
+// trace plus the bare cause, without the position (the position lives on the
+// arrow line of the rendered source block). It satisfies model.PositionedError.
+func (e *rtError) Header() string {
+	if e.trace != "" {
+		return e.trace + ": " + e.cause
+	}
+	return e.cause
+}

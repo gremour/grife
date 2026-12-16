@@ -399,7 +399,7 @@ func (rt *runtime) readLValue(t model.Expr, env *env) (*model.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		return rt.readField(recv, x.Name)
+		return rt.readField(x.Pos, recv, x.Name)
 	case *model.Index:
 		if x.IsSlice {
 			return nil, rt.errorf(x.Pos, "cannot read a slice")
@@ -444,7 +444,7 @@ func (rt *runtime) writeLValue(t model.Expr, env *env, val *model.Value) error {
 		if err != nil {
 			return err
 		}
-		if err := rt.writeField(recv, x.Name, val); err != nil {
+		if err := rt.writeField(x.Pos, recv, x.Name, val); err != nil {
 			return rt.errorf(x.Pos, "%s", err.Error())
 		}
 		return nil
@@ -491,12 +491,12 @@ func (rt *runtime) guardWrite(pos model.Pos) error {
 	return nil
 }
 
-func (rt *runtime) readField(recv *model.Value, name string) (*model.Value, error) {
+func (rt *runtime) readField(pos model.Pos, recv *model.Value, name string) (*model.Value, error) {
 	switch recv.Kind {
 	case model.KindRef:
 		obj := rt.st.Get(recv.Ref)
 		if obj == nil {
-			return nil, &rtError{msg: "unknown object " + strq(recv.Ref)}
+			return nil, rt.errorf(pos, "unknown object %s", strq(recv.Ref))
 		}
 		v, ok := rt.st.Lookup(obj, name)
 		if !ok {
@@ -515,21 +515,21 @@ func (rt *runtime) readField(recv *model.Value, name string) (*model.Value, erro
 		// Reading a field of `none` is `none` (architecture §3).
 		return model.NewValueNone(), nil
 	default:
-		return nil, &rtError{msg: "cannot read field of a " + recv.Kind.String()}
+		return nil, rt.errorf(pos, "cannot read field of a %s", recv.Kind)
 	}
 }
 
-func (rt *runtime) writeField(recv *model.Value, name string, val *model.Value) error {
+func (rt *runtime) writeField(pos model.Pos, recv *model.Value, name string, val *model.Value) error {
 	switch recv.Kind {
 	case model.KindRef:
 		// Writing a field of a world object is a state mutation; disallowed from
 		// a lazy snippet. Local dict/array value writes are not guarded.
-		if err := rt.guardWrite(model.Pos{}); err != nil {
-			return &rtError{msg: err.Error()}
+		if err := rt.guardWrite(pos); err != nil {
+			return err
 		}
 		obj := rt.st.Get(recv.Ref)
 		if obj == nil {
-			return &rtError{msg: "unknown object " + strq(recv.Ref)}
+			return rt.errorf(pos, "unknown object %s", strq(recv.Ref))
 		}
 		obj.Fields[name] = val
 		return nil
@@ -537,7 +537,7 @@ func (rt *runtime) writeField(recv *model.Value, name string, val *model.Value) 
 		recv.Dict[name] = val
 		return nil
 	default:
-		return &rtError{msg: "cannot write field of a " + recv.Kind.String()}
+		return rt.errorf(pos, "cannot write field of a %s", recv.Kind)
 	}
 }
 

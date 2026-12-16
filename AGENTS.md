@@ -82,6 +82,19 @@ that is the next step. `architecture.md` describes how it should be built.
   `examples/testgame.grife`.** When the user asks to fix or change the code in
   these two files, leave the existing `#` comments exactly as the user wrote
   them. This is an explicit user preference.
+- **Uncommitted work must never be lost to an experiment.** Before running any
+  command that can overwrite or discard uncommitted changes (`git reset`,
+  `git checkout`, `git restore`, `git clean`, `git stash pop` conflicts, an
+  editor that rewrites a tracked file, etc.) — or that tests a "clean" state of
+  the worktree — first back up **everything currently modified or untracked**.
+  `git status --short` lists what that is. Copy the modified files (and any
+  untracked files you care about) to a location outside the worktree, e.g.
+  `/tmp/backups/<timestamp>/`, and note it. A safe snapshot is just:
+  `mkdir -p /tmp/backups/$(date +%s) && git status --porcelain | sed 's/^...//' | xargs -I{} cp --parents {} /tmp/backups/$(date +%s)/`
+  Prefer non-destructive experiments in the first place (a worktree via
+  `git worktree add`, or a copy of the repo), so the working state is never put
+  at risk. If something is lost anyway, reconstruct it from the backup before
+  reporting failure.
 
 ## Recording architectural decisions
 

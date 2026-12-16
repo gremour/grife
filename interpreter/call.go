@@ -191,6 +191,11 @@ func (rt *runtime) annotate(pos model.Pos, err error) error {
 		return err
 	}
 	re.msg = rt.path + " -> " + re.msg
+	if re.trace == "" {
+		re.trace = rt.path
+	} else {
+		re.trace = rt.path + " -> " + re.trace
+	}
 	return re
 }
 

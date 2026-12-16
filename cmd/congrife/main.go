@@ -107,7 +107,10 @@ func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, co
 		}
 	}
 	reportErr := func(err error) {
-		line := err.Error()
+		// Runtime errors render Rust-style (source line + caret) when the state
+		// still carries the source debug info; otherwise fall back to the plain
+		// one-line message.
+		line := model.RenderError(err, st)
 		if color {
 			fmt.Fprintln(out, ansiRed+"[ERROR] "+line+ansiReset)
 		} else {

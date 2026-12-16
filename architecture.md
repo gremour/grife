@@ -798,6 +798,32 @@ The engine is split into distinct components along a pipeline:
   serialized state. When the info is absent, runtime errors still report the
   snippet path (`kitchen.desc` -> `table.items[3]`), just without a source
   excerpt.
+- **Implementation of the source excerpt.** The state carries the optional debug
+  info as `State.Sources map[string][]string` — the original lines of every
+  parsed file, keyed by the file name handed to `AddFile`. The parser fills it in
+  during `Finalize` (from the lines it already retains); the serializer ships it
+  through gob. Rendering is shared: `model.RenderSourceBlock` draws the
+  `--> file:line:col` margin, the source line, and the `^` caret run, and is used
+  by both parse errors (`parser.renderError`) and runtime errors
+  (`model.RenderError`, called by the player with the deserialized state). Both
+  degrade to the plain one-line message when the position or source line is
+  unavailable. So the runtime trace and the source excerpt are independent: the
+  former always renders (it is a plain string on the error), the latter only when
+  `Sources` is present.
+- **Position base for code bodies.** A snippet/`=>` body is parsed into an AST
+  with a base `file:line`. Naively using the recorded position of the opening `{`
+  points every body line one low when the brace ends its own line (the leading
+  newline is stripped when the body text is extracted). The parser instead
+  computes the true base from the retained source lines / the raw body
+  (`snippetBasePos` / `codeBasePos`), so runtime diagnostics and code-layer parse
+  errors report correct `file:line:col`.
+- **Error payload.** A runtime error stores its flat one-line `msg` (owner trace
+  + position + cause — returned unchanged by `Error()`), and separately the bare
+  `cause`, the owner-path `trace` (`outer -> inner`), and the source `Pos`. The
+  interpreter's `rtError` satisfies `model.PositionedError` (`Position()` +
+  `Header()`), which the player detects via `errors.As` to render the Rust-style
+  block; `Error()` stays byte-identical so flat consumers and tests are
+  unaffected.
 - **Side effects** need an explicit target: a mutating assignment must decide
   whether it writes to the active object context (a dictionary field) or to a
   code-local variable. Reading uses the same context that `.` resolves to.

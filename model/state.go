@@ -33,6 +33,15 @@ type State struct {
 	// Objects() / Get() and Functions() over touching the maps directly.
 	ObjectMap   map[string]*Object `gob:"objectMap"`
 	FunctionMap map[string]*Value  `gob:"functionMap"`
+
+	// Sources is the optional source-level debug info: the original lines of
+	// every parsed file, keyed by the file name handed to the parser's AddFile.
+	// It lets runtime errors be rendered Rust-style (source line + caret) from a
+	// deserialized state, mirroring how parse errors already point into the
+	// source. It is optional: it may be nil (e.g. stripped from a release build)
+	// and is omitted from gob serialization when empty, in which case runtime
+	// diagnostics degrade to the plain one-line form.
+	Sources map[string][]string `gob:"sources,omitempty"`
 }
 
 // NewState returns an empty state.

@@ -113,7 +113,7 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 		if len(args) != 3 {
 			return nil, rt.errorf(pos, "set expects (obj, key, value)")
 		}
-		if err := rt.builtinSet(args[0], args[1], args[2]); err != nil {
+		if err := rt.builtinSet(pos, args[0], args[1], args[2]); err != nil {
 			return nil, rt.errorf(pos, "%s", err.Error())
 		}
 		return model.NewValueNone(), nil
@@ -451,11 +451,11 @@ func (rt *runtime) builtinGet(pos model.Pos, obj, key *model.Value) (*model.Valu
 	return v, nil
 }
 
-func (rt *runtime) builtinSet(obj, key, val *model.Value) error {
+func (rt *runtime) builtinSet(pos model.Pos, obj, key, val *model.Value) error {
 	if key.Kind != model.KindString {
 		return &rtError{msg: "set key must be a string"}
 	}
-	return rt.writeField(obj, key.Str, val)
+	return rt.writeField(pos, obj, key.Str, val)
 }
 
 func (rt *runtime) builtinContains(pos model.Pos, obj, key *model.Value) bool {

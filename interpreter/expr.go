@@ -151,7 +151,7 @@ func (rt *runtime) evalSelect(n *model.Select, env *env) (*model.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rt.readField(recv, n.Name)
+	return rt.readField(n.Pos, recv, n.Name)
 }
 
 func (rt *runtime) evalUnary(n *model.Unary, env *env) (*model.Value, error) {
