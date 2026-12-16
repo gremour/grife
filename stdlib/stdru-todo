@@ -1,0 +1,422 @@
+# stdru-todo — обзор глаголов и свойств TADS 3 (adv3) для переноса в Grife
+
+Этот файл — рабочий конспект для решения, что из движка TADS 3 (архитектуры adv3)
+перенести в нашу библиотеку `stdlib/`. Заполнен по исходникам TADS:
+- `lib/adv3/en_us/en_us.t` — грамматики глаголов (VerbRule);
+- `lib/adv3/thing.t`, `objects.t`, `actor.t`, `travel.t` — свойства объектов/NPC/локаций;
+- `lib/adv3/action.t`, `actions.t` — реализации действий.
+
+Условности:
+- Каждый пункт пронумерован сквозной нумерацией, чтобы можно было ссылаться в обсуждении.
+- Глагол = англоязычная форма (как в TADS); в нашем движке надо будет придумать русские аналоги.
+- Свойства приведены на английском (как в исходниках); пояснения на русском.
+- Многие глаголы TADS — «концептуальные» и имеют широкий набор ситуаций; здесь сфокусировано
+  на предметных свойствах/поведении, релевантных для IF-игр.
+- Системные/meta-команды (сейв, очки, подсказки и пр.) вынесены в отдельный раздел в конце.
+
+Для изучения контекста TADS-документация лежит в ~/tmp/tads3/doc, книги разобраны по PDF
+и HTML-главам (gsg/, learning/, tourguide/, libref/).
+
+---
+
+## Часть A. Системные и meta-команды (не работают со свойствами объектов)
+
+Отдельная категория: эти глаголы управляют оболочкой игры / интерфейсом и не требуют
+свойств объектов мира. Вовсе не факт, что все они нужны нашей библиотеке.
+
+A1. `Inventory` / `InventoryTall` / `InventoryWide` — инвентарь. Показывает содержимое
+    рук/инвентаря игрока (выделены tall/wide режимы отображения).
+A2. `Wait` — пауза (пропуск хода).
+A3. `Look` — осмотреться (описание текущей локации).
+A4. `Quit` — выход из игры.
+A5. `Again` — повторить последнюю команду.
+A6. `Exits` / `ExitsMode` — показать/скрыть список выходов.
+A7. `Score` / `FullScore` — показать счёт (краткий/полный).
+A8. `Notify` / `NotifyOn` / `NotifyOff` — включить/выключить уведомления о счёте.
+A9. `Verbose` / `Terse` — переключить режим подробного/краткого описания локаций.
+A10. `Save` / `SaveString` — сохранить игру; `Restore` / `RestoreString` — загрузить.
+A11. `SaveDefaults` / `RestoreDefaults` — сохранить/загрузить настройки по умолчанию.
+A12. `Restart` — начать заново; `Pause` — пауза; `Undo` — откатить последний ход.
+A13. `Version` / `Credits` / `About` — справка о версии/авторах/игре.
+A14. `Script` / `ScriptString` / `ScriptOff` — ведение протокола (транскрипт) сессии.
+A15. `Record` / `RecordString` / `RecordOff` — запись команд в файл.
+A16. `RecordEvents` / `RecordEventsString` — запись «событий» для воспроизведения.
+A17. `ReplayString` / `ReplayQuiet` — воспроизведение записанной сессии.
+A18. `FootnotesFull` / `FootnotesMedium` / `FootnotesOff` / `FootnotesStatus` — сноски.
+A19. `TipsOn` / `TipsOff` — подсказки-советы.
+A20. `HintsOff` / `Hint` — управление системой подсказок (hints).
+A21. `Footnote` — просмотр сноски.
+A22. `Oops` / `OopsOnly` — «ой», исправление опечатки в последней команде.
+A23. `Debug` — отладочная команда (в vs?), не для релиза.
+
+> Вывод для нашей библиотеки: A-пункты — кандидаты на «мета-глаголы» игрового цикла, но
+> к свойствам объектов они отношения не имеют; часть (очки, сноски, tips) в нашем движке
+> скорее всего не нужна или делается иначе. Предлагаю вернуться к ним после предметных частей.
+
+---
+
+## Часть B. Инвентарь и предметы: перемещение, осмотр, одежда, еда
+
+### Взятие и положение
+
+B1. `Take` = take/pick up/get — `holding`, `isDirectlyIn`, `isIn`, `isHeldBy`, `isWornBy`, `wornBy`, `getCarryingActor`, `bulk`, `getBulk`, `moveInto`, `getDropDestination`. — Берёт предмет в руки (moveInto(gActor)); если надет — сначала неявный doff (preCond objNotWorn); проверяет, что есть куда класть (roomToHoldObj) и что предмет ещё не в руках.
+B2. `TakeFrom` = take/get ... from/out of/off / remove ... from — `isIn`, `isDirectlyIn`, `takeFromNotInMessage`, `holding`, `bulk`, `getBulk`, `moveInto`. — Take, но требует, чтобы dobj лежал внутри iobj; iobj переопределяет сообщения (для Surface — takeFromNotOn). Само открытие/замок обеспечивает precondition доступа, а не этот глагол.
+B3. `Remove` = remove — `isHeldBy`, `wornBy`, `isWornBy`, `container`, `contents`, `takeFromNotInMessage`. — Для обычного Thing = «взять из чего-то» (=> TakeFrom); для Wearable = снять (doff); для компонентов — извлечь из контейнера.
+B4. `Drop` = drop/put down/set down — `isIn`, `isHeldBy`, `getDropDestination`, `receiveDrop`, `holding`. — Бросает через getDropDestination().receiveDrop(); требует, чтобы предмет был в руках.
+B5. `PutIn` = put/place/set ... in/into/inside — dobj: `objHeld`, `isDirectlyIn`, `moveInto`, `bulk`/`getBulk`; iobj(Container): `container`, `isOpen`, `isTransparent`/`opaque`, `material`, `canFitObjThruOpening`, `bulkCapacity`, `maxSingleBulk`, `getBulkWithin`, `tooFullMsg`/`tooLargeForContainerMsg`. — Кладёт в контейнер (moveInto), проверяет открытость/прозрачность и вместимость по bulk; для openable — прекондиция objOpen, для lockable — не locked.
+B6. `PutOn` = put/place/drop/set ... on/onto/upon — dobj: `objHeld`, `isDirectlyIn`; iobj(Surface): `surface`, `bulkCapacity`, `maxSingleBulk`, `getBulkWithin`, `tooFullMsg`, `alreadyPutOn`. — Кладёт на поверхность (Surface), по bulk.
+B7. `PutUnder` = put/place/set ... under — dobj: `objHeld`, `isDirectlyIn`; iobj(Underside): `bulk`/`loadCapacity`, `alreadyPutUnder`, `cannotPutUnder`. — Помещает под объект; iobj должен быть Underside.
+B8. `PutBehind` = put/place/set ... behind — dobj: `objHeld`, `isDirectlyIn`; iobj(RearContainer/RearSurface): `bulk`/`loadCapacity`, `alreadyPutBehind`, `cannotPutBehind`. — Помещает за объект; нужен RearContainer/RearSurface.
+
+### Осмотр и сенсорика
+
+B9. `Examine` = examine/inspect/x / look at / l — `desc`, `initDesc`, `remoteDesc`, `obscuredDesc`, `distantDesc`, `sightSize`, `specialDesc`, `described`, `contentsListedInExamine`, `examineStatus`, `isTransparent`/`opaque`, `transSensingIn`, `getNoise`, `getOdor`. — Показывает описание (desc/initDesc/remote/obscured/distant по видимости); после desc добавляет содержимое (descContentsLister) и status (openStatus/lockStatus); попутно упоминает звук/запах (Noise/Odor).
+B10. `Read` = read — `readDesc`, `obscuredReadDesc`, `dimReadDesc`, `isTransparent`, `sightSize`, `desc`. — Показывает readDesc (иначе то же, что examine); требует прозрачного зрительного пути и достаточного света, иначе obscured/dimReadDesc.
+B11. `LookIn` = look/l ... in/inside — `lookInDesc`, `isOpen`, `transSensingIn`, `material`, `isTransparent`/`opaque`, `contentsLister`, `examineInterior`, `revealHiddenItems`, `contentsListedInExamine`. — Смотрит внутрь контейнера; если закрыт и непрозрачен — fail; через прозрачный/стеклянный видно содержимое даже закрытым; на Surface работает как показ содержимого.
+B12. `Search` = search — `isOpen`, `transSensingIn`, `touchObj`, `objOpen`, `material`, `examineInterior`, `revealHiddenItems`, `contentsLister`. — LookIn, но агрессивнее: требует физического доступа (touchObj) и, если снаружи, открытого контейнера — прозрачность НЕ помогает (в отличие от LookIn).
+B13. `LookThrough` = look/l through/thru/out — `isTransparent`, `lookThroughDesc`. — Смотрит сквозь объект; по умолчанию «nothing through»; реальную прозрачность дают прозрачный материал/окно; прекондиция objVisible.
+B14. `LookUnder` = look/l under — `nothingUnder`, `underlying`. — По умолчанию «nothing there»; показывает содержимое для объектов с Underside.
+B15. `LookBehind` = look/l behind — `nothingBehind`, `rear`. — По умолчанию «nothing there»; показывает содержимое для объектов с RearContainer/RearSurface.
+B16. `Feel` = feel/touch — `touchObj`, `feelDesc`. — Показывает feelDesc; требует касания; всегда явное (без прозрачности/расстояний).
+B17. `Taste` = taste — `touchObj`, `tasteDesc`, `isEdible`. — Показывает tasteDesc; требует touchObj; для Food маловероятно-логично, для обычных вещей — маловероятно.
+B18. `Smell` = smell/sniff — `smellDesc`, `getOdor`, `odorPresence`/`smellPresence`, `obscuredSmellDesc`, `distantSmellDesc`, `Odor`, `objSmellable`. — Показывает smellDesc или sourceDesc связанного Odor; явная команда упоминает и запахи содержимого.
+B19. `ListenTo` = hear/listen to — `soundDesc`, `getNoise`, `soundPresence`, `obscuredSoundDesc`, `distantSoundDesc`, `Noise`, `objAudible`. — Показывает soundDesc или sourceDesc связанного Noise; явная команда добавляет звуки содержимого.
+
+### Одежда
+
+B20. `Wear` = wear/don/put on — `isWornBy`, `wornBy`, `makeWornBy`, `isHeldBy`, `alreadyWearing`, `bulk`, `getEncumberingBulk`, `objHeld`. — Надевает (makeWornBy(gActor)); только Wearable; надетое не в руках и не мешает по bulk.
+B21. `Doff` = doff/take off — `isWornBy`, `wornBy`, `makeWornBy`, `roomToHoldObj`, `notWearing`. — Снимает (makeWornBy(nil)); для Wearable; требует, чтобы был надет. Remove у носимого = Doff.
+
+### Чистка / ломание / разрезание
+
+B22. `Clean` = clean — `isDirty`, `wasDirty`, `acceptableDirty`. — Чистит: в базе illogical, реальный переход «грязный→чистый» задаёт автор; прекондиция touchObj.
+B23. `CleanWith` = clean ... with — `isDirty`, `wasDirty`, `isCleaner`/`isDirtier`, `cleanDesc`, `sharp`/`soft`. — Чистит dobj инструментом iobj; iobj должен быть isCleaner, dobj — isDirty.
+
+### Еда / питьё / литьё
+
+B24. `Break` = break/ruin/destroy/wreck — `isBreakable`, `isBroken`/`canBreak`, `breakMsg`, `shouldNotBreak`. — База illogical; рабочий, если автор задаст isBreakable; прекондиция touchObj.
+B25. `CutWith` / `CutWithWhat` = cut ... with — `isCuttable`, `isSharp`, `canCutWith`, `cutDobj`; iobj: `cannotCutWith`. — Резка dobj инструментом iobj; нужен isSharp (лезвие) и isCuttable; по умолчанию cutNoEffect.
+B26. `Eat` = eat/consume — `isEdible`, `moveInto(nil)`, `okayEatMsg`, `Food`. — Съедает (исчезает); base illogical, работает в Food; прекондиция objHeld.
+B27. `Drink` = drink/quaff/imbibe — `isLiquid`, `isDrinkable`, `moveInto(nil)`, `okayDrinkMsg`. — Выпивает жидкость (исчезает); base illogical; прекондиция objHeld.
+B28. `Pour` = pour — `isPourPourable`, `isLiquid`, `evaluatePour`/`pourMsg`. — Выливает содержимое/жидкость; base illogical; работает для наливаемого; прекондиция touchObj.
+B29. `PourInto` = pour ... in/into — dobj: `isLiquid`/`isPourPourable`, `isOpen`, `canPourInto`, `pourInto`; iobj: `container`, `isOpen`, `transSensingIn`, `material`, `objOpen`. — Переливает жидкость в контейнер iobj; тот должен быть открыт/доступен.
+B30. `PourOnto` = pour ... on/onto — dobj: `isLiquid`/`isPourPourable`, `isOpen`, `pourOnto`; iobj: `surface`, `isOpen`, `cannotPourOnto`. — Выливает на поверхность iobj; base illogical.
+
+### Контакты
+
+B31. `Kiss` = kiss — `touchObj`, `cannotKissMsg`, `kissDesc`. — Целует объект; требует касания; обычный Thing — «not kissable»; автор задаёт kissDesc.
+
+---
+
+## Часть C. Механика, приборы, замки, крепления
+
+### Открыть/закрыть
+
+C1. `Open` = open — `openable`, `isOpen`/`isOpen_`, `makeOpen`, `initiallyOpen`, `openDesc`, `objOpen`, `autoUnlockOnOpen`, `lockStatusObvious`, `alreadyOpenMsg`, `okayOpenMsg`. — `Openable` (база `BasicOpenable`/`Linkable`): если уже открыт — alreadyOpen; иначе makeOpen(true), показывает содержимое (openingLister). Если так же Lockable — прекондиция objUnlocked (автоотпирание при autoUnlockOnOpen), иначе cannotOpenLockedMsg.
+C2. `Close` = close/shut — `openable`, `isOpen`, `makeOpen`, `initiallyOpen`, `objClosed`, `alreadyClosedMsg`. — Если закрыт — alreadyClosed; иначе makeOpen(nil). Close/Lock/CK требовать objClosed (нельзя запереть открытое). Двери авто-закрываются при проходе.
+
+### Замки и ключи
+
+C3. `Lock` = lock — `lockable`, `isLocked`/`isLocked_`, `makeLocked`, `initiallyLocked`, `lockStatusObvious`, `keyList`, `knownKeyList`, `keyFitsLock`, `rememberKnownKeys`, `objClosed` (если Openable), `alreadyLockedMsg`. — `Lockable` запирает напрямую (makeLocked(true)) без ключа; `LockableWithKey` запрашивает ключ (askForIobj LockWith).
+C4. `Unlock` = unlock — `lockable`, `isLocked`, `makeLocked`, `lockStatusObvious`, `keyList`, `knownKeyList`, `alreadyUnlockedMsg`, `unlockRequiresKeyMsg`. — `Lockable` отпирает напрямую; `LockableWithKey` запрашивает ключ; без доступного ключа — unlockRequiresKeyMsg. `IndirectLockable` запрещает прямые LOCK/UNLOCK.
+C5. `LockWith` = lock ... with — `lockable`, `isLocked`, `makeLocked`, `keyList`, `knownKeyList`, `keyFitsLock`, `rememberKnownKeys`, `objHeld` (ключ), `objClosed`, `noKeyNeededMsg`, `keyDoesNotFitLockMsg`. — ключ должен быть в руках; Keyring работает сам; keyFitsLock(key) → makeLocked(true) + обновление knownKeyList; иначе keyDoesNotFitLockMsg.
+C6. `UnlockWith` = unlock ... with — `lockable`, `isLocked`, `makeLocked`, `keyList`, `keyFitsLock`, `knownKeyList`, `objHeld` (ключ), `noKeyNeededMsg`, `keyDoesNotFitLockMsg`. — Аналог LockWith на отпирание; Keyring допускает использование ключа не снимая с брелока.
+
+### Приборы (вкл/выкл, switch)
+
+C7. `Switch` = switch — `isSwitchable` (`OnOffControl`/`Switch`), `isOn`, `makeOn`, `onDesc`, `alreadySwitchedOn/OffMsg`. — `Switch` инвертирует isOn (makeOn(!isOn)); печатает okayTurnOn/Off. База Thing — cannotSwitch.
+C8. `Flip` = flip — `isSwitchable`, `isOn`, `makeOn`. — dobjFor(Flip) asDobjFor(Switch) — то же инвертирование.
+C9. `TurnOn` = turn on/activate/switch on — `isSwitchable`, `isOn`, `makeOn`, `onDesc`, `alreadySwitchedOnMsg`, `okayTurnOnMsg`. — Если уже on — alreadySwitchedOn; иначе makeOn(true).
+C10. `TurnOff` = turn off/deactivate/switch off — `isSwitchable`, `isOn`, `makeOn`, `onDesc`, `alreadySwitchedOffMsg`, `okayTurnOffMsg`. — Если уже off — alreadySwitchedOff; иначе makeOn(nil).
+
+> Питание прибора через switch: встроенного флага «питание» нет — эффект на питаемость задаётся переопределением makeOn (например Flashlight.makeOn зовёт makeLit). В архетипе `Device` в stock adv3 отсутствует.
+
+### Свет и огонь
+
+C11. `Light` = light — `isLightSource` (`LightSource`/`FireSource`), `asDobjFor(Burn)`, `isLit`, `burnLength` (Matchstick), `canLightWith`, `fuelSource`/`fuelLevel`. — Light ≡ Burn; зажигание через makeLit(true), у Matchstick — таймер burnLength.
+C12. `Strike` = strike — нет встроенной механики (только VerbRule); реализует автор (обычно remapTo(Burn) для спичек).
+C13. `Burn` = burn/ignite/set fire to — `isBurnable` (`Flammable`/`FireSource`), `isLit`, `makeLit`, `burnLength`, `fuelSource`/`fuelLevel`, `brightness`, `objBurning`/`objHeld` (iobj). — База Thing: not flammable → askForIobj(BurnWith); Matchstick зажигает (makeLit(true)+burnLength); LightSource.makeLit меняет isLit/brightness.
+C14. `BurnWith` = burn/ignite ... with — `isBurnable`, `isLit`, `makeLit`, `canLightWith`, `fuelSource`/`fuelLevel`, `outOfFuelMsg`, `okayBurnMsg`, `alreadyBurningMsg`, `cannotBurnDobjWithMsg`. — verify нельзя двойное зажигание; check canLightWith + топливо; action makeLit(true). iobj FireSource требует objHeld/objBurning.
+C15. `Extinguish` = extinguish/douse/put out/blow out — `isExtinguishable`, `isLit`, `makeLit`, `matchNotLitMsg`/`candleNotLitMsg`, `okayExtinguishMsg`. — Если не горит — отказ; иначе makeLit(nil); Matchstick после исчезает (moveInto nil); у FueledLightSource/канделябра — burnDaemon/fuelLevel.
+
+### Настройки (set/turn to, dials, рычаги)
+
+C16. `Set` = set — `isSettable` (`Settable`), `curSetting`, `canonicalizeSetting`, `makeSetting`, `isValidSetting`, `setToInvalidMsg`. — Settable: ранжирует settable, запрашивает литерал (askForLiteral SetTo). База Thing вместо этого → askForIobj(PutOn)!
+C17. `SetTo` = set ... to <literal> — `isSettable`, `curSetting`, `canonicalizeSetting`, `makeSetting`, `isValidSetting`, `setToInvalidMsg`. — Проверяет isValidSetting(canonicalize(lit)), делает makeSetting. Числовой/меточный dial.
+C18. `Turn` = turn/twist/rotate — `isTurnable`, `turnsWith`/`leverState`, `isPulled` (Lever), `mustSpecifyTurnToMsg`. — База Thing illogical; Dial → «нужно turn to»; Lever использует Push/Pull/Move. Направление `direction` — автор.
+C19. `TurnWith` = turn ... with — `isTurnable`, `turnsWith`, `direction`, `toolMustBeHeld` (iobj objHeld), `cannotTurnMsg`. — База illogical; iobj требует objHeld.
+C20. `TurnTo` = turn ... to <literal> — `isTurnable`, `Settable`/`Dial`, `curSetting`, `makeSetting`, `isValidSetting`, `canonicalizeSetting`, `minSetting`/`maxSetting`/`validSettings`, `turnToInvalidMsg`. — Dial.dobjFor(TurnTo) asDobjFor(SetTo) — полностью через makeSetting/isValidSetting/curSetting.
+
+### Двигание/push/pull/move/dig
+
+C21. `Move` = move — `isMoveable`, `workroom`/`actuallyMove`, `isPushable`/`isPullable` (Lever reverse), `Fixture`/`Component`, `cannotMoveMsg`, `moveNoEffectMsg`. — База Thing rank 50 + moveNoEffect; NonPortable/Fixture/Component запрещают; Lever: если isPulled → push, иначе pull.
+C22. `MoveTo` = push ... to/under · move ... to/under — `isMoveable`, `workroom`, `actuallyMove`, `objUnseen`, `moveToNoEffectMsg`. — База rank 50; перемещение в конкретную локацию — на авторе.
+C23. `MoveWith` = move ... with — `isMoveable`, `workroom`, `actuallyMove`, `iobjTouchObj`, `objHeld` (инструмент), `cannotMoveWithMsg`. — iobj требует objHeld.
+C24. `Push` = push/press — `isPushable`, `isPulled` (Lever), `makePulled`, `alreadyPushedMsg`, `okayPushLeverMsg`, `okayPushButtonMsg`. — Thing rank50+pushNoEffect; Lever: isPulled→already, иначе makePulled(nil); Button: работает.
+C25. `Pull` = pull — `isPullable`, `isPulled` (Lever), `makePulled`, `alreadyPulledMsg`, `pullNoEffectMsg`, `okayPullLeverMsg`, `okayPullSpringLeverMsg`. — Lever: isPulled→already, иначе makePulled(true); SpringLever — авто-сообщение.
+C26. `Dig` = dig/dig in — `diggable` (автор), `touchObj`, `cannotDigMsg`, `askForIobj(DigWith)`. — База требует touchObj и запрашивает инструмент; находки — на авторе.
+C27. `DigWith` = dig ... with — `diggable`, `toolDigging`, `touchObj`, `objHeld` (инструмент), `cannotDigMsg`, `cannotDigWithMsg`. — База запрещает.
+
+### Ввод / типинг
+
+C28. `TypeOn` = type on — `isTypingSurface` (автор), `touchObj`, `askForLiteral(TypeLiteralOn)`, `cannotTypeOnMsg`. — База illogical; обработка на авторе. Отдельных классов Keyboard/Computer нет.
+C29. `TypeLiteralOn` = type <literal> on — `isTypingSurface`, `touchObj`, `cannotTypeOnMsg`. — Обработка текста на авторе.
+C30. `EnterOn` = enter <literal> on/in/into/with — `isEnterable`/терминал (автор), `touchObj`, `cannotEnterOnMsg`. — База illogical; ввод обрабатывает автор.
+
+### Справочники (consult)
+
+C31. `Consult` = consult — `isConsultable` (`Consultable` = Thing, TopicDatabase), `consultTopics`, `handleTopic`, `consultConvType`, `touchObj`/`objVisible`, `askForTopic(ConsultAbout)`, `cannotConsultMsg`. — Ранжирует need-a-topic, запрашивает тему; без темы — cannotConsult.
+C32. `ConsultAbout` = consult ... on/about · search for · look up/find/read about ... in — `isConsultable`, `consultTopics`, `TopicDatabase`, `handleTopic`, `gTopic`, `noteConsultation`, `resolveConsultTopic`, `ConsultTopic`/`DefaultConsultTopic`, `cannotConsultMsg`, `cannotFindTopicMsg`. — handleTopic(gActor, gTopic, consultConvType); нет темы → cannotFindTopic. Topics из встроенных ConsultTopic объектов.
+
+### Крепления (attach/fasten/plug/screw)
+
+C33. `AttachTo` = attach/connect ... to — `attachable` (`Attachable`), `attachedObjects`, `canAttachTo`, `isAttachedTo`, `isMajorItemFor`, `isPermanentlyAttachedTo`, `moveWhileAttached`, `handleAttach`, `touchObj`, `alreadyAttachedMsg`, `wrongAttachmentMsg`. — verify уже прикреплён/себя; check canAttachTo; action добавить в attachedObjects + handleAttach.
+C34. `Detach` = detach/disconnect — `attachable`, `attachedObjects`, `getNonPermanentAttachments`, `isPermanentlyAttachedTo`, `canDetachFrom`, `handleDetach`, `cannotDetachMsg`. — Пусто→cannotDetach; один → replaceAction(DetachFrom); несколько → askForIobj. PermanentAttachment нельзя.
+C35. `DetachFrom` = detach ... from — `attachable`, `attachedObjects`, `canDetachFrom`, `isAttachedTo`, `isPermanentlyAttachedTo`, `handleDetach`, `notAttachedToMsg`, `wrongDetachmentMsg`. — verify прикреплён, check canDetachFrom, action удалить + handleDetach. moveWhileAttached уведомляет соседей.
+C36. `Fasten` = fasten/buckle/buckle up — `attachable`, `attachedObjects`, `isFastened` (автор), `canAttachTo`, `objHeld`, `cannotFastenMsg`. — Только база illogical; ремни — на авторе (через Attachable).
+C37. `FastenTo` = fasten ... to — `attachable`, `attachedObjects`, `canAttachTo`, `isPermanentlyAttachedTo`, `handleAttach`, `touchObj`, `cannotFastenToMsg`. — База illogical; автор через Attachable.
+C38. `Unfasten` / `UnfastenFrom` = unfasten/unbuckle [from] — `attachable`, `attachedObjects`, `canDetachFrom`, `handleDetach`, `cannotUnfastenMsg`. — База illogical; автор через Attachable/DetachFrom.
+C39. `PlugInto` = plug ... (in/into) — `attachable` (`PlugAttachable`), `attachedObjects`, `attachedTo`/`powerCord` (автор), `canAttachTo`, `handleAttach`, `remapTo(AttachTo)`, `touchObj`, `alreadyAttachedMsg`. — Полностью через механику Attachable (remap).
+C40. `PlugIn` = plug in — `attachable`, `attachedObjects`, `askForIobj(PlugInto)`, `cannotPlugInMsg`. — Запрос, во что воткнуть.
+C41. `Unplug` / `UnplugFrom` = unplug [from] — `attachable`, `attachedObjects`, `canDetachFrom`, `isPermanentlyAttachedTo`, `handleDetach`, `remapTo(Detach/DetachFrom)`. — Через Attachable.
+C42. `Screw` = screw — `screwedIn`/`screwedOut` (класс отсутствует), `attachable`, `cannotScrewMsg`. — Только база illogical; механика через Attachable.
+C43. `ScrewWith` = screw ... with — `screwedIn`/`attachable`, `toolScrew` (iobj objHeld), `cannotScrewMsg`, `cannotScrewWithMsg`. — iobjTouchObj+objHeld; база отказ.
+C44. `Unscrew` / `UnscrewWith` = unscrew [with] — `screwedIn`/`attachable`, `tool`, `objHeld`, `cannotUnscrewMsg`. — База отказ; механика на авторе.
+
+> Ключевые mix-in классы механики: `Openable`, `Lockable`/`LockableWithKey`/`IndirectLockable`, `OnOffControl`/`Switch`, `Settable`/`Dial`/`NumberedDial`/`LabeledDial`, `Button`/`Lever`/`SpringLever`, `LightSource`/`FueledLightSource`/`Candle`/`Matchstick`/`FireSource`, `Consultable`/`TopicDatabase`, `Attachable`/`PermanentAttachment`/`PlugAttachable`, `Component`/`Fixture`/`Key`/`Keyring`. Состояния в свойствах (isOpen_, isLocked_, isOn, isLit, isPulled, curSetting, attachedObjects), управляются makeOpen/makeLocked/makeOn/makeLit/makePulled/makeSetting + attachTo/detachFrom.
+> Маршрутизация: Set на Thing→PutOn, на Settable→SetTo; Dial.TurnTo→SetTo; Light≡Burn (asDobjFor); Burn→askForIobj BurnWith; Switch≡Flip; Strike без библиотечной реализации.
+
+---
+
+## Часть D. NPC: разговор, передача предметов, бой, сопровождение
+
+### Разговор и темы
+
+D1. `AskAbout` = ask (whom) about (topic) — `isConversational`, `curState`, `canTalkToObj`, `noteConversation`, `lastInterlocutor`, `TopicDatabase`, `askTopics`, `AskTopic`, `TopicEntry` (matchObj, matchScore, isActive, topicResponse), `ResolvedTopic`. — Спросить персонажа о теме; ищет активный AskTopic с наибольшим matchScore и вызывает его topicResponse; по умолчанию — defaultAskResponse. Ядро всей тематической разговорной системы.
+D2. `AskAboutImplicit` / `AskAboutWhat` = ask (whom) (без темы) — `EmptyNounPhraseProd`, `topicMatch`, `AskAboutAction`. — «ASK <actor>» без темы: просит назвать тему, обработка та же, что у AskAbout.
+D3. `AskFor` = ask (whom) for (what) — `curState`, `askForTopics`, `AskForTopic`, `DefaultAskForTopic`, `ResolvedTopic`. — Попросить персонажа дать предмет; «X, give me Y» ремапится в AskFor (giveMeToAskFor).
+D4. `AskWhomFor` = ask for (what) — `AskForAction`, `EmptyNounPhraseProd`, `singleNoun`. — Вопрос «у кого» (запрашивает получателя); обработка как у AskFor.
+D5. `TellAbout` = tell (whom) about (topic) — `curState`, `canTalkToObj`, `tellTopics`, `TellTopic`, `DefaultTellTopic`, `TopicEntry`. — Сообщить персонажу тему; «<actor>, tell me about <topic>» ремапится в «<actor>, ask <actor> about <topic>».
+D6. `TellAboutImplicit` / `TellAboutWhat` = tell (whom) (без темы) — `EmptyNounPhraseProd`, `TellAboutAction`, `curState`, `tellTopics`. — «TELL <actor>» без темы: запрашивает тему.
+D7. `AskVague` = ask (whom) (topic) — `DefineTopicTAction`, `curState`, `askTopics`. — Синтаксически неверная «ASK <actor> <topic>» без «about»; используется только для лучшего сообщения об ошибке.
+D8. `TellVague` = tell (whom) (topic) — `DefineTopicTAction`, `curState`, `tellTopics`. — То же для «TELL <actor> <topic>».
+D9. `TalkTo` = talk to / greet (whom) — `curState`, `canTalkToObj`, `helloTopicObj`, `helloConvType`, `HelloTopic`/`ActorHelloTopic`, `getCurrentInterlocutor`, `getDefaultInterlocutor`, `SuggestedTopic`. — Приветствие и ввод в разговор; выводится список предложенных тем (showOrScheduleTopicInventory).
+D10. `Topics` — `SuggestedTopic`, `suggestTopics(true)`, `suggestTopicsFor`, `stateSuggestedTopics`. — Системная команда: выводит доступные Suggested*Topic текущего собеседника.
+
+### Приветствие / прощание / ответы
+
+D11. `Hello` = say hello/hi/hallo — `isConversational`, `sayHello`, `sayToActor`, `getDefaultInterlocutor`, `curState`, `HelloTopic`/`ActorHelloTopic`. — Приветствует собеседника; без него — сообщение о том, что некому отвечать.
+D12. `Goodbye` = say goodbye/bye — `sayGoodbye`, `curState`, `byeTopicObj`, `ByeTopic`, `InConversationState`, `endConversation`. — Завершает разговор.
+D13. `Yes` = yes/affirmative — `sayYes`, `curState`, `yesTopicObj`, `YesTopic`/`YesNoTopic`. — Ответ «да» на вопрос собеседника.
+D14. `No` = no/negative — `sayNo`, `curState`, `noTopicObj`, `NoTopic`/`YesNoTopic`, `defaultNoResponse`. — Ответ «нет».
+D15. `Yell` = yell/scream/shout — `IAction`, `mainReport`, `okayYellMsg`. — Крик без цели: по умолчанию без эффекта (переопределяется на Actor).
+
+### Передача и показ предметов
+
+D16. `GiveTo` = give/offer (what) to (whom) — `objHeld`, `isHeldBy`, `isCarrying`, `preCond`, `noteObjectShown`, `setHasSeen`, `giveConvType`, `GiveTopic`, `GiveShowTopic`, `defaultGiveResponse`. — Нужно держать предмет; персонаж соглашается/отказывает через GiveTopic; «X, give me Y» → AskFor.
+D17. `GiveToType2` / `GiveToWhom` = give (whom) (what) / give (what) — `isPrepositionalPhrasing`, `ImpliedActorNounPhraseProd`, `GiveToAction`. — Не-предложные формы give; GiveToWhom = отдающий по умолчанию игрок.
+D18. `ShowTo` = show (what) to (whom) — `objHeld`, `logicalRank`, `canSee` (обе стороны), `noteObjectShown`, `setHasSeen`, `showConvType`, `ShowTopic`, `defaultShowResponse`. — Показать предмет (нужна видимость обеих сторон); реакция через ShowTopic.
+D19. `ShowToType2` / `ShowToWhom` = show (whom) (what) / show (what) — `isPrepositionalPhrasing`, `ImpliedActorNounPhraseProd`, `ShowToAction`. — Не-предложные формы show.
+
+### Бросание
+
+D20. `Throw` = throw/toss (what) — `objHeld`, `askForIobj(ThrowAt)`. — Бросок без цели ремапится в «throw at»; нужно держать предмет.
+D21. `ThrowAt` = throw/toss (what) at (whom/what) — `objHeld`, `cannotThrowAtSelf`, `processThrow`, `getThrowPathTo`, `traversePath`, `throwViaPath`, `throwTargetHitWith`, `hitTarget`. — Нельзя бросать в себя/в своё содержимое; при попадании вызывает hitTarget.
+D22. `ThrowTo` = throw/toss (what) to (whom) — `objHeld`, `processThrow`, `throwTargetCatch`, `moveInto`, `cannotThrowToMsg`. — Цель пытается поймать (throwTargetCatch → moveInto); по умолчанию NPC отказываются ловить.
+
+### Драка
+
+D23. `Attack` = attack/kill/hit/kick/punch (whom) — `touchObj`, `preCond`, `uselessToAttackMsg`. — В stock adv3 боевой системы нет; по умолчанию «бесполезно атаковать»; реальный урон только при авторском переопределении dobjFor(Attack).
+D24. `AttackWith` = attack (whom) with (what) — `touchObj`, `objHeld`, `notAWeaponMsg`, `uselessToAttackMsg`, `isIn(actor)`. — Атака инструментом: предмет должен быть held и из инвентаря; если не оружие — notAWeaponMsg.
+
+### Следование
+
+D25. `Follow` = follow (whom) — `isPlayerChar`, `followingActor`, `getFollowables`, `getFollowInfo`, `effectiveFollowLocation`, `canFollow`, `canSeeObj`, `nonIdleTurn`. — NPC идёт за игроком; FOLLOW расширяет scope (getFollowables); явная команда снимает режим через nonIdleTurn.
+
+### Контакты
+
+D26. `Kiss` = kiss (whom) — `touchObj`, `preCond`, `cannotKissSelfMsg`, `cannotKissActorMsg`, `noteConversation`, `curState`. — Поцелуй: требует касания, нельзя себя; переопределяется на конкретном персонаже.
+
+> Ключевые классы/свойства NPC: `Actor`, `Person`, `UntakeableActor`, `ActorState` (curState, ConversationReadyState, InConversationState), `ConvNode`, `TopicDatabase`/`ActorTopicDatabase`, `TopicEntry` (+AskTopic/TellTopic/AskForTopic/GiveTopic/ShowTopic/HelloTopic/ByeTopic/YesTopic/NoTopic/Default*/Command/Special), `TopicGroup`/`AltTopic`, `SuggestedTopic`, `ConvType`, `ResolvedTopic`, `canTalkToObj`, `noteConversation`, `lastInterlocutor`, `boredomCount`, `agendaList`/`currentAgenda`, `followingActor`, `touchObj`, `noteObjectShown`, `setHasSeen`. Боевые свойства (isAttackable/fighter/hitpoint/weaponDamage) в этом издании adv3 отсутствуют — бой остаётся на авторской реализации.
+
+---
+
+## Часть F. Родители предметов (классы) и их дефолтное поведение
+
+Это карта классов-«родителей» TADS 3 с дефолтным поведением — аналоги наших `container`/`surface`/`portable`/`furniture`.
+
+### База и чувства
+
+F1. `Thing` — базовый класс всех объектов: `weight=1`, `bulk=1`; содержимое в `contents`; видимость в списках через `isListed`/`isListedInContents`/`isListedInInventory`; движим по умолчанию (Take/Drop/PutIn/PutOn разрешены). Чувства через `canBeSensed`/`sightPresence`/`soundPresence`/`touchPresence`; в темноте невидим, нужно `isVisibleInDark=true`. Описание: `desc`, `specialDesc`, `initSpecialDesc`, флаги `moved`/`seen`. Вербы разрешены, если объект в scope и проходит verify; насколько действие логично — `logicalRank()`.
+F2. `Intangible` (`Thing`) — бестелесный: `touchPresence=nil`, нельзя взять/пощупать. Родитель эманаций.
+F3. `Hidden` (`Thing`) — скрыт до обнаружения: зрение даёт nil, пока не установлен `discovered`. Иное, чем Unthing (отсутствие).
+F4. `SensoryEmanation` (`Intangible`) — источник сенсорной инфо: `isEmanating`, `sourceDesc`, `descWithSource`/`descWithoutSource`. Нематериален.
+F5. `Noise` (`SensoryEmanation`) — звук: `soundPresence=(isEmanating)`, упоминается при LOOK если не `isAmbient`, `dobjFor(ListenTo) asDobjFor(Examine)`, преконд `objAudible`, `soundHereDesc()`.
+F6. `Odor` (`SensoryEmanation`) — запах, симметричен Noise: `smellPresence`, `objSmellable`, `Smell asDobjFor(Examine)`.
+F7. `SimpleNoise` / `SimpleOdor` — простота: звук/запах с готовым текстом (`soundDesc`/`odorDesc`), авто-отображение.
+
+### Переносимое / неподвижное
+
+F8. `NonPortable` (`Thing`) — непереносимое: `isListed=nil`, `isListedInContents=nil`, `isListedInInventory=nil`, `weight=0`, `bulk=0`, `isHeldBy=nil`, `meetsObjHeld` требует location=актёр. ShowTo нужен лишь objVisible.
+F9. `Fixture` (`NonPortable`) — очевидно неподвижная часть сцены: `hideFromAll` исключает из «все»; `verifyMoveTo=illogical(cannotMoveMsg)` — выпадает из выбора имён; разблокированы Take/TakeFrom/PutIn/PutOn/PutUnder/PutBehind/Push/Pull/Move/MoveTo/PushTravel/ThrowAt.
+F10. `Component` (`Fixture`) — компонент другого объекта (ручка, часть вещи): `verifyMoveTo=illogical(cannotMoveComponentMsg)`, `isComponentOf`; дополнительно скрыт из Examine.
+F11. `SecretFixture` / `CustomFixture` — служебный невидимый объект; Fixture с единым сообщением (cannotMoveMsg=cannotTakeMsg=cannotPutMsg).
+F12. `Immovable` (`NonPortable`) — неподвижен по бытовой причине (мебель): действия логичны, но блокируются в `check()`/`failCheck`, а не `verify()` → остаётся в scope. Take/PutIn/PutOn/PutUnder/PutBehind — failCheck(cannotMoveMsg); Push/Pull/Move/Drop — reportFailure; Turn — logicalRank(50).
+F13. `CustomImmovable` / `Heavy` — единое сообщение; Heavy — Immovable с текстами «слишком тяжёлый».
+F14. `Decoration` (`Fixture`) — декорация: `hideFromAll=true`; Default verify → illogical(notImportantMsg) — любой верб даёт «это не важно»; Examine/ListenTo/Smell/Read/LookIn/Search разрешены с logicalRank(70,'decoration'). Аналог grife `isDecoration`.
+F15. `Unthing` (`Decoration`) — представляет отсутствие объекта: `notHereMsg`, вывод «not here», `filterResolveList` убирает себя при наличии других кандидатов.
+F16. `Distant` (`Fixture`) — слишком далеко, но виден: `hideFromAll`, Default → illogical(tooDistantMsg).
+F17. `Collective` (`Thing`) — групповой объект, представляющий множество однотипных предметов (спички). Используется Matchbook.
+
+### Контейнеры
+
+F18. `BulkLimiter` (`Thing`) — ограничивает содержимое по «булку»: `bulkCapacity=10000`, `maxSingleBulk=10`; отклоняет предмет, если objBulk>maxSingleBulk || objBulk>bulkCapacity || сумма>bulkCapacity. Основа ограничений по объёму.
+F19. `BasicContainer` (`Thing`+`BulkLimiter`) — базовый контейнер: `isOpen=true`, `transSensingIn` (прозрачность стенок), `fillMedium=air`; определяет PutIn/LookIn/Search.
+F20. `Container` (`BasicContainer`) — стандартный ящик: PutIn внутрь; LookIn/Search требуют non-opaque transSensingIn(sight). Листеры contentsLister/descContentsLister/lookInLister/openingLister. Закрытый+непрозрачный → LOOK IN сначала требует OPEN.
+F21. `RestrictedHolder`/`RestrictedContainer` (`Container`) — принимает только предметы классов `validContents`, иначе отказ.
+F22. `SingleContainer` (`RestrictedContainer`) — ровно на один предмет: при PUT второй — отказ objEmpty.
+F23. `OpenableContainer` (`Container`+`Openable`) — открываемый контейнер; доступ внутрь требует открытости.
+F24. `LockableContainer` (`OpenableContainer`+`Lockable`) — открываемый + запираемый.
+F25. `KeyedContainer` (`LockableContainer`+LockableWith...) — запирается ключом.
+F26. `Surface` (`Thing`+`BulkLimiter`) — поверхность (стол): предметы кладутся НА неё (iobjFor PutOn), не внутрь. contentsLister.
+F27. `RestrictedSurface` (`Surface`) — принимает только классы `validContents`.
+F28. `StretchyContainer` (`Container`) — «тянущийся» (рюкзак/сетка): `stretchFactor`, `stretchShortening` — больше полезного объёма.
+F29. `BagOfHolding` (mixin + Thing) — «бездонный мешок», `affinityFor(obj)` — сила желания содержать; неявно подбирает «свои» предметы.
+F30. `ComplexContainer` (`Thing`) — «сложный» контейнер (стиральная машина): внутренний `subContainer` (`ComplexComponent`+`Container`) хранит содержимое и наследует имя внешнего; `ContainerDoor` — дверца.
+
+### Под/за объектом (виртуальные пространства)
+
+F31. `SpaceOverlay` (`BulkLimiter`) — виртуальное пространство «под/за»; `allowPutUnder`/`allowPutBehind`, свой contentsLister, nestedLookIn.
+F32. `Underside` (`SpaceOverlay`) — пространство под объектом: `allowPutUnder=true`; вербы LOOK UNDER/PUT UNDER/TAKE FROM UNDER; листеры underside*. takeFromNotInMessage=&takeFromNotUnderMsg.
+F33. `RearContainer` (`SpaceOverlay`) — пространство за объектом, симметричен Underside: PUT BEHIND/LOOK BEHIND; листеры rear*; takeFromNotBehindMsg. `RearSurface` — поверхность за объектом.
+F34. `RestrictedUnderside` (`Underside`) — underside только для validContents.
+
+### Носимое и еда
+
+F35. `Wearable` (`Thing`) — одежда: `wornBy`, `makeWornBy`, `isWorn`; Wear надеть, Doff/Remove снять; требует objHeld.
+F36. `Food` (`Thing`) — еда: dobjFor(Eat) исчезает (moveInto(nil)).
+
+### Свет и огонь
+
+F37. `LightSource` (`Thing`) — источник света: `isLit=true`, `makeLit`, `brightnessOn=3`; Light/Extinguish управляют isLit; burnTime/durFromLit для расхода.
+F38. `Flashlight` (`LightSource`+`Switch`) — фонарик: makeOn синхронизирует isLit с isOn; TurnOn/TurnOff/Switch включают свет.
+F39. `FireSource` (object) — источник пламени: iobjFor(BurnWith) преконд objHeld/objBurning; горящий предпочтительнее холодного.
+F40. `Matchstick` (`FireSource`+`LightSource`) — горящая спичка.
+F41. `FueledLightSource` (`LightSource`) — свет с топливом `fuelLevel`/`burnTime`, гаснет когда кончается; является FireSource.
+F42. `Candle` (`FueledLightSource`) — свеча, горит пока воск.
+F43. `Matchbook` (`Collective`+`Openable`+`Dispenser`) — спичечный коробок: выдаёт спички, открывается, отказывается принять использованные.
+
+### Управление (контролы)
+
+F44. `OnOffControl` (`Thing`) — вкл/выкл: `isOn=nil`, `makeOn(val)`; TurnOn/TurnOff.
+F45. `Switch` (`OnOffControl`) — переключатель: dobjFor(Switch)/Flip переворачивает состояние.
+F46. `Settable` (`Thing`) — настраиваемый: `curSetting='1'`, `canonicalizeSetting`, `makeSetting`, `isValidSetting`; SET диалоги.
+F47. `Dial` / `NumberedDial` / `LabeledDial` (`Settable`) — поворотный диск: SET на номер/метку.
+F48. `Button` / `Lever` / `SpringLever` — кнопка (срабатывает), рычаг (Pull/Push как переключатель), пружинный рычаг (возвращается).
+
+### Читаемое / справочники / ключи / раздатчики
+
+F49. `Readable` (`Thing`) — читаемое: `readDesc`; Read требует прозрачности (transSensingIn != opaque), `ambient>=3` (свет) и objVisible; автопроверка видимости текста сквозь оболочку.
+F50. `Consultable` (`Thing`+`TopicDatabase`) — справочник: `consultTopics` (ConsultTopic); Consult/ConsultAbout ищут по темам.
+F51. `ConsultTopic` / `DefaultConsultTopic` — тема консультации / catch-all ответ.
+F52. `Keyring` (`BagOfHolding`+`Thing`) — брелок для ключей: принимает Key (`affinityFor=200`), авто-подбор ключей при взятии, `tryPuttingObjInBag`.
+F53. `Key` (`Thing`) — ключ: «держится» если на брелоке, который держат; Detach с брелока → Take; iobjFor(LockWith/UnlockWith) как инструмент; известный ключ бустит logicalRank(150).
+F54. `Dispenser` (`Container`) — раздатчик (коробка): `canReturnItem=nil` (нельзя вернуть), `myItemClass=Dispensable`; PutIn запрещает возврат.
+F55. `Dispensable` (`Thing`) — выдаваемый предмет, исчезает при взятии последнего (`numItems`/`itemsRemaining`).
+
+### Крепления
+
+F56. `Attachable` (object) — прикрепляемый: `attachedObjects=[]`, `attachTo`/`detachFrom`, `getNonPermanentAttachments`; dobjFor/iobjFor(AttachTo).
+F57. `NearbyAttachable` (`Attachable`) — прикрепление только «рядом» (в согласованных локациях): preCond nearbyAttachableCond, `getTargetLocations`.
+F58. `PlugAttachable` (object) — штепсель/розетка через connector/connectorTraversal.
+F59. `PermanentAttachment` (`Attachable`) — неразъёмное крепление; Detach запрещён. `PermanentAttachmentChild` — дочерняя сторона (может быть скрытой).
+
+### Локации / комнаты
+
+F60. `BasicLocation` (`Thing`) — базовый класс любого места; группирует актёров по позам (listWithActorIn). Основа Room и NestedRoom.
+F61. `Room` (`Fixture`+`BasicLocation`+RoomAutoConnector) — комната: `isTopLevel=true`, `roomName`, `desc`; содержит roomParts; hideFromAll; выходы через RoomAutoConnector.
+F62. `DarkRoom` (`Room`) — тёмная: ничего не видно без источника света.
+F63. `FloorlessRoom` (`Room`) — без пола (нельзя смотреть вниз).
+F64. `RoomPart` / `Floor` / `DefaultWall` — части комнаты (пол/стены) как самостоятельные объекты; стена — ответ на недопустимое направление.
+F65. `NestedRoom` (`BasicLocation`) — вложенная локация (внутри предмета): `roomName=(name)`, `roomDesc`; может быть закрытой/прозрачной.
+F66. `Vehicle` (`NestedRoom`+travel) — транспорт: `maxRiding`/`maxStowing`, вербы Enter/Board/Exit/GetOff, `allowBoardSeat`.
+F67. `TravelConnector` (`Thing`) — базовый «выход-соединение» комнат; `connectorTravelPreCond`, обязателен «контакт».
+
+### Проходы / двери / мебель / NPC
+
+F68. `Passage` (`Linkable`+`Fixture`+`TravelConnector`) — проход: `destination=(otherSide.location.roomLocation)`. `ThroughPassage` — сквозь; `PathPassage` — путь с шагами; `ExitOnlyPassage` — только выход.
+F69. `StairwayUp` / `StairwayDown` (`Passage`) — лестницы вверх/вниз.
+F70. `BasicDoor` / `Door` (`Linkable`+`Fixture`+`TravelConnector`+Openable+Lockable+...) — дверь: соединяет две стороны через `otherSide`, статусы isOpen/isLocked едины для обеих сторон.
+F71. `SecretDoor` / `HiddenDoor` — скрытая дверь (видна после обнаружения); `AutoClosingDoor` — авто-закрывается после прохода.
+F72. `Chair` / `Bed` / `Platform` / `Booth` (`NestedRoom`) — мебель для поз: sit/lie/stand, `allowSitting`; аналог grife `furniture`. Вместе дают механику поз (posture).
+F73. `Actor` (`Thing`+`Schedulable`+`Traveler`+ActorTopicDatabase) — действующее лицо: `curState`, разговор (curConvNode, convNodeTab, initiateConversation), может двигаться, TalkTo/Ask/Tell/Say.
+F74. `UntakeableActor` (`Actor`+`Immovable`) — NPC, взять/поднять нельзя; `Person` (`UntakeableActor`) — человек-персонаж, открывает веры взаимодействия (Give/Show/Ask/Tell).
+F75. `ActorState` / `TopicDatabase` / `DefaultAnyTopic` — состояние актёра, база тем, ловушки общих тем.
+
+> Ключевые ценные особенности для Grife:
+> - **Прозрачный контейнер ≠ открываемый** (`transSensingIn(sight) != opaque`): закрытый, но прозрачный, показывает содержимое через LOOK IN без OPEN; непрозрачный требует OPEN. Это и есть «transparent container — видно даже закрытым».
+> - Комбинации openable+lockable: `OpenableContainer`/`LockableContainer`/`KeyedContainer`/`Door`; isOpen/isLocked едины для сторон; Lockable бывает без ключа и с ключом (IndirectLockable/LockableWithKey + keyList).
+> - Bulk: weight=1/bulk=1 по умолчанию; BulkLimiter через bulkCapacity(10000)/maxSingleBulk(10); BagOfHolding — неявный подбор по affinityFor.
+> - Принятие команд: «литеральных» isTakable/isFixed/isDecoration флагов НЕТ — всё через verify()/check() + hideFromAll/isListed. NonPortable/Fixture(verify)/Immovable(check)/Decoration(Default)/Unthing/Distant — разные уровни отсылки.
+> - `isVisibleInDark` — видимость зрения в темноте; `Hidden.discovered` — объект не sense-ится зрением, пока не найден.
+
+---
+
+## Часть E. Передвижение, локации, транспорт, позы
+
+### Направления и путешествие
+
+E1. `Travel` = go north/south/... — `dirProp`, `getTravelConnector`, `getConnectorTo`, `defaultConnector`, `noTravel`, `noTravelIn/Out`, `connectorStagingLocation`, `getDestination`, `roomTravelPreCond`, `actorTravelPreCond`, `connectorTravelPreCond`, `cannotGoThatWay(InDark)`, `roomDarkTravel`, `cannotGoShowExits`. — Направленное путешествие: берёт у текущей локации направленный connector и выполняет TravelVia через него; проходимость/описание — на коннекторе.
+E2. `In` = enter/войти — `dirProp`, `getTravelConnector`, `out`, `inDirection`, `NestedRoom`, `noTravelIn`. — Направленное движение внутрь (вложенная комната/транспорт) через in-линк локации.
+E3. `Out` = exit/leave — `dirProp`, `getTravelConnector`, `out`, `outDirection`, `nestedRoomOut`, `noTravelOut`, `disembark`. — Выход наружу через out-линк; для Vehicle/NestedRoom out по умолчанию = nestedRoomOut.
+E4. `Port` / `Starboard` = go to port/starboard — `dirProp`, `portDirection`/`starboardDirection`, `getTravelConnector`, `isShipboard`, `noShipTravel`. — Направленный TravelAction для корабельного направления; работает только on-board (isShipboard), иначе noShipTravel.
+E5. `GoBack` = back/return — `lastTravelBack`, `lastTravelDest`, `isIn`, `nestedAction(TravelVia)`, `cannotGoBackMsg`, `reverseLastTravel`. — Повторный проход последнего коннектора (reverseLastTravel), если актор ещё в lastTravelDest.
+E6. `VagueTravel` = go/walk (без направления) — `dirMatch`, `whereToGoMsg`, `askForDobj`. — Просит указать направление, не перемещая; запасной обработчик.
+
+### Двери, проходы, лестницы
+
+E7. `GoThrough` = walk/go through — `connectorGetConnectorTo`, `getDestination`, `isOpen`, `locked`, `travelDesc`, `canTravelerPass`, `explainTravelBarrier`, `travelBarrier`, `connectorStagingLocation`. — Проход через двери/переходы (remap в TravelVia); у Door проверяется isOpen/locked (doorOpen precondition).
+E8. `Enter` = enter/in/into/go to — `getConnectorTo`, `isDirectlyIn`, `TravelVia`, `nestedRoom`, `getOutOf`, `defaultPosture`, `checkStagingLocation`. — Вход в room/транспорт/вложенную комнату: если внутри — GetOutOf из внешней вложенной; если в другой top-level комнате — TravelVia через connector; для Booth/транспорта = Board.
+E9. `Jump` = jump — `touchObj`, `posture`, `actorStanding`, `okayJumpMsg`. — Прыжок на месте (precond actorStanding); свойств перемещения не пишет.
+E10. `JumpOffI` = jump off (без объекта) — `posture`, `actorStanding`, `cannotJumpOffHereMsg`. — Невозможно без указания объекта; просит уточнить.
+E11. `JumpOff` = jump off <объект> — `getDestination`, `isOpen`, `getPreCond`, `connectorTravelVia`, `TravelVia`, `canTravelerPass`. — Прыжок с возвышения вниз через connector (обычно вертикальный вниз).
+E12. `JumpOver` = jump over <объект> — `isClimbable`, `getPreCond`, `connector`, `TravelVia`, `canTravelerPass`, `isConnectorApparent`. — Прыжок через преграду на другую сторону через горизонтальный connector.
+E13. `Climb` = climb <объект> — `touchObj`, `preCond=actorStanding`, `isClimbable`, `Stairway`, `destination`, `TravelVia`. — На Stairway remap в TravelVia; на простом Thing — illogical (cannotClimbMsg), если не stairway/коннектор.
+E14. `ClimbUp` = climb up <объект> — `touchObj`, `isClimbable`, `up`, `StairwayUp`, `getDestination`, `TravelVia`. — Подъём вверх через vertical-линк up / StairwayUp.
+E15. `ClimbUpWhat` = climb up (пустой dobj) — `touchObj`, `askForDobj`, `StairwayUp`, `onSingleNoun`. — Запрашивает объект для подъёма.
+E16. `ClimbDown` = climb down <объект> — `touchObj`, `down`, `StairwayDown`, `getDestination`, `TravelVia`. — Спуск вниз через vertical-линк down / StairwayDown.
+E17. `ClimbDownWhat` = climb down (пустой dobj) — `touchObj`, `askForDobj`, `StairwayDown`, `onSingleNoun`. — Запрашивает объект для спуска.
+
+### Транспорт: вход/выход/борт
+
+E18. `Board` = board/get in — `defaultPosture.setActorToPosture`, `allowedPostures`, `obviousPostures`, `NestedRoom`, `bulkCapacity`, `tryMovingIntoNested`, `Vehicle`. — Переводит в объект как в nested room в default-позе; у Vehicle — вместимость bulkCapacity.
+E19. `GetOutOf` = get out of/climb out of — `TryImplicitAction(GetOutOf)`, `removeFromNested`, `nestedRoomOut`, `out`, `disembarkRoom`, `getLocTraveler`. — Покидает транспорт/вложенную комнату (tryRemovingFromNested → replaceAction GetOutOf); для Room remap в Out/VagueTravel.
+E20. `GetOffOf` = get off of/get down from — `getOutOfDestination`, `out`, `disembarkRoom`, `tryRemovingFromNested`, `removeFromNested`. — Идентичен GetOutOf (asDobjFor) для транспорта/платформ.
+E21. `GetOut` = get out/get off/get down/disembark — `disembark()`, `disembarkRoom()`, `location`, `NestedRoom`, `out`, `nestedRoomOut`. — Актор.disembark() → location.disembarkRoom() → возврат из вложенной комнаты/транспорта.
+E22. `Vehicle` (класс) — `Vehicle`, `NestedRoom`, `Traveler`, `getLocTraveler`, `isActorTraveling`, `getTravelerActors`, `travelerPreCond`, `out`, `nestedRoomOut`, `bulkCapacity`, `outerVehicle`. — При travel двигается транспорт, а не актор; getLocTraveler решает, кто путешествует.
+
+### Позы (sit/lie/stand/sleep)
+
+E23. `SitOn` = sit on/in — `allowedPostures`, `obviousPostures`, `posture`, `defaultPosture`, `preCondForEntry(sitting)`, `verifyEntry`, `performEntry`, `NestedRoom`, `touchObj`, `actorReadyToEnterNestedRoom`, `BasicChair`. — Садится: поза sitting + вход во вложенную комнату (BasicChair/Bed/Sofa) через performEntry(sitting); check, что sitting в allowedPostures.
+E24. `Sit` = sit/sit down — `gActor.posture`, `askForDobj(SitOn)`, `alreadySittingMsg`. — Без объекта: уже сидит → сообщение, иначе редирект на SitOn.
+E25. `LieOn` = lie on/in — `allowedPostures`, `posture`, `defaultPosture`, `preCondForEntry(lying)`, `verifyEntry`, `performEntry`, `NestedRoom`, `touchObj`, `BasicBed`. — Ложится: поза lying во вложенной комнате (кровать) через performEntry(lying).
+E26. `Lie` = lie/lie down — `gActor.posture`, `askForDobj(LieOn)`, `alreadyLyingMsg`. — Без объекта редирект на LieOn.
+E27. `StandOn` = stand on/in — `allowedPostures`, `posture`, `defaultPosture`, `preCondForEntry(standing)`, `verifyEntry`, `performEntry`, `NestedRoom`, `touchObj`, `roomFloor`, `Platform`. — Встаёт: поза standing на вложенной комнате/платформе; для Room remap на roomFloor.
+E28. `Stand` = stand/stand up/get up — `posture`, `standUp()`, `makeStandingUp`, `alreadyStandingMsg`, `allContents`. — Актор.standUp() → location.makeStandingUp(), перевод из sitting/lying в standing и выход из nested room.
+E29. `Sleep` = sleep — `posture`, `goToSleep()`, `canSleep`, `dream`. — Актор.goToSleep(); база — отчёт cannotSleepMsg, реальный сон требует кастомного класса; зависит от позы/комнаты.
+
+### Снаряжение (jump/climb — дубли кратко)
+
+E30. `JumpOff` / `JumpOffI` / `JumpOver` = jump off/over — см. E10–E12: connector/vertical-линк, isClimbable, canTravelerPass.
+E31. `Climb` / `ClimbUp` / `ClimbDown` (и «what»-формы) = climb [up/down] — см. E13–E17: StairwayUp/Down, vertical-линки up/down, TravelVia.
+
+### Push-travel (передвижение мебели между комнатами)
+
+E32. `PushTravelDir` = push/pull/drag/move <объект> <направление> — `getTravelConnector`, `getDirection`, `PushTraveler`, `TravelVia`, `performTravel`, `movePushable`, `canPushTravelVia`, `moveIntoForTravel`, `directionForConnector`. — Находит direction-connector и тянет объект за собой через TravelVia; объект двигается movePushable→moveIntoForTravel.
+E33. `PushTravelThrough` = push ... through <проход> — `getIobj`, `performTravel`, `nestedAction(GoThrough)`, `PushTraveler`, `TravelPushable`, `canPushTravelVia`, `movePushable`. — Nested GoThrough через проход, объект тянется.
+E34. `PushTravelEnter` = push ... into <место> — `performTravel`, `nestedAction(Enter)`, `PushTraveler`, `TravelPushable`, `canPushTravelVia`. — Nested Enter, проталкивание объекта внутрь.
+E35. `PushTravelGetOutOf` = push ... out of <место> — `performTravel`, `nestedAction(GetOutOf)`, `PushTraveler`, `TravelPushable`, `canPushTravelVia`. — Nested GetOutOf, вытаскивание наружу.
+E36. `PushTravelClimbUp` = push ... up <преграду> — `performTravel`, `nestedAction(ClimbUp)`, `PushTraveler`, `TravelPushable`, `canPushTravelVia`. — Nested ClimbUp, заталкивание наверх.
+E37. `PushTravelClimbDown` = push ... down <преграду> — `performTravel`, `nestedAction(ClimbDown)`, `PushTraveler`, `TravelPushable`, `canPushTravelVia`. — Nested ClimbDown, сталкивание вниз.
+
+> Ключевые свойства-центры: направления `dirProp`/`getTravelConnector`/`defaultConnector`/`noTravel`; Room — `roomDesc`/`roomDarkDesc`/`roomParts`/`roomFloor`/`roomTravelPreCond`/`posture`/`listWithActorIn`/`getNominalActorContainer`; travel-connector — `getDestination`/`connectorTravelPreCond`/`travelBarrier`/`canTravelerPass`/`isConnectorApparent`/`travelDesc`; Door — `isOpen`/`locked`/`otherSide`; NestedRoom/Vehicle/мебель — `allowedPostures`/`defaultPosture`/`performEntry`/`setActorToPosture`/`nestedRoomOut`/`bulkCapacity`; позы — `Posture`/`makePosture`; транспорт — `getLocTraveler`/`travelerPreCond`; push-travel — `TravelPushable`/`canPushTravelVia`/`movePushable`/`PushTraveler`; GoBack — `reverseLastTravel`.

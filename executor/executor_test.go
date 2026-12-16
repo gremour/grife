@@ -150,6 +150,29 @@ func TestStepDeclinedSubjectAddressesByCaseForm(t *testing.T) {
 	}
 }
 
+// TestStepLookSelfResolvesToPlayer checks that "осмотреть себя" resolves the
+// self-subject to the *player inheritor (`player`), not to the `*player` base.
+// `*player` carries the shared `name_*` case forms and `describe` behaviour, but
+// is non-addressable scaffolding; the inheritor is the object the player
+// actually is, so its overridden `.desc` ("Повар. Просто повар." in the sample
+// game) must be used rather than the base's (which has no `.desc` at all).
+// Without the singleton-base skip in resolveObject, `*player` sorts before
+// `player` (`'*'` < `'p'`) and would win the match by its own inherited
+// `name_vin: себя`, yielding an empty description.
+func TestStepLookSelfResolvesToPlayer(t *testing.T) {
+	st := loadGame(t)
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+	res := Step(st, "осмотреть себя")
+	if res.Err != nil {
+		t.Fatalf("осмотреть себя: %v (text=%q)", res.Err, res.Text)
+	}
+	if !strings.Contains(res.Text, "Повар") {
+		t.Fatalf("осмотреть себя Text = %q, want the player's overridden .desc to be used", res.Text)
+	}
+}
+
 // invIDs returns the object ids in o's `.inv` list.
 func invIDs(t *testing.T, st *model.State, o *model.Object) []string {
 	t.Helper()
