@@ -27,9 +27,10 @@ they illustrate real game content (verb names, case forms).
 ## 1. The standard library's role
 
 The stdlib defines the base game objects and the conventions the executor relies
-on. It ships as one grife file (`stdlib/stdru.grife`), compiled together with the
-author's game file. A game author may either compile the stdlib alongside their
-own file or copy and edit it.
+on. It ships as a set of grife files in the `stdlib/stdru/` directory (base,
+classes, roles, verbs), compiled together with the author's game file. A game
+author may either compile the stdlib alongside their own file or copy and edit
+it.
 
 An id with a leading `*` (`*game`, `*player`) name a **singleton base** — a
 service object a game inherits exactly once, the inheritor named after the base
@@ -748,7 +749,7 @@ a template:
 
 ### 8.9 Physical handling verbs (`take` / `put`) and reachability
 
-The stdlib ships the handling verbs as ordinary `verb` objects in `stdlib/stdru.grife`,
+The stdlib ships the handling verbs as ordinary `verb` objects in `stdlib/stdru/verbs.grife`,
 implementing the common IF loop of taking and placing items. Two engine behaviours
 make them work, and both are described (not invented) by this design; their Go
 implementation in the executor is recorded here:
@@ -769,7 +770,7 @@ implementation in the executor is recorded here:
   "what is reachable" rule author-overridable (design §Visibility), as the engine
   stays deliberately ignorant of rooms/inventories.
 
-The verbs in `stdlib/stdru.grife`:
+The handling verbs/roles in `stdlib/stdru/verbs.grife` and `stdlib/stdru/roles.grife`:
 
 ```grife
 role_what:              # a bare accusative argument

@@ -1,0 +1,89 @@
+######################################################################
+# Роли
+######################################################################
+
+# Роли определяют слот объекта в синтаксисе глагола. Пример:
+# "достать салфетку из коробки"
+# У глагола "достать" 2 слота:
+# - что достать: существительное в винительном падеже, без предлога;
+# - откуда достать: существительное в родительном падеже с предлогом "из".
+# Роль может фильтровать допустимые объекты по родителю в иерархии наследования.
+
+role_what:
+.case: vin
+
+role_go_where:
+.case: vin
+.names: на
+.of: world_dir
+
+role_from_container:
+.case: rod
+.names: из
+.of: container
+
+role_from_surface1:
+.case: rod
+.names: со
+.of: surface
+
+role_from_surface2:
+.case: rod
+.names: с
+.of: surface
+
+role_from_surface3:
+.case: rod
+.names: из
+.of: surface
+
+role_from_surface:
+.roles: role_from_surface1, role_from_surface2, role_from_surface3
+
+# Роли для глагола "положить": одно и то же "onto"-место выражается либо
+# предлогом "на" (поверхность), либо "в" (контейнер) — данные сами решают,
+# какой класс подходит (design §8.7).
+role_on_surface:
+.case: vin
+.names: на
+.of: surface
+
+role_in_container:
+.case: vin
+.names: в
+.of: container
+
+role_onto:
+.roles: role_on_surface, role_in_container
+
+role_board_in_surface:
+.case: vin
+.names: в
+.of: surface
+
+role_board_on_surface:
+.case: vin
+.names: на
+.of: surface
+
+role_board:
+.roles: @role_board_in_surface, @role_board_on_surface
+
+role_unboard_from1:
+.case: rod
+.names: из
+.of: surface
+
+role_unboard_from2:
+.case: rod
+.names: с
+.of: surface
+
+role_unboard_from3:
+.case: rod
+.names: со
+.of: surface
+
+role_unboard:
+.roles: role_unboard_from1, role_unboard_from2, role_unboard_from3
+

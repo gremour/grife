@@ -1,0 +1,218 @@
+# Глагол: ещё один объект, о котором знает executor. Когда игрок вводит команду,
+# первым словом является глагол. Executor ищет глагол, соответствующий
+# введённому игроком, и исполняет его функцию do.
+# Этот объект наследуют другие глаголы.
+verb:
+.do: "Этот глагол не реализован"
+.fast: false
+
+
+# Части света.
+
+world_dir:
+
+north: verb, world_dir
+.name: север
+.syn: с
+.do: => { go.do(.) }
+.field: n
+
+south: verb, world_dir
+.name: юг
+.syn: ю
+.do: => { go.do(.) }
+.field: s
+
+west: verb, world_dir
+.name: запад
+.syn: з
+.do: => { go.do(.) }
+.field: w
+
+east: verb, world_dir
+.name: восток
+.syn: в
+.do: => { go.do(.) }
+.field: e
+
+northwest: verb, world_dir
+.name: северозапад
+.syn: сз, северо-запад
+.do: => { go.do(.) }
+.field: nw
+
+northeast: verb, world_dir
+.name: северовосток
+.syn: св, северо-восток
+.do: => { go.do(.) }
+.field: ne
+
+southwest: verb, world_dir
+.name: югозапад
+.syn: юз, юго-запад
+.do: => { go.do(.) }
+.field: sw
+
+southeast: verb, world_dir
+.name: юговосток
+.syn: юв, юго-восток
+.do: => { go.do(.) }
+.field: se
+
+######################################################################
+# Глаголы
+######################################################################
+
+exit: verb
+.name: выход
+.do: => { builtin.exit() }
+.fast: true
+
+help: verb
+.name: помощь
+.do: "Это интерактивная игра. Пиши команды текстом, например:
+помощь: покажет эту подсказку;
+осмотреться: (или просто \"осм\", или \"о\" покажет описание локации, в которой ты находишься;
+идти восток: (или просто \"восток\", или \"в\"): перейти в другую локацию на востоке;
+выход: завершить игру.
+... TODO 
+"
+.fast: true
+
+# Осмотреть: отображает описание объекта
+look: verb
+.name: осмотреть
+.syn: осм, о
+.template: @role_what
+.do: what => { 
+    if not what { look_around.do() }
+    else if what.describe { what.describe() }
+    else if what.desc { return what.desc }
+    else { "Это ничем не примечательно." }
+}
+.fast: true
+
+# Осмотреться: отображает описание локации
+look_around: verb
+.name: осмотреться
+.do: => { if not player.location { "Твоё местоположение неизвестно" }; player.location.describe() }
+.fast: true
+
+# Глагол перемещения.
+go: verb
+.name: идти
+.syn: иди, пойти, шагать, шагай, переместиться, переместись
+.template: @role_go_where
+.do: dir => {
+    if not dir { return "Куда ты хочешь пойти?" }
+    if not dir.field { return "Нет такого направления." }
+    curLoc = player.location
+    if not curLoc { return "Твоё местоположение неизвестно." }
+    target = curLoc[dir.field]
+    if not target {
+        if curloc.noexit {
+            return curloc.noexit
+        } else {
+            return "Нет выхода в этом направлении."
+        }
+    }
+    move_player(target)
+}
+
+move_player: target => {
+    if type_of(target) == "string" {
+        return target
+    }
+    if player.sublocation { player.sublocation = none }
+    player.location = target
+    target.describe()
+}
+
+take: verb
+.name: взять
+.syn: возьми, поднять, подними
+.template: @role_what, @role_from_surface
+.do: what, from => {
+    if not what { return "Что ты хочешь взять?" }
+    if not what.inherits(portable) { return "{what.rn("vin")} не унести." }
+
+    holder = none
+    if from {
+        if what not in from.inv {
+            return "Здесь этого нет."
+        }
+    } else {
+        holder = find_holder(what, player.location)
+        if not holder {
+            return "Здесь этого нет."
+        }
+    }
+
+    if player.inv_limit and len(player.inv) >= player.inv_limit {
+        return "У тебя слишком много предметов"
+    }
+
+    source = from? from: holder
+    source.inv.remove(what)    
+    player.inv.append(what)
+    "Ты взял {what.rn("vin")}."
+}
+
+take_from: verb
+.name: достать
+.syn: достань, вынуть, вынь, вытащить, вытащи, извлечь, извлеки
+.template: @role_what, @role_from_container
+.do: what, from => {
+    if not what { return "Что ты хочешь достать?" }
+    if not from { return "Из чего ты хочешь достать?" }
+    take.do(what, from)
+}
+
+put: verb
+.name: положить
+.syn: поставить, класть, положи
+.template: @role_what, @role_onto
+.do: what, onto => {
+    if not what { return "Что ты хочешь положить?" }
+    if what not in player.inv {
+        return "Чтобы что-нибудь положить, надо сначала это взять."
+    }
+    target = onto? onto: player.location
+    if target.inv_limit and len(target.inv) >= target.inv_limit {
+        return  "Здесь нет места."
+    }
+    player.inv.remove(what)
+    target.inv.append(what)
+    "Ты положил {what.name_vin}."
+}
+
+get_in: verb
+.name: залезть
+.syn: залезь, залезай, зайти, зайди, сесть, садись, войти, входи
+.template: @role_board
+.do: where => {
+    player.sublocation = where
+}
+
+get_out: verb
+.name: вылезть
+.syn: вылезь, вылезай, выйти, выйти
+.template: @role_unboard
+.do: what => {
+    if player.sublocation != what {
+        return "Ты не там."
+    }
+    stand_up.do(.)
+}
+
+stand_up: verb
+.name: встать
+.syn: встань, подняться, поднимись
+.do: => {
+    if not player.sublocation {
+        return "Ты и так стоишь."
+    }
+    player.sublocation = none
+    "Ты встал."
+}
+

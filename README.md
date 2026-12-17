@@ -16,13 +16,14 @@ This is in the early stage of development right now. What is done:
 - Interpreter (code evaluation);
 - Basic executor to execute very basic game example, anong with example game (verification postponed until player implementation);
 - Serializer to save/load parsed state to/from binary file for released games and game saves;
-- `grifec` compiler that translates a list of `.grife` files into binary release file `.grifegm` to play with (future) player;
+- `grifec` compiler that translates a list of `.grife` files (or folders) into binary release
+file `.grifegm` to play with (future) player;
 - `congrife` basic console player to play `.grifegm` files.
 
 In progress:
 
 - Tweaking existing features;
-- Developing standard library `stdru.grife`
+- Developing standard library `stdru/*.grife`
 
 # Disclaimer
 
@@ -73,7 +74,7 @@ go install github.com/gremour/grife/cmd/congrife@latest
 With `grifec`, compile one or more source files into `.grifegm` game:
 
 ```
-grifec -o testgame.grifegm ./stdlib/stdru.grife ./examples/testgame.grife
+grifec -o testgame.grifegm ./stdlib/stdru ./examples/testgame.grife
 ```
 
 And run the game with console player `congrife`:

@@ -10,6 +10,67 @@ import (
 	"github.com/gremour/grife/parser"
 )
 
+// TestCollectSources checks that collectSources expands a directory argument
+// into its `.grife` files (sorted, non-recursive), keeps plain file arguments
+// as-is, and ignores non-.grife entries and nested directories.
+func TestCollectSources(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write("b.grife", "")
+	write("a.grife", "")
+	write("notes.txt", "")
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "nested.grife"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := collectSources([]string{dir})
+	if err != nil {
+		t.Fatalf("collectSources: %v", err)
+	}
+	// Only the directory's own .grife files, sorted by filename.
+	want := []string{filepath.Join(dir, "a.grife"), filepath.Join(dir, "b.grife")}
+	if !equalStrings(got, want) {
+		t.Fatalf("collectSources(dir) = %v, want %v", got, want)
+	}
+
+	// A plain file argument is passed through untouched.
+	plain := write("single.grife", "")
+	got, err = collectSources([]string{plain})
+	if err != nil {
+		t.Fatalf("collectSources(file): %v", err)
+	}
+	if !equalStrings(got, []string{plain}) {
+		t.Fatalf("collectSources(file) = %v, want [%v]", got, plain)
+	}
+
+	// A missing path is an error.
+	if _, err := collectSources([]string{filepath.Join(dir, "nope")}); err == nil {
+		t.Fatal("collectSources of a missing path should error")
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // gameAt writes a minimal game (with a `game` object inheriting `*game`) to a
 // .grifegm-style path and returns the parsed state. The inheritor overrides the
 // base metadata, so the manifest must reflect the inheritor, not the stdlib

@@ -31,13 +31,18 @@ func main() {
 		os.Exit(2)
 	}
 
+	files, err := collectSources(flag.Args())
+	if err != nil {
+		fail("%v", err)
+	}
+
 	p := parser.New()
-	for _, path := range flag.Args() {
-		data, err := os.ReadFile(path)
+	for _, f := range files {
+		data, err := os.ReadFile(f)
 		if err != nil {
 			fail("%v", err)
 		}
-		if err := p.AddFile(filepath.Base(path), data); err != nil {
+		if err := p.AddFile(filepath.Base(f), data); err != nil {
 			fail("%v", err)
 		}
 	}
@@ -80,7 +85,39 @@ func main() {
 	if err := writeManifest(*out, st); err != nil {
 		fail("manifest: %v", err)
 	}
-	fmt.Printf("grifec: validated %d source file(s) and wrote %s\n", flag.NArg(), *out)
+	fmt.Printf("grifec: validated %d source file(s) and wrote %s\n", len(files), *out)
+}
+
+// collectSources expands the command-line source arguments into the list of
+// .grife files to compile. A plain file argument is used as-is. A directory
+// argument contributes every `.grife` file directly inside it (non-recursive),
+// in the directory's sorted order, so a growing library can be split across
+// files beneath one directory and passed to grifec by naming the directory.
+func collectSources(args []string) ([]string, error) {
+	var files []string
+	for _, arg := range args {
+		info, err := os.Stat(arg)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			files = append(files, arg)
+			continue
+		}
+		entries, err := os.ReadDir(arg) // entries are sorted by filename
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if strings.HasSuffix(e.Name(), ".grife") {
+				files = append(files, filepath.Join(arg, e.Name()))
+			}
+		}
+	}
+	return files, nil
 }
 
 // manifest is the on-disk JSON shape: the game metadata fields as plain
@@ -195,12 +232,13 @@ func checkSingletons(st *model.State) error {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: grifec -o <output.grifegm> <file.grife> [<file2.grife> ...]
+	fmt.Fprint(os.Stderr, `usage: grifec -o <output.grifegm> <source> [<source> ...]
 
-Compiles .grife sources into a release grife game (a .grifegm file holding a
-GOB-serialized state). It parses the sources, runs
-the executor's game validation (the player contract, etc.), and writes the
-.grifegm to -o. It exits with a non-zero status on any parse, validation or
-serialization error.
+Compiles grife sources into a release grife game (a .grifegm file holding a
+GOB-serialized state). Each <source> is either a .grife file or a directory:
+a directory contributes every .grife file directly inside it (non-recursive).
+It parses the sources, runs the executor's game validation (the player contract,
+etc.), and writes the .grifegm to -o. It exits with a non-zero status on any
+parse, validation or serialization error.
 `)
 }

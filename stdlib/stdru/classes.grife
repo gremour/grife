@@ -1,0 +1,88 @@
+######################################################################
+# Предметы
+######################################################################
+
+named:
+.rn: case => {
+    if not .name_format {
+        return .name
+    }
+    res = []
+    cased_name = "name"
+    if case != "" and case != none and case != "im" {
+        cased_name = "name_{case}"
+    }
+    for part in arr(.name_format) {
+        if part.fixed_case {
+            res.append(part.name)
+        } else {
+            res.append(part[cased_name])
+        }
+    }
+    res.join(" ")
+}
+
+portable: named
+
+# find_holder returns the object whose `.inv` list contains `item`, searching the
+# inventory reachable at `loc`: an item loose in the room itself (returns `loc`),
+# or inside any surface/container sitting in the room, recursively. It is the
+# physical-reachability probe behind `take`/`put` (design §Visibility): without
+# it the engine cannot know where a box "lies". Returns none when absent.
+find_holder: item, loc => {
+    if not loc or not loc.inv { return none }
+    if item in loc.inv { return loc }
+    for holder in loc.inv {
+        if holder.inv {
+            if item in holder.inv { return holder }
+            inner = find_holder(item, holder)
+            if inner { return inner }
+        }
+    }
+    none
+}
+
+# Описание предмета есть в описании комнаты.
+predescribed:
+.predescribed: true
+
+furniture: predescribed, named
+
+distant: predescribed, named
+
+describe_inv: inv => {
+    describable = [] 
+    for item in inv {
+        if not item.predescribed {
+            describable.append(item)
+        }
+    }
+    if len(describable) == 0 {  
+        return "пусто"
+    }
+    if len(describable) == 1 {
+        return describable[0].rn("im")
+    }
+    names = []
+    for item in describable[:len(describable)-1] {
+        names.append(item.rn("im"))
+    }
+    return "{names.join(", ")} и {describable[len(describable)-1].rn("im")}" 
+}
+
+container: named
+.inv: []
+.is_open: false
+.describe: => {
+    desc = .desc? .desc + "\n" : ""
+    "{desc}В {.rn("pr")} {describe_inv(.inv)}"
+}
+.inv_limit: none
+
+surface: named
+.inv: []
+.describe: => {
+    desc = .desc? .desc + "\n" : ""
+    "{desc}На {.rn("pr")} {describe_inv(.inv)}"
+}
+.inv_limit: none
