@@ -22,7 +22,7 @@ west_side: room
 На берегу реки стоит лодка."
 .noexit: "Сейчас не время идти в поле."
 .e: "Ты уверен, что не переберёшься через реку вплавь. Надо плыть на лодке."
-.inv: @wolf, @goat, @cabbage, @boat, @wheat
+.inv: @wolf @goat @cabbage @boat @wheat
 
 east_side: room
 .title: На окраине леса
@@ -33,7 +33,7 @@ east_side: room
 .noexit: "Пораздумав, ты решил не идти в лес. Там могут быть разбойники!"
 .w: "Ты уверен, что не переберёшься через реку вплавь. Надо плыть на лодке."
 
-boat: surface, furniture
+boat: surface furniture
 .name: лодка
 .desc: Старенькая деревянная лодка. Тесная, для одного человека. Может ещё мешок картошки поместится.
 .inv_limit: 1
@@ -60,11 +60,13 @@ swim: verb
 
 wolf: portable
 .name: волк
-.name_format: @gray, @wolf
+.name_format: @gray .
+.anima: true
 .desc: Дикий серый волк. Похоже голодный. Палец в рот не клади!
 
 gray:
 .name: серый
+.anima: true
 .syn: @wild
 
 wild:
@@ -72,6 +74,7 @@ wild:
 
 goat: portable
 .name: коза
+.anima: true
 .desc: Обычная коза. Похоже голодная. Но наученная не есть пшеницу.
 
 cabbage: portable
@@ -80,7 +83,7 @@ cabbage: portable
 
 river: distant
 .name: река
-.name_format: @fast, @water
+.name_format: @fast .
 .syn: @water
 .desc: "Быстрая река несёт воды с севера на юг."
 
@@ -92,7 +95,7 @@ water: distant
 
 field: distant
 .name: поле
-.name_format: @wheatly, @field
+.name_format: @wheatly .
 .desc: "Широко раскинулось пшеничное поле, нет ему конца и края."
 
 wheatly:
@@ -100,12 +103,12 @@ wheatly:
 
 forest: distant
 .name: лес
-.name_format: @dense, @forest
+.name_format: @dense .
 .desc: "Дремучий лес хранит в себе темноту и кто знает какие опасности."
 
 dense:
 .name: дремучий
-.syn: @dark, @impenetrable, @dangerous
+.syn: @dark @impenetrable @dangerous
 
 dark:
 .name: темный
@@ -118,7 +121,7 @@ dangerous:
 
 wheat: predescribed, furniture
 .name: пшеница 
-.name_format: @ripe, @wheat
+.name_format: @ripe .
 .desc: "Спелая пшеница растёт на поле"
 
 ripe:

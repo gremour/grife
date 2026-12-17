@@ -93,6 +93,18 @@ dictate Go style: Go functions, methods, and variables (`rt.deepEquals`,
     (multi-word elements), parenthesised calls, a heterogeneous mix, a single word —
     stays a **plain string**, exactly as before. The author can always force a
     string with quotes, e.g. `.name: "Ready, steady, go"`.
+  - **Reference lists may also omit the commas entirely.** When every whitespace-
+    separated token is a reference — starts with `@`, or is a lone `.` (the self-
+    reference) — the run is one array of references: both `@gray .` and `@gray
+    @wolf` equal `[@gray, .]`/`[@gray, @wolf]`. This works unbracketed
+    (`.name_format: @gray .`) and bracketed (`[@gray .]`), and applies wherever a
+    list of references is written (`.syn`, `.template`, `.name_format`, ...). The
+    `@`/`.` on every token disambiguates the kind, so a plain multi-word value
+    like `.title: Hello world` still stays a string, and a single `@x` stays a
+    single reference (never a one-element array). An **inheritance list** gets the
+    same convenience: `furniture: predescribed named` is `furniture:
+    predescribed, named` (parent names are single identifiers, split on commas
+    and whitespace alike).
 - **`none`** is a special value assignable to any variable of any type. The
   variable's type is preserved when `none` is assigned — `none` is simply
   compatible with every type and does not reset the binding's type. It is

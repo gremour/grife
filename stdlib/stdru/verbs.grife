@@ -11,49 +11,49 @@ verb:
 
 world_dir:
 
-north: verb, world_dir
+north: verb world_dir
 .name: север
 .syn: с
 .do: => { go.do(.) }
 .field: n
 
-south: verb, world_dir
+south: verb world_dir
 .name: юг
 .syn: ю
 .do: => { go.do(.) }
 .field: s
 
-west: verb, world_dir
+west: verb world_dir
 .name: запад
 .syn: з
 .do: => { go.do(.) }
 .field: w
 
-east: verb, world_dir
+east: verb world_dir
 .name: восток
 .syn: в
 .do: => { go.do(.) }
 .field: e
 
-northwest: verb, world_dir
+northwest: verb world_dir
 .name: северозапад
 .syn: сз, северо-запад
 .do: => { go.do(.) }
 .field: nw
 
-northeast: verb, world_dir
+northeast: verb world_dir
 .name: северовосток
 .syn: св, северо-восток
 .do: => { go.do(.) }
 .field: ne
 
-southwest: verb, world_dir
+southwest: verb world_dir
 .name: югозапад
 .syn: юз, юго-запад
 .do: => { go.do(.) }
 .field: sw
 
-southeast: verb, world_dir
+southeast: verb world_dir
 .name: юговосток
 .syn: юв, юго-восток
 .do: => { go.do(.) }
@@ -91,6 +91,12 @@ look: verb
     else { "Это ничем не примечательно." }
 }
 .fast: true
+
+look_at: verb
+.name: смотреть
+.syn: смотри, см, глядеть, гляди, зри, зреть, возри, возреть
+.template: @role_at_what
+.do: what => { look.do(what) }
 
 # Осмотреться: отображает описание локации
 look_around: verb
@@ -131,7 +137,7 @@ move_player: target => {
 take: verb
 .name: взять
 .syn: возьми, поднять, подними
-.template: @role_what, @role_from_surface
+.template: @role_what @role_from_surface
 .do: what, from => {
     if not what { return "Что ты хочешь взять?" }
     if not what.inherits(portable) { return "{what.rn("vin")} не унести." }
@@ -161,7 +167,7 @@ take: verb
 take_from: verb
 .name: достать
 .syn: достань, вынуть, вынь, вытащить, вытащи, извлечь, извлеки
-.template: @role_what, @role_from_container
+.template: @role_what @role_from_container
 .do: what, from => {
     if not what { return "Что ты хочешь достать?" }
     if not from { return "Из чего ты хочешь достать?" }
@@ -171,7 +177,7 @@ take_from: verb
 put: verb
 .name: положить
 .syn: поставить, класть, положи
-.template: @role_what, @role_onto
+.template: @role_what @role_onto
 .do: what, onto => {
     if not what { return "Что ты хочешь положить?" }
     if what not in player.inv {
@@ -192,6 +198,7 @@ get_in: verb
 .template: @role_board
 .do: where => {
     player.sublocation = where
+    "Ты залез в {where.rn("vin")}"
 }
 
 get_out: verb

@@ -15,7 +15,10 @@ import "strings"
 // declineRu renders `word` in `caseCode`. `caseCode` is one of
 // rod/dat/vin/tv/pr; "im" (or "") returns the word unchanged (the nominative is
 // the base form, never re-derived). `gender` is 'm'/'f'/'n', or 0 to guess.
-func declineRu(word, caseCode string, gender byte) string {
+// `anima` marks an animate object: for a masculine noun/adjective the
+// accusative then takes the genitive form (волк→волка, серый→серого) instead of
+// falling back to the nominative, which is reserved for the inanimate case.
+func declineRu(word, caseCode string, gender byte, anima bool) string {
 	if caseCode == "" || caseCode == "im" {
 		return word
 	}
@@ -28,7 +31,7 @@ func declineRu(word, caseCode string, gender byte) string {
 		t := string(rs[len(rs)-2:])
 		switch t {
 		case "ый", "ой":
-			return declineAdj(rs, 'm', false, caseCode)
+			return declineAdj(rs, 'm', false, caseCode, anima)
 		case "ий":
 			// `-ий` is hard when the stem ends in г/к/х (маленький,
 			// строгий), otherwise soft (синий, горячий).
@@ -36,15 +39,15 @@ func declineRu(word, caseCode string, gender byte) string {
 			if len(rs) >= 3 && isVelarAfter(rs[len(rs)-3]) {
 				soft = false
 			}
-			return declineAdj(rs, 'm', soft, caseCode)
+			return declineAdj(rs, 'm', soft, caseCode, anima)
 		case "ая":
-			return declineAdj(rs, 'f', false, caseCode)
+			return declineAdj(rs, 'f', false, caseCode, false)
 		case "яя":
-			return declineAdj(rs, 'f', true, caseCode)
+			return declineAdj(rs, 'f', true, caseCode, false)
 		case "ое":
-			return declineAdj(rs, 'n', false, caseCode)
+			return declineAdj(rs, 'n', false, caseCode, false)
 		case "ее":
-			return declineAdj(rs, 'n', true, caseCode)
+			return declineAdj(rs, 'n', true, caseCode, false)
 		}
 	}
 	if gender == 0 {
@@ -56,7 +59,7 @@ func declineRu(word, caseCode string, gender byte) string {
 	case 'n':
 		return declineNeut(rs, caseCode)
 	default:
-		return declineMasc(rs, caseCode)
+		return declineMasc(rs, caseCode, anima)
 	}
 }
 
@@ -78,7 +81,10 @@ func isHush(r rune) bool {
 
 // declineAdj declines an adjective given by its rune slice (nominative full
 // form) in `gender`/`soft`. Removing the two-letter ending yields the stem.
-func declineAdj(rs []rune, gender byte, soft bool, caseCode string) string {
+// `anima` marks an animate masculine: the accusative then mirrors the genitive
+// (дубóвый→дубово́го), which Russian requires for every word in an animate
+// noun phrase, not just the noun.
+func declineAdj(rs []rune, gender byte, soft bool, caseCode string, anima bool) string {
 	stem := rs[:len(rs)-2]
 	var e string
 	switch gender {
@@ -142,7 +148,16 @@ func declineAdj(rs []rune, gender byte, soft bool, caseCode string) string {
 			}
 		case "vin":
 			// Inanimate masculine: accusative equals nominative.
-			return string(rs)
+			if anima {
+				// Accusative of an animate masculine adjective = genitive.
+				if soft {
+					e = "его"
+				} else {
+					e = "ого"
+				}
+			} else {
+				return string(rs)
+			}
 		case "tv":
 			if soft {
 				e = "им"
@@ -176,8 +191,10 @@ func guessNounGender(rs []rune) byte {
 	}
 }
 
-// declineMasc declines a masculine noun.
-func declineMasc(rs []rune, caseCode string) string {
+// declineMasc declines a masculine noun. `anima` marks an animate noun: its
+// accusative equals the genitive (волк→волка, конь→коня); an inanimate
+// masculine keeps the nominative in the accusative (стол→стол).
+func declineMasc(rs []rune, caseCode string, anima bool) string {
 	last := rs[len(rs)-1]
 	soft := last == 'й' || last == 'ь'
 	stem := rs
@@ -196,6 +213,13 @@ func declineMasc(rs []rune, caseCode string) string {
 		}
 		return string(stem) + "у"
 	case "vin":
+		if anima {
+			// Animate masculine: accusative = genitive.
+			if soft {
+				return string(stem) + "я"
+			}
+			return string(stem) + "а"
+		}
 		// Inanimate masculine: accusative = nominative.
 		return string(rs)
 	case "tv":

@@ -92,6 +92,8 @@ it from source (the commands in the instuction will put binaries into current fi
 ./grifec -h
 ```
 
+Note: recommended extension for game files is `.grifegm`. You have to provide full file name explicitly to `grifec`.
+
 When it's ready for release, I will publish pre-compiled executables for Linux and Windows
 (I do't have access to MacOS to verify on it). 
 
