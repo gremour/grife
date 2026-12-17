@@ -12,6 +12,10 @@
 role_what:
 .case: vin
 
+role_at_what:
+.case: vin
+.names: на
+
 role_go_where:
 .case: vin
 .names: на
@@ -38,7 +42,7 @@ role_from_surface3:
 .of: surface
 
 role_from_surface:
-.roles: role_from_surface1, role_from_surface2, role_from_surface3
+.roles: @role_from_surface1 @role_from_surface2 @role_from_surface3
 
 # Роли для глагола "положить": одно и то же "onto"-место выражается либо
 # предлогом "на" (поверхность), либо "в" (контейнер) — данные сами решают,
@@ -54,7 +58,7 @@ role_in_container:
 .of: container
 
 role_onto:
-.roles: role_on_surface, role_in_container
+.roles: @role_on_surface @role_in_container
 
 role_board_in_surface:
 .case: vin
@@ -67,7 +71,7 @@ role_board_on_surface:
 .of: surface
 
 role_board:
-.roles: @role_board_in_surface, @role_board_on_surface
+.roles: @role_board_in_surface @role_board_on_surface
 
 role_unboard_from1:
 .case: rod
@@ -85,5 +89,5 @@ role_unboard_from3:
 .of: surface
 
 role_unboard:
-.roles: role_unboard_from1, role_unboard_from2, role_unboard_from3
+.roles: @role_unboard_from1 @role_unboard_from2 @role_unboard_from3
 

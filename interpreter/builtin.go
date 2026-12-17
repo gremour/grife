@@ -524,15 +524,17 @@ func (rt *runtime) builtinGetAllObjects() (*model.Value, error) {
 }
 
 // builtinDeclineRu produces one grammatical-case form of a Russian word from
-// its nominative. Signature: decline_ru(word, case[, gender]). `word` is a
-// single token (a `word` object's `.name`, or an item's `.name`); `case` is one
-// of "rod"/"dat"/"vin"/"tv"/"pr" ("im" returns the word unchanged — the
+// its nominative. Signature: decline_ru(word, case[, gender[, anima]])). `word`
+// is a single token (a `word` object's `.name`, or an item's `.name`); `case` is
+// one of "rod"/"dat"/"vin"/"tv"/"pr" ("im" returns the word unchanged — the
 // nominative is the base form). `gender` is optional; when absent (or `none`)
-// it is guessed from the ending. Part of speech (adjective vs noun) is guessed
-// from the ending; see interpreter/decline.go.
+// it is guessed from the ending. `anima` is optional and defaults to false: when
+// true, a masculine word's accusative takes the genitive form (волк→волка,
+// серый→серого) instead of the default inanimate nominative. Part of speech
+// (adjective vs noun) is guessed from the ending; see interpreter/decline.go.
 func (rt *runtime) builtinDeclineRu(pos model.Pos, args []*model.Value) (*model.Value, error) {
-	if len(args) < 2 || len(args) > 3 {
-		return nil, rt.errorf(pos, "decline_ru expects 2 or 3 arguments (word, case, gender)")
+	if len(args) < 2 || len(args) > 4 {
+		return nil, rt.errorf(pos, "decline_ru expects 2 to 4 arguments (word, case, gender, anima)")
 	}
 	word := args[0]
 	if word.Kind != model.KindString {
@@ -543,7 +545,7 @@ func (rt *runtime) builtinDeclineRu(pos model.Pos, args []*model.Value) (*model.
 		return nil, rt.errorf(pos, "decline_ru case must be a string")
 	}
 	var gender byte
-	if len(args) == 3 {
+	if len(args) >= 3 {
 		g := args[2]
 		if g.Kind == model.KindString {
 			switch g.Str {
@@ -559,7 +561,15 @@ func (rt *runtime) builtinDeclineRu(pos model.Pos, args []*model.Value) (*model.
 		}
 		// none or a non-string gender is treated as "guess".
 	}
-	return model.NewString(declineRu(word.Str, cc.Str, gender)), nil
+	var anima bool
+	if len(args) >= 4 {
+		a := args[3]
+		if a.Kind == model.KindBool {
+			anima = a.Bool
+		}
+		// none or a non-bool anima is treated as "not animate".
+	}
+	return model.NewString(declineRu(word.Str, cc.Str, gender, anima)), nil
 }
 
 // deep_equals compares values structurally (recursively), unlike `==` which is

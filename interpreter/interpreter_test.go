@@ -957,6 +957,16 @@ func TestEvalDeclineRu(t *testing.T) {
 		// feminine adjective ("ая")
 		{`decline_ru("деревянная", "rod")`, "деревянной"},
 		{`decline_ru("деревянная", "vin")`, "деревянную"},
+		// animacy: an animate masculine noun takes the genitive in the
+		// accusative; the inanimate form stays the nominative.
+		{`decline_ru("волк", "vin")`, "волк"},
+		{`decline_ru("волк", "vin", "m", true)`, "волка"},
+		{`decline_ru("конь", "vin", "m", true)`, "коня"},
+		// animate masculine adjective: accusative = genitive form
+		{`decline_ru("серый", "vin", "m", true)`, "серого"},
+		{`decline_ru("дубовый", "vin", "m", true)`, "дубового"},
+		// anima = none/false leaves the default inanimate behaviour.
+		{`decline_ru("волк", "vin", "m", false)`, "волк"},
 	}
 	for _, c := range cases {
 		got, _, err := evalState(t, grife, "", c.expr, true)

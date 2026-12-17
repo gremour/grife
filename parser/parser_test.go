@@ -245,6 +245,80 @@ book:
 	assert.Equal(t, "book", holds.Array[0].Ref)
 }
 
+// Reference lists may be written without commas, separated only by whitespace,
+// both unbracketed (`.name_format: @gray .`) and bracketed (`[@gray .]`). A lone
+// `.` in such a list is still the self-reference to the declaring object.
+func TestCommaLessReferenceList(t *testing.T) {
+	s := mustParse(t, `
+room:
+gray:
+.name: серый
+wild:
+beast:
+wolf:
+.name: волк
+.name_format: @gray .
+.syn: @wild @beast
+.bracketed: [@gray .]
+`)
+	wolf := s.Get("wolf")
+
+	for _, field := range []string{"name_format", "bracketed"} {
+		nf := wolf.Fields[field]
+		require.Equal(t, model.KindArray, nf.Kind, field)
+		require.Len(t, nf.Array, 2, field)
+		assert.Equal(t, model.KindRef, nf.Array[0].Kind, field)
+		assert.Equal(t, "gray", nf.Array[0].Ref, field)
+		// `.` resolved to the declaring object (wolf).
+		assert.Equal(t, model.KindRef, nf.Array[1].Kind, field)
+		assert.Equal(t, "wolf", nf.Array[1].Ref, field)
+	}
+
+	syn := wolf.Fields["syn"]
+	require.Equal(t, model.KindArray, syn.Kind)
+	require.Len(t, syn.Array, 2)
+	assert.Equal(t, "wild", syn.Array[0].Ref)
+	assert.Equal(t, "beast", syn.Array[1].Ref)
+}
+
+// Comma-less reference splitting only applies to reference tokens: a value whose
+// whitespace-separated words are not all references stays a plain string, and a
+// single reference stays a single reference, never a one-element array.
+func TestCommaLessReferenceListRestraint(t *testing.T) {
+	s := mustParse(t, `
+room:
+.title: Hello world
+wolf:
+.name: волк
+.single: @wild
+wild:
+`)
+	// "Hello world": no reference tokens, stays a string.
+	require.Equal(t, model.KindString, s.Get("room").Fields["title"].Kind)
+	// A lone reference stays a bare reference, not an array.
+	single := s.Get("wolf").Fields["single"]
+	require.Equal(t, model.KindRef, single.Kind)
+	assert.Equal(t, "wild", single.Ref)
+}
+
+// An inheritance list may omit commas: `furniture: predescribed named` is the
+// same as `furniture: predescribed, named`. Singleton bases (`*player`) and
+// `@`-prefixed names still work.
+func TestCommaLessParents(t *testing.T) {
+	s := mustParse(t, `
+named:
+predescribed:
+*player:
+furniture: predescribed named
+player: *player
+alias: @named
+`)
+	furniture := s.Get("furniture")
+	require.Equal(t, []string{"predescribed", "named"}, furniture.Parents)
+	assert.Equal(t, []string{"*player"}, s.Get("player").Parents)
+	assert.Equal(t, []string{"named"}, s.Get("alias").Parents)
+}
+
 func TestArrayHomogeneityError(t *testing.T) {
 	p := New()
 	err := p.AddFile("a.grife", []byte("kitchen:\n.tags: [\"a\", 5]\n"))

@@ -791,6 +791,54 @@ role_named:
 	}
 }
 
+// TestSynRefOwnerWinsForNoun builds on TestCommaLessParents/... to check end to
+// end that comma-less reference lists parse and resolve in the executor: the
+// head noun self-reference `.` keeps wolf addressable by «волк», while `gray`
+// (a helper word) is not.
+func TestCommaLessNameFormatEndToEnd(t *testing.T) {
+	src := `
+room:
+house: room
+.inv: [@wolf]
+
+*player:
+player: *player
+.location: @room
+
+verb:
+look: verb
+.name: осмотреть
+.template: @role_what
+.do: what => { "{what}" }
+
+role_what:
+
+wild:
+.name: дикий
+beast:
+.name: зверь
+gray:
+.name: серый
+.syn: @wild @beast
+
+wolf:
+.name: волк
+.name_format: @gray .
+`
+	st := buildState(t, src)
+
+	if res := Step(st, "осмотреть волк"); res.Err != nil || res.Text != "Wolf." {
+		t.Errorf("осмотреть волк = %q (err=%v), want Wolf.", res.Text, res.Err)
+	}
+	if res := Step(st, "осмотреть серый"); res.Err == nil || !strings.Contains(res.Err.Error(), "серый") {
+		t.Errorf("осмотреть серый = %q (err=%v), want an unmatched-word error", res.Text, res.Err)
+	}
+	// `gray` is the owner of `.syn: @wild @beast`, so a syn word resolves to it.
+	if res := Step(st, "осмотреть дикий"); res.Err != nil || res.Text != "Gray." {
+		t.Errorf("осмотреть дикий = %q (err=%v), want Gray.", res.Text, res.Err)
+	}
+}
+
 // TestStartRunsOnlyOnStart checks that executor.Start does not hard-code the
 // intro/look startup verbs: their text appears only if the author's on_start
 // hook invokes them. Start's sole job is to run the on_start hook.

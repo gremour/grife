@@ -46,9 +46,9 @@ find_holder: item, loc => {
 predescribed:
 .predescribed: true
 
-furniture: predescribed, named
+furniture: predescribed named
 
-distant: predescribed, named
+distant: predescribed named
 
 describe_inv: inv => {
     describable = [] 

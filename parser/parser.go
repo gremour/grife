@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/gremour/grife/model"
 )
@@ -366,7 +367,13 @@ func (p *Parser) parseObject(pos Pos, line string) error {
 
 	var parents []string
 	if parentPart != "" {
-		for _, raw := range strings.Split(parentPart, ",") {
+		// Parents are single identifiers, so the list may be separated by commas
+		// and/or whitespace: `a, b` and `a b` are equivalent. This also lets an
+		// inheritance list be written without commas (`furniture: predescribed
+		// named`).
+		for _, raw := range strings.FieldsFunc(parentPart, func(r rune) bool {
+			return r == ',' || unicode.IsSpace(r)
+		}) {
 			name := strings.TrimSpace(raw)
 			// A leading '@' in a parent list is accepted and ignored.
 			name = strings.TrimPrefix(name, "@")
@@ -852,7 +859,16 @@ func parseArray(raw string, base Pos) (*model.Value, error) {
 	if strings.TrimSpace(inner) == "" {
 		return model.NewArray(nil, model.KindNone), nil
 	}
-	for _, sp := range splitTopLevel(inner) {
+	spans := splitTopLevel(inner)
+	// A bracketed reference list may also be written without commas: `[@gray .]`
+	// is `[@gray, .]`. If the body holds a single whitespace-separated run of
+	// reference tokens, split it into elements.
+	if len(spans) < 2 {
+		if ws, ok := expandRefWords(inner); ok {
+			spans = ws
+		}
+	}
+	for _, sp := range spans {
 		if strings.TrimSpace(inner[sp.start:sp.end]) == "" {
 			pos := base
 			pos.Col += sp.start + 1
@@ -892,6 +908,14 @@ func parseArray(raw string, base Pos) (*model.Value, error) {
 // whole value falls back to being a plain string.
 func parseBareArray(raw string, base Pos) (*model.Value, error) {
 	spans := splitTopLevel(raw)
+	// A reference list may be written without commas at all, separated only by
+	// whitespace (`@gray .` or `@gray @wolf`). Try that when there is no
+	// top-level comma to split on.
+	if len(spans) < 2 {
+		if ws, ok := expandRefWords(raw); ok {
+			spans = ws
+		}
+	}
 	if len(spans) < 2 {
 		return nil, nil // no top-level comma: a single value, not a list
 	}
@@ -1006,6 +1030,45 @@ func splitTopLevel(s string) []elemSpan {
 	}
 	spans = append(spans, elemSpan{start, len(s)})
 	return spans
+}
+
+// expandRefWords detects a reference list written without commas — a run of two
+// or more whitespace-separated reference tokens (`@target` or a lone `.`, the
+// self-reference), as in `.name_format: @gray .` or `.syn: @wild @wolf`. It
+// returns the element spans for such a list, or ok=false if raw is not exactly
+// that shape (a plain word, a single token, a quoted string, etc.). When it
+// matches, every token necessarily contains no whitespace, so the spans are the
+// words themselves.
+//
+// This lets an author omit the commas between references (a list is then
+// unambiguously marked by the `@`/`.` of every token), the same convenience
+// provided for inheritance lists. Comma-separated reference lists continue to
+// work through splitTopLevel; this only kicks in when there is no top-level
+// comma.
+func expandRefWords(raw string) ([]elemSpan, bool) {
+	var spans []elemSpan
+	i, n := 0, len(raw)
+	for i < n {
+		for i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\r' && raw[i] != '\n' {
+			i++
+		}
+		word := raw[start:i]
+		if !(word == "." || strings.HasPrefix(word, "@")) {
+			return nil, false
+		}
+		spans = append(spans, elemSpan{start: start, end: i})
+	}
+	if len(spans) < 2 {
+		return nil, false
+	}
+	return spans, true
 }
 
 // parseQuoted parses a double-quoted string. Escapes follow the architecture:

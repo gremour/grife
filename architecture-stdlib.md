@@ -335,6 +335,11 @@ A `word` object carries:
   smallest unit the command parser can match, so "чистого золота" cannot be one
   word — it is two words `чистого`, `золота`.)
 - `.gender` — `"m"`/`"f"`/`"n"`, used to decline the word (§7.6).
+- `.anima` — boolean, marks an **animate** entity; defaults to falsy. Consulted
+  only for the accusative of a masculine word: animate men decline it as the
+  genitive (волк→волка, серый→серого), inanimate ones keep the nominative
+  (§7.6). Set on both the item and any of its descriptor words so the whole
+  phrase declines ("серого волка", not "серый волк").
 - `.fixed_case` — defaults to falsy (the word **declines**). When `true`, the word
   is **non-declinable** and is rendered verbatim in every case; `on_compile`
   leaves it alone.
@@ -426,9 +431,9 @@ The grife script chooses which case to render depending on the sentence.
   `decline_ru`. It stays in Go because full Russian morphology is far too complex
   to reimplement in the mini language, and a hand-tuned Go function is the only
   sane way to get it right.
-- **Its signature is `decline_ru(word: string, case: code, gender: gender) ->
-  string`.** `word` is a **single token** (a `word` object's `.name`, or an item's
-  `.name`). `case` is one of the software case codes
+- **Its signature is `decline_ru(word: string, case: code, gender: gender,
+  anima: bool) -> string`.** `word` is a **single token** (a `word` object's
+  `.name`, or an item's `.name`). `case` is one of the software case codes
   `rod`/`dat`/`vin`/`tv`/`pr`; the nominative is `word` itself (there is no
   `.name_im`, §7.2), so declination never re-derives the nominative. `gender` is
   `"m"`/`"f"`/`"n"` (or `none` to guess) — the gender of the word, needed for
@@ -436,7 +441,11 @@ The grife script chooses which case to render depending on the sentence.
   object's `.gender` field, or is guessed from the ending when absent/`none`.
   `.gender` may be omitted: the part of speech (adjective vs noun) and, for a
   noun lacking an explicit gender, the gender are guessed from the ending (see
-  below). The result is the inflected form, a single string.
+  below). `anima` is a boolean marking an **animate** entity (default false),
+  needed only for the accusative of a masculine word: an animate masculine
+  noun/adjective takes the **genitive** form in the accusative (волк→волка,
+  серый→серого), while an inanimate one keeps the nominative (стол→стол). The
+  result is the inflected form, a single string.
 - **The part of speech and gender are guessed from the ending** when not given
   explicitly. A word ending in an adjective suffix (`-ый/-ий/-ой`, `-ая/-яя`,
   `-ое/-ее`) declines as an adjective; anything else declines as a noun. A noun's
@@ -453,7 +462,7 @@ The grife script chooses which case to render depending on the sentence.
   grifec runs the `*game.on_compile` hook, which walks every declinable word
   (items and `word` objects whose `fixed_case` is falsy) and populates the missing
   `name_rod … name_pr` case fields — only where the author did not define them
-  explicitly — using `decline_ru(word, case, word.gender)`. `fixed_case: true`
+  explicitly — using `decline_ru(word, case, word.gender, word.anima)`. `fixed_case: true`
   words are skipped. Because this runs before the state is serialized, the filled
   forms are baked into the released game. Because it fills *only* what is missing,
   the author can hand-write any single form to override `decline_ru` on exceptions.
