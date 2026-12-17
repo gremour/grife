@@ -140,7 +140,7 @@ take: verb
 .template: @role_what @role_from_surface
 .do: what, from => {
     if not what { return "Что ты хочешь взять?" }
-    if not what.inherits(portable) { return "{what.rn("vin")} не унести." }
+    if not what.inherits(portable) { return "{what.rn(VIN)} не унести." }
 
     holder = none
     if from {
@@ -161,7 +161,7 @@ take: verb
     source = from? from: holder
     source.inv.remove(what)    
     player.inv.append(what)
-    "Ты взял {what.rn("vin")}."
+    "Ты взял {what.rn(VIN)}."
 }
 
 take_from: verb
@@ -198,7 +198,7 @@ get_in: verb
 .template: @role_board
 .do: where => {
     player.sublocation = where
-    "Ты залез в {where.rn("vin")}"
+    "Ты залез в {where.rn(VIN)}"
 }
 
 get_out: verb

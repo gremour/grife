@@ -9,7 +9,7 @@ named:
     }
     res = []
     cased_name = "name"
-    if case != "" and case != none and case != "im" {
+    if case != "" and case != none and case != IM {
         cased_name = "name_{case}"
     }
     for part in arr(.name_format) {
@@ -61,13 +61,13 @@ describe_inv: inv => {
         return "пусто"
     }
     if len(describable) == 1 {
-        return describable[0].rn("im")
+        return describable[0].rn(IM)
     }
     names = []
     for item in describable[:len(describable)-1] {
-        names.append(item.rn("im"))
+        names.append(item.rn(IM))
     }
-    return "{names.join(", ")} и {describable[len(describable)-1].rn("im")}" 
+    return "{names.join(", ")} и {describable[len(describable)-1].rn(IM)}" 
 }
 
 container: named
@@ -75,7 +75,7 @@ container: named
 .is_open: false
 .describe: => {
     desc = .desc? .desc + "\n" : ""
-    "{desc}В {.rn("pr")} {describe_inv(.inv)}"
+    "{desc}В {.rn(PR)} {describe_inv(.inv)}"
 }
 .inv_limit: none
 
@@ -83,6 +83,6 @@ surface: named
 .inv: []
 .describe: => {
     desc = .desc? .desc + "\n" : ""
-    "{desc}На {.rn("pr")} {describe_inv(.inv)}"
+    "{desc}На {.rn(PR)} {describe_inv(.inv)}"
 }
 .inv_limit: none

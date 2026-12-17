@@ -210,3 +210,42 @@ func TestRoundTripDynamicObjects(t *testing.T) {
 		t.Fatalf("fresh clone ID = %q, want ammo2 (decoded ammo1 still present)", val.Ref)
 	}
 }
+
+// TestRoundTripConstants ensures named constants survive a serialize round-trip
+// and remain resolvable by name afterwards.
+func TestRoundTripConstants(t *testing.T) {
+	src := "VIN = vin\nLEVEL = 3\nroom:\n.name: комната\n"
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	if st.Constants()["VIN"] == nil {
+		t.Fatal("state missing constant VIN")
+	}
+
+	data, err := Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	back, err := Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	c := back.Constants()["VIN"]
+	if c == nil || c.Kind != model.KindString || c.Str != "vin" {
+		t.Fatalf("decoded VIN = %+v, want string \"vin\"", c)
+	}
+	// The constant still resolves in code on the decoded state.
+	prog, err := parser.ParseProgram(`VIN`, model.Pos{File: "t", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	val, _, _, err := interpreter.Evaluate(back, nil, prog, true)
+	if err != nil || val.Kind != model.KindString || val.Str != "vin" {
+		t.Fatalf("Evaluate constant on decoded state = %v, err=%v", val, err)
+	}
+}

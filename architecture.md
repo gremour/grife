@@ -49,7 +49,8 @@ built-in function names** — follow **`snake_case`** by convention (as in Pytho
 lowercase letters and underscores between words, e.g. `role_what`, `name_rod`,
 `look_around`, `move_player`, and built-ins like `type_of`,
 `is_array`, `is_function`, `arr`, `deep_equals`, `find_by_ancestor`,
-`decline_ru`.
+`decline_ru`. Named constants are the one exception: they use **`UPPER_CASE`**
+so they read as compile-time values (§8.4).
 
 There is no fixed convention for purely local variable names inside a
 snippet/function body, but **spelled-out identifiers that appear in the data
@@ -591,6 +592,47 @@ it is absent and mutates it if it already exists.
   readability of all standard calls for the sake of a rare name-collision edge case.
 - A collision (e.g. object `pow` vs a new built-in `pow`) is resolved surgically
   with the explicit qualification `builtin.pow(...)` only where needed.
+
+---
+
+## 8.4 Named constants
+
+- A **named constant** is a compile-time value declared once at the top level of
+  a file and used by name, so code never repeats a literal by hand. The declared
+  form is `NAME = value` as its own line (between object/hook declarations):
+  ```grife
+  VIN = vin
+  ...
+  obj.rn(VIN)
+  ```
+- **Storage.** Constants live in their **own namespace** on the state,
+  `State.ConstantMap map[string]*Value`, parallel to `ObjectMap` and
+  `FunctionMap`. They are stored as ready `*model.Value` literals (not code, not
+  lazy), are serialized through gob, and are printed in the state dump as
+  `const NAME = <value>`.
+- **Allowed values are simple literals only**: `none`, `int`, `float`, `bool`
+  and `string`. A value that is not simply a literal — a reference (`@obj`, so an
+  object is never "baked in"), an array, a dictionary, a lazy `{ ... }` template
+  or a `=>` function — is rejected at parse time with a clear message. The
+  right-hand side is parsed by the same value inference as a field value, so an
+  unquoted `rod` is the string `"rod"`.
+- **Resolution in the code layer.** A bare name looks up a constant after a
+  local variable, a global object and a top-level function, and before a
+  builtin. So `obj.rn(VIN)` passes the constant's string value to `rn`.
+  Priority: local > object > function > constant > builtin (constants and
+  objects/functions may share a name; the priority decides which wins).
+- **Immutability.** A constant cannot be re-declared in the data layer
+  (duplicate `NAME = value` is a parse error). It is never a mutable field and
+  not a callable. As with any global name, a code-local variable may shadow it.
+- **Rationale.** The motivating use is the Russian case codes: instead of
+  sprinkling `"vin"` string literals through verbs/names, stdru defines
+  `VIN = vin` etc. once and references the constant, so a typo breaks at
+  the single declaration rather than silently at a call site.
+- **Naming.** Any valid identifier parses, but by convention constants are
+  spelled in **`UPPER_CASE`** so they are visually distinct from `snake_case`
+  object/field ids and from local variables. A multiword constant joins words
+  with `_` (e.g. `MAX_ITEMS`); the Russian case codes are the short room
+  `IM`, `ROD`, `DAT`, `VIN`, `TV`, `PR`.
 
 ---
 

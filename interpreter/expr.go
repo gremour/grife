@@ -103,7 +103,7 @@ func (rt *runtime) evalObjectLit(pos model.Pos) (*model.Value, error) {
 }
 
 // evalIdent resolves a bare name: a code-local variable first, then a global
-// object or top-level function, then a built-in name.
+// object, a top-level function, a named constant, then a built-in name.
 func (rt *runtime) evalIdent(n *model.Ident, env *env) (*model.Value, error) {
 	if v, ok := env.lookup(n.Name); ok {
 		return v, nil
@@ -113,6 +113,9 @@ func (rt *runtime) evalIdent(n *model.Ident, env *env) (*model.Value, error) {
 	}
 	if fn, ok := rt.st.Functions()[n.Name]; ok {
 		return fn, nil
+	}
+	if c, ok := rt.st.Constants()[n.Name]; ok {
+		return c, nil
 	}
 	if IsBuiltin(n.Name) {
 		// Leave built-ins to evalCall; a bare built-in name has no value.
