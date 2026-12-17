@@ -983,6 +983,30 @@ func TestEvalDeclineRu(t *testing.T) {
 	}
 }
 
+// TestEvalConstant verifies a top-level named constant resolves by name in a
+// snippet, including as an argument to a call (the case-code use case).
+func TestEvalConstant(t *testing.T) {
+	grife := "VIN = vin\nroom:\n.name: ключ\n"
+	// A bare constant reference yields its value.
+	got, _, err := evalState(t, grife, "", "VIN", true)
+	if err != nil {
+		t.Fatalf("constant reference: %v", err)
+	}
+	if got != "vin" {
+		t.Fatalf("VIN = %q, want \"vin\"", got)
+	}
+	// Constants flow through calls and into decline_ru.
+	got, _, err = evalState(t, grife, "", `decline_ru("стол", VIN)`, false)
+	if err != nil || got != "стол" {
+		t.Fatalf("decline_ru with constant = %q, err=%v", got, err)
+	}
+	// An uppercase/lowercase constant and a local shadow both resolve.
+	got, _, err = evalState(t, grife, "", `VIN = "x"; VIN + VIN`, false)
+	if err != nil || got != "xx" {
+		t.Fatalf("local shadow = %q, err=%v", got, err)
+	}
+}
+
 func TestEvalReturnInLoop(t *testing.T) {
 	// A `return` inside a `for` aborts the loop and the function.
 	got, _, err := evalString(t, `for x in [1,2,3] {

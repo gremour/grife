@@ -65,6 +65,10 @@ func (rt *runtime) evalCall(n *model.Call, env *env) (*model.Value, error) {
 		if fn, ok := rt.st.Functions()[id.Name]; ok {
 			return rt.callValue(n.Pos, rt.base, fn, args)
 		}
+		if _, ok := rt.st.Constants()[id.Name]; ok {
+			// A named constant is a simple value, never callable.
+			return nil, rt.errorf(n.Pos, "constant %q is not a function", id.Name)
+		}
 		if IsBuiltin(id.Name) {
 			return rt.callBuiltin(n.Pos, id.Name, args)
 		}

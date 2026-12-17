@@ -19,11 +19,11 @@
     all = get_all_objects()
     for obj in all {
         if not obj.name or obj.inherits(verb) or obj.fixed_case { continue }
-        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod", obj.gender) }
-        if not obj.name_dat { obj.name_dat = decline_ru(obj.name, "dat", obj.gender) }
-        if not obj.name_vin { obj.name_vin = decline_ru(obj.name, "vin", obj.gender, obj.anima) }
-        if not obj.name_tv  { obj.name_tv  = decline_ru(obj.name, "tv", obj.gender) }
-        if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, "pr", obj.gender) }
+        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, ROD, obj.gender) }
+        if not obj.name_dat { obj.name_dat = decline_ru(obj.name, DAT, obj.gender) }
+        if not obj.name_vin { obj.name_vin = decline_ru(obj.name, VIN, obj.gender, obj.anima) }
+        if not obj.name_tv  { obj.name_tv  = decline_ru(obj.name, TV, obj.gender) }
+        if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, PR, obj.gender) }
     }
 }
 

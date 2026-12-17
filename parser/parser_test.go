@@ -470,6 +470,77 @@ func TestDuplicateObject(t *testing.T) {
 	assert.Contains(t, err.Error(), "duplicate")
 }
 
+// TestConstants verifies top-level `NAME = value` constants of every simple
+// type are stored in their own namespace and rendered in the state dump.
+func TestConstants(t *testing.T) {
+	s := mustParse(t, `
+IM = im
+LEVEL = 3
+RATIO = 3.5
+FLAG = true
+NOTHING = none
+`)
+	consts := s.Constants()
+	require.Len(t, consts, 5)
+	assert.Equal(t, model.KindString, consts["IM"].Kind)
+	assert.Equal(t, "im", consts["IM"].Str)
+	assert.Equal(t, model.KindInt, consts["LEVEL"].Kind)
+	assert.Equal(t, int64(3), consts["LEVEL"].Int)
+	assert.Equal(t, model.KindFloat, consts["RATIO"].Kind)
+	assert.Equal(t, 3.5, consts["RATIO"].Float)
+	assert.Equal(t, model.KindBool, consts["FLAG"].Kind)
+	assert.True(t, consts["FLAG"].Bool)
+	assert.Equal(t, model.KindNone, consts["NOTHING"].Kind)
+
+	dump := s.String()
+	assert.Contains(t, dump, "const IM = \"im\"")
+	assert.Contains(t, dump, "const LEVEL = 3")
+}
+
+// TestConstantLinkWithObjectDeclarations checks a constant avoids being confused
+// with an object declaration: the constant and a following object coexist.
+func TestConstantLinkWithObjectDeclarations(t *testing.T) {
+	s := mustParse(t, "VIN = vin\nroom:\n.name: комната\n")
+	assert.Equal(t, "vin", s.Constants()["VIN"].Str)
+	assert.NotNil(t, s.Get("room"))
+}
+
+// TestConstantRejectsNonSimpleValues ensures a constant may only hold a simple
+// literal: references, arrays, dictionaries and functions are rejected.
+func TestConstantRejectsNonSimpleValues(t *testing.T) {
+	cases := []struct{ decl, want string }{
+		{"X = @foo", "simple literal"},
+		{"X = [1, 2]", "simple literal"},
+		{"X = a, b", "simple literal"},
+		{"X = { .a = 1 }", "simple literal"},
+		{"X = a, b => a", "simple literal"},
+	}
+	for _, tc := range cases {
+		p := New()
+		// A constant with a non-simple value fails during AddFile (constants are
+		// parsed as declarations), before finalization.
+		afErr := p.AddFile("test.grife", []byte(tc.decl+"\n"))
+		finalErr := error(nil)
+		if afErr == nil {
+			_, finalErr = p.Finalize()
+		}
+		err := afErr
+		if err == nil {
+			err = finalErr
+		}
+		assert.Error(t, err, tc.decl)
+		assert.Contains(t, err.Error(), tc.want, tc.decl)
+	}
+}
+
+// TestDuplicateConstant ensures re-declaring a constant is a parse error.
+func TestDuplicateConstant(t *testing.T) {
+	p := New()
+	err := p.AddFile("test.grife", []byte("X = 1\nX = 2\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "duplicate constant")
+}
+
 // TestFunctionPositionColumns ensures an explicit `=>` function value records
 // the exact line and column of its `=>` on the declaration line.
 func TestFunctionPositionColumns(t *testing.T) {

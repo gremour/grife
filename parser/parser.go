@@ -39,6 +39,9 @@ type Parser struct {
 	// pos maps an object ID to the source position where it was declared, and
 	// doubling as the duplicate-declaration registry (a present key = declared).
 	pos map[string]Pos
+	// consts maps a named constant to the position where it was declared; it
+	// doubles as the duplicate-constant registry (a present key = declared).
+	consts map[string]Pos
 	// sources keeps the original lines of every added file (keyed by the file
 	// name passed to AddFile), so diagnostics rendered after parsing — in
 	// Finalize — can still show the offending source line.
@@ -51,6 +54,7 @@ func New() *Parser {
 		state:   model.NewState(),
 		fns:     make(map[string]*model.Value),
 		pos:     make(map[string]Pos),
+		consts:  make(map[string]Pos),
 		sources: make(map[string][]string),
 	}
 }
@@ -291,7 +295,73 @@ func (p *Parser) parseLine(file, line string, ln int) error {
 	if left, _, found := cutOnColon(trimmed); found && strings.Contains(left, ".") {
 		return p.parseQualifiedField(pos, trimmed)
 	}
+	// `NAME = value` is a named constant declaration (in the declarative data
+	// layer); the left side must be a plain identifier.
+	if name, _, isConst := splitConstant(trimmed); isConst {
+		return p.parseConstant(pos, name, trimmed)
+	}
 	return p.parseObject(pos, trimmed)
+}
+
+// splitConstant splits a top-level constant declaration `NAME = value` at the
+// first top-level `=` (outside quotes/braces) that is not part of `=>` or `==`,
+// returning the trimmed constant name and the right-hand value text. It reports
+// ok=false when the line is not a constant declaration: it has no plain equal
+// sign, or its left side is not a bare identifier (so it is left to the object
+// declaration parser).
+func splitConstant(line string) (name, value string, ok bool) {
+	// A constant's left side is a single identifier with no dot, '*' or ':'
+	// prefix — anything else falls through to the object/de-qualified parsers.
+	if line == "" {
+		return "", "", false
+	}
+	end := 0
+	for end < len(line) {
+		c := line[end]
+		if c == ' ' || c == '\t' {
+			break
+		}
+		if c == ':' || c == '.' || c == '*' || c == '=' {
+			return "", "", false
+		}
+		end++
+	}
+	lhs := strings.TrimSpace(line[:end])
+	if !isIdentifier(lhs) {
+		return "", "", false
+	}
+
+	depth := 0
+	inQuote := false
+	i := end
+	for ; i < len(line)-1; i++ {
+		switch line[i] {
+		case '\\':
+			if inQuote && i+1 < len(line) {
+				i++
+			}
+		case '"':
+			inQuote = !inQuote
+		case '{':
+			if !inQuote {
+				depth++
+			}
+		case '}':
+			if !inQuote {
+				depth--
+			}
+		case '=':
+			if !inQuote && depth == 0 && line[i+1] != '>' && line[i+1] != '=' {
+				// Trim trailing spaces off the name.
+				name := strings.TrimSpace(line[:i])
+				if !isIdentifier(name) {
+					return "", "", false
+				}
+				return name, line[i+1:], true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // stripComment removes a trailing '#'-comment from line, leaving any '#'
@@ -398,6 +468,51 @@ func (p *Parser) parseObject(pos Pos, line string) error {
 	p.state.Add(p.current)
 	p.pos[id] = pos
 	return nil
+}
+
+// parseConstant handles a top-level constant declaration `NAME = value`.
+// Constants may hold any simple literal (none/int/float/bool/string) — a value
+// that is not an object (ref/array/dict), a lazy template or a `=>` function is
+// rejected. They live in their own namespace (`State.ConstantMap`) and are
+// resolved by name in the code layer.
+func (p *Parser) parseConstant(pos Pos, name, line string) error {
+	if _, dup := p.consts[name]; dup {
+		return parseErrorf(pos, "duplicate constant %q (already declared in %s)", name, p.consts[name].File)
+	}
+	// The value starts after `name`, the whitespace, the '=' and the following
+	// whitespace; compute its column for nested diagnostics.
+	eq := findEqual([]byte(line), len(name))
+	if eq < 0 {
+		return parseErrorf(pos, "malformed constant declaration %q", name)
+	}
+	valuePos := pos
+	valuePos.Col += eq + 1
+	v, err := parseValue(strings.TrimSpace(line[eq+1:]), valuePos)
+	if err != nil {
+		return err
+	}
+	switch v.Kind {
+	case model.KindInt, model.KindFloat, model.KindBool, model.KindString, model.KindNone:
+		// Simple literal: acceptable constant.
+	default:
+		return parseErrorf(pos, "constant %q must be a simple literal (number, string, bool or none), got %s", name, v.Kind)
+	}
+	p.consts[name] = pos
+	p.state.AddConstant(name, v)
+	return nil
+}
+
+// findEqual returns the index of the `=` in a constant declaration, scanning
+// from start (one past the constant name). `=` is taken literally here because
+// splitConstant already validated the line: there are no `=>`, `==`, quotes or
+// braces to skip.
+func findEqual(line []byte, start int) int {
+	for i := start; i < len(line); i++ {
+		if line[i] == '=' {
+			return i
+		}
+	}
+	return -1
 }
 
 // parseField handles a `.field: value` declaration on the current object.

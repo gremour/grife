@@ -2,6 +2,27 @@
 
 Project structure reference. Created for navigation by agents and developers.
 
+## Reading order for a fresh session
+
+A new session (or any agent) must read this file plus the full decision
+records before reasoning about the codebase. `AGENTS.md` is only an index — it
+does **not** carry the semantics. Read, in this order:
+
+1. `AGENTS.md` — this file (project, conventions, safety rules).
+2. `architecture.md` — the primary source of truth on the language/engine
+   semantics: data model, reference-inheritance + `clone`, snippets, scopes,
+   functions, built-in namespace, cross-layer visibility, parser/AST approach,
+   error model, and debugging.
+3. `architecture-stdlib.md` — the standard-library semantics on top of the
+   engine: base objects (`*game`, `verb`, `room`), the verb/command model
+   (roles), grammatical morphology (`name`/`name_*`, `word`, `rn`,
+   `decline_ru`, `.anima`), and the named constants `IM`, `ROD`, `DAT`, `VIN`,
+   `TV`, `PR`.
+4. `layout.md` — package layout; read if you need to locate code.
+
+Always check `git status --short` to see uncommitted work before changing
+anything, and back it up per the safety rule in `## Conventions`.
+
 ## Language notice
 
 **All documentation in this repository must be written in English** — including

@@ -25,14 +25,18 @@ func NewObject(id string, parents []string) *Object {
 }
 
 // State is the parsed game state: a set of uniquely-id'd objects, plus the
-// explicitly-declared `=>` functions. Functions live in their own namespace and
-// may share a name with an object (a user function may shadow a builtin).
+// explicitly-declared `=>` functions and the named constants. Functions and
+// constants live in their own namespaces and may share a name with an object
+// (a user function may shadow a builtin; a constant share a name with an
+// object/function — resolution priority decides which wins).
 type State struct {
-	// ObjectMap and FunctionMap are exported so gob (the serializer) can encode
-	// the state directly, without a mirror DTO. Prefer the read accessors
-	// Objects() / Get() and Functions() over touching the maps directly.
+	// ObjectMap, FunctionMap and ConstantMap are exported so gob (the
+	// serializer) can encode the state directly, without a mirror DTO. Prefer
+	// the read accessors (Objects() / Get(), Functions(), Constants()) over
+	// touching the maps directly.
 	ObjectMap   map[string]*Object `gob:"objectMap"`
 	FunctionMap map[string]*Value  `gob:"functionMap"`
+	ConstantMap map[string]*Value  `gob:"constantMap"`
 
 	// Sources is the optional source-level debug info: the original lines of
 	// every parsed file, keyed by the file name handed to the parser's AddFile.
@@ -46,8 +50,18 @@ type State struct {
 
 // NewState returns an empty state.
 func NewState() *State {
-	return &State{ObjectMap: make(map[string]*Object), FunctionMap: make(map[string]*Value)}
+	return &State{
+		ObjectMap:   make(map[string]*Object),
+		FunctionMap: make(map[string]*Value),
+		ConstantMap: make(map[string]*Value),
+	}
 }
+
+// AddConstant registers a named compile-time constant under the given name.
+func (s *State) AddConstant(name string, v *Value) { s.ConstantMap[name] = v }
+
+// Constants returns the state's declared constants.
+func (s *State) Constants() map[string]*Value { return s.ConstantMap }
 
 // AddFunction registers a top-level `=>` function under the given name.
 func (s *State) AddFunction(name string, v *Value) { s.FunctionMap[name] = v }
@@ -168,6 +182,20 @@ func (s *State) String() string {
 		sb.WriteString(fn.Fn.Params)
 		sb.WriteString(" => ")
 		sb.WriteString(cleanMultiline(fn.Fn.Body))
+		sb.WriteString("\n")
+	}
+
+	// Named constants, in name order, rendered after the functions.
+	constNames := make([]string, 0, len(s.ConstantMap))
+	for name := range s.ConstantMap {
+		constNames = append(constNames, name)
+	}
+	sort.Strings(constNames)
+	for _, name := range constNames {
+		sb.WriteString("\nconst ")
+		sb.WriteString(name)
+		sb.WriteString(" = ")
+		writeInline(&sb, s.ConstantMap[name])
 		sb.WriteString("\n")
 	}
 	return sb.String()
