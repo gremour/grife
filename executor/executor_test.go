@@ -260,7 +260,61 @@ func TestVerbsTakePut(t *testing.T) {
 	}
 }
 
-// containsID reports whether ids contains id.
+// yoGame is a self-contained game (mirroring markedGame's minimal form) whose
+// player's room holds a `ё`-named object, and a verb `смотреть` that resolves a
+// `what` noun. It lets the executor's object look-up be checked for `ё`/`е`
+// interchangeability without pulling in the whole stdlib.
+func yoGame(t *testing.T) string {
+	t.Helper()
+	return `
+room:
+sky: room
+
+verb:
+take: verb
+.name: смотреть
+.template: @what
+.do: what => { "смотрит на " + what.name }
+what:
+
+*player:
+player: *player
+.location: @room
+
+tree:
+.name: ёлка
+.name_vin: ёлку
+.syn: ёлочка
+`
+}
+
+// TestYoInterchangeableInObjectLookup checks that a player can address a ё-named
+// object using a `е`-spelled name (and the reverse), via the object's `name`, a
+// case form, and a `syn` synonym. The executor's object look-up runs over the
+// full object list, so this exercises the shared word-matching path.
+func TestYoInterchangeableInObjectLookup(t *testing.T) {
+	st := buildState(t, yoGame(t))
+
+	// `ёлка` declared, player spells it `елка` (name via fold).
+	if res := Step(st, "смотреть елка"); res.Err != nil {
+		t.Fatalf("смотреть елка: unexpected error %v (text=%q)", res.Err, res.Text)
+	}
+	// Player spells the noun in the accusative case with the other spelling.
+	if res := Step(st, "смотреть елку"); res.Err != nil {
+		t.Fatalf("смотреть елку: unexpected error %v (text=%q)", res.Err, res.Text)
+	}
+	// Player spells the synonym with the other spelling.
+	if res := Step(st, "смотреть елочка"); res.Err != nil {
+		t.Fatalf("смотреть елочка: unexpected error %v (text=%q)", res.Err, res.Text)
+	}
+	// The reverse pairing must hold too: exact declared `ё` spellings work.
+	if res := Step(st, "смотреть ёлка"); res.Err != nil {
+		t.Fatalf("смотреть ёлка: unexpected error %v (text=%q)", res.Err, res.Text)
+	}
+	if res := Step(st, "смотреть ёлочка"); res.Err != nil {
+		t.Fatalf("смотреть ёлочка: unexpected error %v (text=%q)", res.Err, res.Text)
+	}
+}
 func containsID(ids []string, id string) bool {
 	for _, s := range ids {
 		if s == id {
@@ -592,6 +646,159 @@ player: *player
 		if got != c.want {
 			t.Errorf("ResolveVerb(%q) = %q, want %q", c.word, got, c.want)
 		}
+	}
+}
+
+// TestSynRefOwnerWinsForNoun checks that when a declinable helper word is
+// referenced by another object's `.syn` (`.syn: @mouth`), the word resolves to
+// the OWNER of the syn (maw), including via the referenced word's case forms —
+// and that the referenced helper (mouth) is not itself directly addressable.
+func TestSynRefOwnerWinsForNoun(t *testing.T) {
+	src := `
+room:
+*player:
+player: *player
+.location: @kitchen
+
+verb:
+look: verb
+.name: осмотреть
+.template: @what
+.do: what => { "{what}" }
+
+what:
+
+maw:
+.name: пасть
+.syn: @mouth
+
+mouth:
+.name: рот
+.name_rod: рта
+.name_dat: рту
+
+kitchen: room
+.inv: [@maw]
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	// «рот» (nominative of the referenced helper) and «рта» (its genitive)
+	// resolve to maw, the owner of `.syn: @mouth` — not to mouth itself.
+	// `maw` matches directly by its own name.
+	for _, cmd := range []string{"осмотреть рот", "осмотреть рта", "осмотреть пасть"} {
+		res := Step(st, cmd)
+		if res.Err != nil {
+			t.Errorf("Step(%q) error: %v", cmd, res.Err)
+			continue
+		}
+		if res.Text != "Maw." {
+			t.Errorf("Step(%q) = %q, want the maw owner", cmd, res.Text)
+		}
+	}
+}
+
+// TestNameFormatSelfRefAndHelpers checks that a `.` in `.name_format` is a
+// self-reference to the declaring object (the head noun), and that the 
+// referenced descriptor words are not addressable by their own name — so
+// `wolf.name_format: @gray, .` keeps "волк" addressing wolf while "серый" (a
+// helper word) resolves to nothing.
+func TestNameFormatSelfRefAndHelpers(t *testing.T) {
+	src := `
+room:
+house: room
+.inv: [@wolf]
+
+*player:
+player: *player
+.location: @room
+
+verb:
+look: verb
+.name: осмотреть
+.template: @role_what
+.do: what => { "{what}" }
+
+role_what:
+
+wolf:
+.name: волк
+.name_format: @gray, .
+
+gray:
+.name: серый
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	// The `.` in `.name_format` resolved to the declaring object (wolf).
+	nv, ok := st.Lookup(st.Get("wolf"), "name_format")
+	if !ok || nv.Kind != model.KindArray || len(nv.Array) != 2 {
+		t.Fatalf("wolf.name_format = %v, want a 2-element array", nv)
+	}
+	if nv.Array[1].Kind != model.KindRef || nv.Array[1].Ref != "wolf" {
+		t.Fatalf("`.name_format` element 2 = %+v, want a self-reference to wolf", nv.Array[1])
+	}
+
+	// The head noun remains addressable by its name.
+	if res := Step(st, "осмотреть волк"); res.Err != nil || res.Text != "Wolf." {
+		t.Errorf("осмотреть волк = %q (err=%v), want Wolf.", res.Text, res.Err)
+	}
+
+	// The descriptor word `gray` (helping wolf) is not addressable by name, so
+	// "осмотреть серый" resolves to nothing and mentions the unmatched word
+	// (with no *game hook this surfaces as an error).
+	res := Step(st, "осмотреть серый")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "серый") {
+		t.Errorf("осмотреть серый = %q (err=%v), want an unmatched-word error", res.Text, res.Err)
+	}
+}
+
+// TestTemplateRoleNotAddressableByItsOwnName checks that an object referenced
+// by a verb's `.template` (a role) cannot itself be addressed by a name, even
+// when it declares one — it is structural scaffolding, not an addressable noun.
+func TestTemplateRoleNotAddressableByItsOwnName(t *testing.T) {
+	src := `
+room:
+house: room
+
+*player:
+player: *player
+.location: @room
+
+verb:
+look: verb
+.name: осмотреть
+.template: @role_named
+.do: what => { "{what}" }
+
+role_named:
+.name: слот
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	// The role object referenced in `.template` is not addressable by name.
+	res := Step(st, "осмотреть слот")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "слот") {
+		t.Errorf("осмотреть слот = %q (err=%v), want an unmatched-word error", res.Text, res.Err)
 	}
 }
 

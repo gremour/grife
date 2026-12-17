@@ -38,7 +38,7 @@ type roleResult struct {
 // echoing the corrected command.
 func parseRoles(st *model.State, verb *model.Object, verbWord string, input []string) roleResult {
 	roles := listRefs(st, verb, "template")
-	m := &roleTokenizer{st: st, tokens: input, used: make([]bool, len(input))}
+	m := &roleTokenizer{st: st, tokens: input, used: make([]bool, len(input)), noname: nonAddressableIDs(st)}
 
 	fills := make([]slotFill, len(roles))
 	for i, roleID := range roles {
@@ -94,6 +94,13 @@ type roleTokenizer struct {
 	st     *model.State
 	tokens []string
 	used   []bool
+	// noname holds the ids of helper objects that are referenced by some
+	// object's `.name_format` or `.template` (other than that object itself).
+	// Such helpers are not addressable by their own name, exactly like a word
+	// referenced through a `.syn` (architecture-stdlib.md §6.1): the head noun
+	// self-reference keeps its owner addressable, but the descriptor word
+	// (e.g. `gray` in `wolf.name_format: @gray, .`) is only a lexeme.
+	noname map[string]bool
 }
 
 // fillRole tries to match one `.template` role (a leaf or a combined role) to
@@ -177,7 +184,7 @@ func (m *roleTokenizer) findMarker(marker []string) int {
 outer:
 	for i := 0; i+len(marker) <= len(m.tokens); i++ {
 		for k := 0; k < len(marker); k++ {
-			if m.used[i+k] || m.tokens[i+k] != marker[k] {
+			if m.used[i+k] || !wordSame(m.tokens[i+k], marker[k]) {
 				continue outer
 			}
 		}
@@ -204,8 +211,14 @@ func (m *roleTokenizer) nextFitting(of string) (*model.Object, int) {
 	return nil, -1
 }
 
-// resolveObject returns the object whose `name` or one of whose `syn` synonyms
-// matches word, or nil.
+// resolveObject returns the object whose `syn` synonyms or `name` matches word,
+// or nil. A `syn` match takes priority over a `name` match: a helper word that is
+// referenced by another object's `.syn` (e.g. `.syn: @mouth` where `mouth: .name:
+// рот`) is itself not directly addressable — the word resolves to the owner of
+// the `syn` instead, so "рот"/"рта" address the owner and its declinable forms.
+// Objects referenced by some `.name_format`/`.template` are likewise not
+// addressable by their own name (the descriptor word is only a lexeme; the head
+// noun's self-reference keeps the owner addressable).
 //
 // Singleton bases (ids with a leading `*`, e.g. `*player`) are never resolved by
 // name: they are non-addressable scaffolding that carries the shared name / case
@@ -220,7 +233,7 @@ func (m *roleTokenizer) resolveObject(word string) *model.Object {
 		if strings.HasPrefix(o.ID, "*") {
 			continue
 		}
-		if objectNamed(m.st, o, word) {
+		if synMatches(m.st, o, word) {
 			return o
 		}
 	}
@@ -228,11 +241,36 @@ func (m *roleTokenizer) resolveObject(word string) *model.Object {
 		if strings.HasPrefix(o.ID, "*") {
 			continue
 		}
-		if synMatches(m.st, o, word) {
+		// Helper words referenced by some object's `.name_format`/`.template`
+		// are not addressable by their own name — only the object owning the
+		// reference chain is.
+		if m.noname[o.ID] {
+			continue
+		}
+		if objectNamed(m.st, o, word) {
 			return o
 		}
 	}
 	return nil
+}
+
+// nonAddressableIDs returns the set of helper-object ids that may not be
+// addressed by their own `name`: any object referenced (as a non-self reference)
+// by another object's `.name_format` or `.template`. A self-reference — the head
+// noun referencing the object it belongs to (`.name_format: @gray, .` or the
+// older `@headNoun`) — keeps that object addressable and is excluded.
+func nonAddressableIDs(st *model.State) map[string]bool {
+	set := make(map[string]bool)
+	for _, o := range st.Objects() {
+		for _, field := range []string{"name_format", "template"} {
+			for _, ref := range listRefs(st, o, field) {
+				if ref != o.ID {
+					set[ref] = true
+				}
+			}
+		}
+	}
+	return set
 }
 
 // consume marks the token range [a, b] as used.
