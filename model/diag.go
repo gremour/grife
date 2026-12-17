@@ -30,8 +30,9 @@ type PositionedError interface {
 //	     | <spaces><caret>
 //
 // The caret run starts at the reported column and extends to the end of the
-// line. It returns a trailing newline. If the line is empty the caller should
-// not call this (no useful excerpt can be drawn).
+// line (or, when Pos.Len is set, exactly across that byte-wide span, clamping
+// to the line's end). It returns a trailing newline. If the line is empty the
+// caller should not call this (no useful excerpt can be drawn).
 func RenderSourceBlock(pos Pos, line string) string {
 	gutter := fmt.Sprintf("%d", pos.Line)
 	margin := len(gutter) + 1 // room for the ` | ` separator plus one space
@@ -45,10 +46,21 @@ func RenderSourceBlock(pos Pos, line string) string {
 	fmt.Fprintf(&sb, "%s | %s\n", gutter, line)
 
 	// Caret line: spaces to the column, then a run of '^'. The leading repeat
-	// uses margin so the '|' colon lines up with the gutter line's.
+	// uses margin so the '|' colon lines up with the gutter line's. When the
+	// contributor recorded a token span (Pos.Len > 0) the caret covers exactly
+	// that span; otherwise it runs to the end of the line.
 	if pos.Col > 0 {
 		indent := strings.Repeat(" ", pos.Col-1)
 		caretLen := len(line) - pos.Col + 1
+		if pos.Len > 0 {
+			caretLen = pos.Len
+		}
+		if caretLen < 1 {
+			caretLen = 1
+		}
+		if available := len(line) - pos.Col + 1; caretLen > available {
+			caretLen = available
+		}
 		if caretLen < 1 {
 			caretLen = 1
 		}

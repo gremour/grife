@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gremour/grife/internal/grifetest"
+	"github.com/gremour/grife/interpreter"
 	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
 )
@@ -52,7 +53,7 @@ func TestStepSuccess(t *testing.T) {
 	// "идти восток" has no marker, but `go`'s role expects one («на»): the
 	// executor infers the forgotten preposition and echoes the corrected command
 	// as the first printed line, before the room's description.
-	want := "(идти на восток)\n<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\n<i>Выходы: запад</i>."
+	want := "(идти на восток)\n<b>Погреб кухни</b>\nЗдесь сыро и прохладно.\nЗдесь пусто\n<i>Выходы: запад</i>."
 	if res.Text != want {
 		t.Fatalf("Text = %q, want %q", res.Text, want)
 	}
@@ -136,6 +137,104 @@ func TestStepDeclinedSubjectAddressesByCaseForm(t *testing.T) {
 	}
 	if strings.Contains(res.Text, "Не вижу здесь") {
 		t.Fatalf("accusative 'шкатулку' was not resolved by name_vin: Text = %q", res.Text)
+	}
+}
+
+// TestStepEndedGameRejectsCommands checks the game-over guard: once the game's
+// root object reports `.ended == true`, ordinary commands (both known verbs and
+// unknown words) are answered with the game's `.end_error` message, while a
+// verb carrying `game_end: true` (the stdlib's `exit`) still runs and stops
+// the loop.
+func TestStepEndedGameRejectsCommands(t *testing.T) {
+	p := parser.New()
+	grifetest.AddFiles(t, p, "../stdlib/stdru")
+	if err := p.AddFile("game", []byte(`
+game: *game
+.end_error: Поздно.
+player:
+.location: @room
+`)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+
+	// Before the game ends, the exit command works (and nothing is gated out).
+	res := Step(st, "выход")
+	if !res.Exit {
+		t.Fatalf("before end, 'выход' should stop the loop, got %+v", res)
+	}
+
+	// End the game by evaluating the game root's `.end` hook (success=none → the
+	// false branch, still setting `.ended = true`), as a verb's code would.
+	game := GameObject(st)
+	endhook, ok := st.Lookup(game, "end")
+	if !ok || endhook.Kind != model.KindFunction || endhook.Fn.BodyAst == nil {
+		t.Fatalf("game has no usable .end hook: %+v", endhook)
+	}
+	if _, _, _, _, err := interpreter.EvaluateMethod(st, game, endhook.Fn.BodyAst, endhook.Fn.Params, []*model.Value{model.NewValueNone()}, false, "end"); err != nil {
+		t.Fatalf("game.end: %v", err)
+	}
+
+	// A known verb is refused with the game's end_error text.
+	res = Step(st, "взять волка")
+	if res.Err != nil || res.Exit {
+		t.Fatalf("after end, a normal verb should answer end_error, got %+v", res)
+	}
+	if !strings.Contains(res.Text, "Поздно.") {
+		t.Fatalf("after end, a normal verb should print end_error, got %q", res.Text)
+	}
+
+	// An unknown word is refused too (no unknown_verb hook is consulted).
+	res = Step(st, "zzz несуществующее")
+	if res.Err != nil || res.Exit {
+		t.Fatalf("after end, an unknown verb should answer end_error, got %+v", res)
+	}
+	if !strings.Contains(res.Text, "Поздно.") {
+		t.Fatalf("after end, an unknown verb should print end_error, got %q", res.Text)
+	}
+
+	// The exit command still works after the game has ended.
+	res = Step(st, "выход")
+	if !res.Exit {
+		t.Fatalf("after end, 'выход' should still stop the loop, got %+v", res)
+	}
+}
+
+// TestStepRnDeclinesBareNoun checks that rendering an object whose name is a
+// single bare noun (no `.name_format`) in a requested non-nominative case uses
+// the ready `name_<case>` form, not the nominative `.name` (§7.5: `key.rn("rod")`
+// → "ключа"). `залезть в лодку` must render the container as "лодку", not "лодка".
+func TestStepRnDeclinesBareNoun(t *testing.T) {
+	p := parser.New()
+	grifetest.AddFiles(t, p, "../stdlib/stdru")
+	if err := p.AddFile("game", []byte(`
+boat: surface named
+.name: лодка
+player:
+.location: @room
+`)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+	// `залезть` is stdru's get_in: "Ты залез в {where.rn(VIN)}".
+	res := Step(st, "залезть в лодку")
+	if res.Err != nil {
+		t.Fatalf("unexpected error: %v", res.Err)
+	}
+	if res.Text != "Ты залез в лодку." {
+		t.Fatalf("Text = %q, want %q", res.Text, "Ты залез в лодку.")
 	}
 }
 
@@ -354,6 +453,45 @@ func TestStepStringDo(t *testing.T) {
 	}
 }
 
+// TestStepDoReturnsNoneMakesNoText checks that a verb whose `do` function returns
+// `none` (e.g. one that only mutates state or prints) does NOT render the string
+// "none" into the result text, while any print()/bare-string output is kept.
+func TestStepDoReturnsNoneMakesNoText(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+verb:
+ping: verb
+.name: тап
+.do: => {
+    "Текст из print-а"
+    none
+}
+
+*player:
+player: *player
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	res := Step(st, "тап")
+	if res.Err != nil {
+		t.Fatalf("unexpected error: %v", res.Err)
+	}
+	// The bare-string print remains; the trailing `none` must not strung as "None".
+	if strings.Contains(res.Text, "None") || !strings.Contains(res.Text, "Текст из print-а") {
+		t.Fatalf("Text = %q, want the printed line only, with no 'None'", res.Text)
+	}
+}
+
 // hookGameState builds a small game with a `*game` object carrying all three
 // lifecycle hooks, so Start/BeforeTurn/AfterTurn can be exercised in isolation.
 func hookGameState(t *testing.T) *model.State {
@@ -420,6 +558,64 @@ func TestLifecycleHooks(t *testing.T) {
 	}
 	if len(at.Debug) != 1 || at.Debug[0] != "AFTER" {
 		t.Fatalf("AfterTurn debug = %v, want [AFTER]", at.Debug)
+	}
+}
+
+// TestEndedGameSkipsTurnHooks checks that once the game has ended,
+// BeforeTurn/AfterTurn short-circuit to a no-op: the hooks are not run, no text
+// or debug is produced, and no side effect (here `.turn` increment) happens.
+func TestEndedGameSkipsTurnHooks(t *testing.T) {
+	src := `
+room:
+kitchen: room
+
+verb:
+
+*game:
+.turn: 0
+.ended: false
+.after_turn: verb => { .turn++ ; "AFTER " + str(.turn) }
+.before_turn: verb => { "BEFORE " + str(.turn) }
+
+*player:
+player: *player
+.location: @kitchen
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	game := GameObject(st)
+	turn := func() int {
+		v, _ := st.Lookup(game, "turn")
+		return int(v.Int)
+	}
+
+	// While the game is not ended the hooks run normally.
+	if bt := BeforeTurn(st, nil); bt.Text != "BEFORE 0." {
+		t.Fatalf("BeforeTurn before end = %q, want %q", bt.Text, "BEFORE 0.")
+	}
+	if at := AfterTurn(st, nil); at.Text != "AFTER 1." || turn() != 1 {
+		t.Fatalf("AfterTurn before end = %q, turn=%d, want AFTER 1. / turn=1", at.Text, turn())
+	}
+
+	// End the game by flipping `.ended` to true.
+	ev, _ := st.Lookup(game, "ended")
+	ev.Bool = true
+
+	// After the game ends both hooks become silent no-ops with no side effects.
+	if bt := BeforeTurn(st, nil); bt.Text != "" || bt.Err != nil || len(bt.Debug) != 0 {
+		t.Fatalf("BeforeTurn after end = %+v, want empty result", bt)
+	}
+	if at := AfterTurn(st, nil); at.Text != "" || at.Err != nil || len(at.Debug) != 0 {
+		t.Fatalf("AfterTurn after end = %+v, want empty result", at)
+	}
+	if turn() != 1 {
+		t.Fatalf("turn = %d after ended game, want 1 (after_turn must not run)", turn())
 	}
 }
 

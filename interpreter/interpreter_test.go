@@ -1089,6 +1089,51 @@ str(2 in a) + " " + str(9 in a)`)
 	expect(t, got, "true false")
 }
 
+func TestEvalInSingleValue(t *testing.T) {
+	// A lone non-array value on the right of `in` is treated as a one-element
+	// array: `x in v` behaves like `x in [v]`. Numbers, strings and refs all
+	// work; a ref compared to itself (or an equal ref) is a match.
+	// `"field" in obj` still checks the field (not membership in a single ref),
+	// so `"desc" in kitchen` is true via the field lookup.
+	got, _, err := evalState(t,
+		"kitchen:\n.desc: \"Кухня\"\nhall:\n.name: холл\n",
+		"kitchen",
+		`a = 5
+str(5 in a) + " " + str(6 in a) + " " + str("x" in "x") + " " + str(hall in hall) + " " + str("desc" in kitchen)`,
+		true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "true false true true true")
+}
+
+func TestEvalMutationsCoerceSingleValue(t *testing.T) {
+	// A collection-mutation method on a lone (non-array) value wraps it in a
+	// one-element array, applies the mutation, and writes the result back to the
+	// receiver's lvalue. A field declared as `.inv: @ref` is promoted to an
+	// array on the first mutation, persisting across calls.
+	grife := `room:
+player: *player
+.location: @room
+.inv: @finger
+finger:
+.name: палец
+goat:
+.name: коза
+*player:
+.inv: []
+`
+	got, _, err := evalState(t, grife, "player",
+		`player.inv.append(goat)
+s = str(len(player.inv))
+removed = player.inv.remove(finger)
+s + " " + str(removed) + " " + str(len(player.inv))`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "2 true 1")
+}
+
 func TestEvalNotIn(t *testing.T) {
 	got, _, err := evalString(t, `a = [1,2,3]
 str(2 not in a) + " " + str(9 not in a)`)

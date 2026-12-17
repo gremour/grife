@@ -22,6 +22,17 @@ func parseErrorf(pos Pos, format string, args ...any) *ParseError {
 	}
 }
 
+// parseTokErrorf builds a ParseError pointing at a whole token: the position of
+// its first byte plus its byte width, so the rendered caret underlines exactly
+// the offending token (the code-layer columns are byte-based, so a token's
+// span is its byte length in the source).
+func parseTokErrorf(pos Pos, tok string, format string, args ...any) *ParseError {
+	return &ParseError{
+		Pos: Pos{File: pos.File, Line: pos.Line, Col: pos.Col, Len: len(tok)},
+		Msg: fmt.Sprintf(format, args...),
+	}
+}
+
 // ParseError is an error produced while parsing a grife file — in either the
 // declarative (data) layer or the code layer (snippet / `=>` body AST
 // construction). Both are static errors that occur while the state is being

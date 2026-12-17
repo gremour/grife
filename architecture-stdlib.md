@@ -148,6 +148,44 @@ A missing `*game`/inheritor or missing hook is a silent no-op; a hook that
 yields `none` produces no output text. Without a `*game`, the executor falls
 back to a generic English error.
 
+### 4.1 Game-over handling
+
+The `*game` base carries three cooperating fields that model a terminal game
+state:
+
+```grife
+.ended: false
+.end: success => { .ended = true; "{success ? 'Вы выиграли!' : 'Вы проиграли...'}" }
+.end_error: "Игра уже окончена."
+```
+
+- `.ended` — a `bool` flag, flipped to `true` when the game reaches a terminal
+  state. The author typically flips it by calling the `.end` hook.
+- `.end(success)` — the hook a verb (usually through the game's own code) calls
+  to finish the game. It sets `.ended = true` and returns a win/lose message
+  depending on `success`. It is an ordinary hook, not a reserved verb.
+- `.end_error` — the message shown for any command attempted once the game has
+  ended.
+
+**Executor guard.** While `.ended == true`, the executor answers **every**
+command — a known verb and an unknown word alike — with the `.end_error` text,
+with a single exception: verbs whose object carries `game_end: true`. This is
+an **opt-in flag** the game author sets on commands that may still run once the
+game has ended; the stdlib's `exit` verb sets it so the player can always quit.
+It is a plain field read from the resolved verb, not a hardcoded name, so an
+author can allow any command after the game is over by tagging its verb with
+`game_end: true`. No hook (`unknown_verb`, `unknown_noun`, `before_turn`,
+`after_turn`) runs for a blocked command, and a blocked command has no side
+effects. The guarded message is produced by the executor itself and is not run
+through the verb system. Additionally, while the game has ended the
+`before_turn` and `after_turn` lifecycle hooks are **never invoked** (`BeforeTurn`/
+`AfterTurn` in the executor short-circuit to a no-op), so no `.turn` increment
+or side effect runs once the game is over.
+
+An absent `*game`/`.ended`, or a non-`true` `.ended`, disables the guard
+entirely. A verb without `game_end` (or with it set to a falsy value) is
+blocked once the game has ended.
+
 ---
 
 ## 5. Data-authoring conventions
@@ -398,8 +436,9 @@ on each word.
 
 Signature `obj.rn(case)`. It:
 
-1. walks `words = arr(obj.name_format)` (the ordered word list; a bare noun has
-   none, and rendering the bare noun's own `.name` directly is a fallback to add);
+1. walks `words = arr(obj.name_format)` (the ordered word list); a bare noun has
+   none, and is treated as a one-word phrase of the noun itself, so it still
+   renders through the selected case form below;
 2. for each word slot, if `word.fixed_case == true`, or `case` is `im`
    (nominative, so the base `name` is used), renders `word.name` verbatim;
 3. otherwise reads the ready form `word["name_" + case]` — which `on_compile`
@@ -641,6 +680,28 @@ specific verbs, prepositions or classes hard-coded:
    of the `do` call (the `do` parameter names are just author hints), filling
    missing roles with `none` (§8.5).
 
+**Explicit markers win over inferred ones.** Within one verb a combined role's
+leaves are tried for a written-out marker first, across *all* leaves, before any
+leaf is allowed to fill the slot by *inferring* its own marker from a bare token.
+So in a combined `onto` role of `on_surface` ("на") + `in_surface` ("в"),
+"положить козу в лодку" fills with the `в` leaf and consumes the "в"; the `на`
+leaf's inferred fallback must not swallow the boat first and leave the written-out
+"в" stranded as an unmatched noun.
+
+**Multiword object names.** A role's object is matched by a **single word** by
+default, but a marked (and bare) role also matches an object's full
+`.name_format` **phrase** — two or more consecutive tokens (e.g. `maw` with
+`name_format: . @of_wolf` is addressed as "пасть волка", so "положить палец в
+пасть волка" resolves `maw` and consumes both words). Each phrase part is
+matched like a lone object (`name` plus the `name_*` case forms, or a `syn`
+synonym — so "пасть" is also addressable as its synonym "рот" inside the
+phrase); the head noun self-reference (`.`) contributes the object's own name. A multiword phrase is
+preferred over a single word and is matched greedily among candidate objects.
+Only the *owner* of a `name_format` phrase must be addressable; the helper words
+it references (e.g. `of_wolf`) remain non-addressable lexemes and are not
+openable on their own even though they participate in the phrase. The shorter
+"в пасть" (just the head noun) keeps working.
+
 **Forgotten-marker echo.** A marked role may be filled by a bare token that
 satisfies the role's `.of` class even when its marker is absent — the author
 "forgot" the preposition. In that case the executor reconstructs the command it
@@ -737,9 +798,14 @@ place: verb
 
 - "положить стакан на стол" → `на` → check `стол ∈ surface` → slot `onto`.
 - "положить стакан в мешок" → `в` → check `мешок ∈ container` → slot `onto`.
+- "положить стакан в лодку" → `в` → check `лодка ∈ surface` → **also** slot
+  `onto`: the stdlib's `onto` role has a `role_in_surface` ("в" + surface) leaf
+  alongside `on_surface` and `in_container`, so an enclosing surface such as a
+  boat accepts either preposition (exactly like `get_in`'s `role_board`).
 - "положить стакан на мешок" → `на` requires `surface`, `мешок` is `container`
   → rejected (data-driven, no hard-coding).
-- "положить стакан в север" → `в` requires `container`, `север` is not → not ok.
+- "положить стакан в север" → `в` requires a `container` **or** a `surface`,
+  `север` is neither → not ok.
 
 ### 8.8 The two honest limitations
 
@@ -774,8 +840,9 @@ implementation in the executor is recorded here:
   bare "взять шкатулку" finds the object wherever `name_*` says it is. Deciding
   *whether an object is, in fact, here to take* is a **stdlib grife** concern: the
   verb bodies call `find_holder(item, loc)`, which walks the current room's `.inv`
-  and, recursively, the `surface`/`container` items inside it, returning the
-  object whose `.inv` actually holds `item` (or `none`). That keeps the
+  and its `.attached` (and, recursively, the `surface`/`container` items inside
+  either), returning the
+  object whose `.inv` or `.attached` actually holds `item` (or `none`). That keeps the
   "what is reachable" rule author-overridable (design §Visibility), as the engine
   stays deliberately ignorant of rooms/inventories.
 
@@ -786,8 +853,9 @@ role_what:              # a bare accusative argument
 role_from_surface:      # "со"/"с" + a surface
 role_from_container:    # "из" + a container
 role_on_surface:        # "на" + a surface
+role_in_surface:        # "в" + a surface (an enclosing surface such as a boat)
 role_in_container:      # "в" + a container
-role_onto:              # combined: role_on_surface, role_in_container
+role_onto:              # combined: role_on_surface, role_in_surface, role_in_container
 
 take: verb              # .name: взять   — pick up a reachable item
 take_from: verb         # .name: достать — take out of a container
@@ -800,13 +868,56 @@ put: verb               # .name: положить — place onto a surface or in
   item answers "Здесь этого нет.".
 - `put` requires the item to be **held** (`what in player.inv`) and moves it into
   the target's `.inv`; the target is bound by the marker it was authored with
-  ("на"→surface, "в"→container). A `put` **without a target** moves the item into
-  the room's own `.inv` (`player.location.inv`), where it remains reachable for a
-  later bare `take`.
+  ("на"→surface; "в"→container **or** surface via `role_in_surface`). A `put`
+  **without a target** moves the item into the room's own `.inv`
+  (`player.location.inv`), where it remains reachable for a later bare `take`.
 - To be reachable, static furniture must be listed in the room's `.inv` (e.g.
   `kitchen.inv: [@table]`); loose items go in the room `.inv`, and container/surface
   contents in their own `.inv`. This is the straightforward "what is in the room"
   convention that `find_holder` walks.
+
+### 8.10 Attached items (`.attached` — join an entity without being in its inventory)
+
+`.attached` is an author-facing alternative to `.inv` for a very common case:
+an item that is **physically joined to** a holder (a handle on a chest, a
+finger on a hand, a maw on a wolf) and therefore present wherever the holder
+is, without occupying one of the holder's inventory slots and without being
+listed as a loose article of that holder.
+
+Semantics, all enforced in `stdlib/stdru` grife (the engine stays ignorant of
+rooms/inventories, §Visibility):
+
+- **Reachability** — `find_holder(item, loc)` walks both `.inv` **and** `.attached`,
+  recursively (a holder reached via `.attached` is itself recursed into). So an
+  attached item is treated exactly like an inventory item when the player
+  searches the room: a command may name it and expect it to be found.
+- **Not takable** — `take`/`take_from` refuse an item found through `.attached`
+  with the dedicated message **«{item} не оторвать. »** (distinct from «не
+  унести» for plain non-`portable` furniture). Checking `.attached` happens
+  before the `portable` check, so even a nominal `portable` item that an author
+  attaches cannot be picked up.
+- **Not listed in inventory** — attached items live in `.attached`, not in the
+  holder's `.inv`, so the generic inventory describe (`describe_inv`) never
+  lists them: a room, surface or container describes only what its own `.inv`
+  holds. Attaching an item so it is present but not a loose article requires no
+  special describe logic.
+
+Declaring: `.attached` is a plain collection field authored like `.inv`
+(`.attached: @maw` or `.attached: [@a, @b]`). By convention a `predescribed`
+attached item that also acts as a container keeps a `container` marker so its
+contents remain reachable (see vkk's `maw`).
+
+```grife
+wolf: portable
+.attached: @maw        # the maw is wherever the wolf is, but is not its inventory
+
+maw: predescribed container attached
+.name: пасть
+```
+
+A concrete reader is *always* reachable through its holder: `взять пасть`
+answers «Пасть волка не оторвать.», and `осмотреть пасть` describes it, yet
+`осмотреться` does not list «пасть» among the room's loose items.
 
 *(The distinct `put`/`put_on`/`put_in` names all reduce to this single `put` verb:
 its combined `onto` role expresses the on/in distinction through the marker and the
@@ -857,6 +968,17 @@ room:
 Rooms and items are thereby the same shape — whichever object an action refers to
 (`player.location`, a `what` argument, a `move_player` target) renders via
 `obj.describe()`. The movement verb and the "look around" verb call it directly.
+
+The inventory is rendered through a single helper, `describe_inv(.inv)`, which
+returns the comma/`и`-joined list of **describable (non-`predescribed`)** items —
+or `none` when there is nothing to describe (**`predescribed`** objects, such as a
+table or a boat, are already described in the room's own `.desc` and are excluded).
+The callers own the "empty" wording and print it based on the returned value:
+`room.describe` renders "Здесь пусто" (a marker of an empty room) instead of the
+items, else "Здесь есть {list}"; `*player.describe` renders "У тебя есть {list}"
+and prints nothing extra when the list is `none`; the `container`/`surface`
+"В …" / "На …" lines fall back to "пусто". The engine has no knowledge of any of
+this — it is all ordinary grife code, so an author may restyle it freely.
 
 ### 9.3 `describe` and `look`
 

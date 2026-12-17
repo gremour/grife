@@ -11,12 +11,16 @@
 package model
 
 // Pos is a position in a source file. Line and Col are 1-based; Col may be 0
-// when the column is not known. It mirrors the parser's position concept but
-// lives in model so AST nodes can carry it without importing the parser package.
+// when the column is not known. Len is the byte width of the token or construct
+// starting at Col (0 when unknown) — used by diagnostics so the caret can
+// underline exactly the offending span instead of the rest of the line. It
+// mirrors the parser's position concept but lives in model so AST nodes can
+// carry it without importing the parser package.
 type Pos struct {
 	File string
 	Line int
 	Col  int
+	Len  int
 }
 
 // Stmt is a statement in a code block's body.

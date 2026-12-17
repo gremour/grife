@@ -95,6 +95,14 @@ func Step(st *model.State, line string) *Result {
 	words := strings.Fields(line)
 
 	verb := findVerb(st, words[0])
+	// Game-over guard: once the game's root reports `.ended == true`, the only
+	// commands that still run are those whose verb carries `game_end: true`
+	// (the stdlib's `exit` verb does). Every other command — known verb or
+	// unknown word alike — is answered with the game's `.end_error` message
+	// instead of running.
+	if gameEnded(st) && !verbAllowsEnd(st, verb) {
+		return normalizeResult(endErrorText(st), nil)
+	}
 	if verb == nil {
 		return fallbackHook(st, "unknown_verb", words[0], fmt.Errorf("unknown verb: %s", words[0]))
 	}
@@ -157,7 +165,10 @@ func Step(st *model.State, line string) *Result {
 	if exited {
 		return &Result{Exit: true, Debug: dbg}
 	}
-	if val == nil {
+	// A verb whose `do` returns `none` produced no result text (e.g. one that
+	// only mutates state or prints); render the printed lines rather than the
+	// string "none".
+	if val == nil || val.Kind == model.KindNone {
 		return normalizeResult(strings.Join(prt, "\n"), dbg)
 	}
 	text, err := interpreter.ToString(val)
@@ -259,8 +270,12 @@ func OnCompile(st *model.State) (string, []string, error) {
 // BeforeTurn runs the game's optional `*game.before_turn` hook, if any. It is
 // called by the player once before each real (non-blank) turn. The resolved
 // verb object (or nil when the command has no matching verb) is passed to the
-// hook as its `verb` parameter.
+// hook as its `verb` parameter. Once the game has ended it is a no-op: the
+// hook is not run and no text is produced.
 func BeforeTurn(st *model.State, verb *model.Object) *Result {
+	if gameEnded(st) {
+		return &Result{}
+	}
 	text, dbg, err := runHook(st, "before_turn", verbArg(verb))
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
@@ -271,8 +286,12 @@ func BeforeTurn(st *model.State, verb *model.Object) *Result {
 // AfterTurn runs the game's optional `*game.after_turn` hook, if any. It is
 // called by the player after each real (non-blank) turn. The resolved verb
 // object (or nil when the command has no matching verb) is passed to the hook
-// as its `verb` parameter.
+// as its `verb` parameter. Once the game has ended it is a no-op: the hook is
+// not run and no text is produced.
 func AfterTurn(st *model.State, verb *model.Object) *Result {
+	if gameEnded(st) {
+		return &Result{}
+	}
 	text, dbg, err := runHook(st, "after_turn", verbArg(verb))
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}

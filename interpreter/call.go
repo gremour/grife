@@ -29,6 +29,13 @@ func (rt *runtime) evalCall(n *model.Call, env *env) (*model.Value, error) {
 		if err != nil {
 			return nil, err
 		}
+		// A collection-mutation method on a lone (non-array) value is coerced to
+		// a one-element array and the result is written back to the receiver's
+		// lvalue, so `inv.remove(x)` / `inv.append(x)` on a field declared as a
+		// bare `@ref` persist. Mirrors the `in` operator's single-value handling.
+		if arrayMutation(sel.Name) && recv.Kind != model.KindArray {
+			return rt.mutateCoercedCollection(n.Pos, sel.X, env, recv, sel.Name, args)
+		}
 		return rt.callMethod(n, recv, sel.Name, args)
 	}
 
@@ -115,6 +122,34 @@ func (rt *runtime) callMethod(n *model.Call, recv *model.Value, name string, arg
 	default:
 		return nil, rt.errorf(n.Pos, "cannot call method %q on a %s", name, recv.Kind)
 	}
+}
+
+// arrayMutation reports whether name is a collection-mutation method that may
+// coerce a lone value into a one-element array.
+func arrayMutation(name string) bool {
+	switch name {
+	case "append", "insertAt", "remove", "removeAt":
+		return true
+	}
+	return false
+}
+
+// mutateCoercedCollection implements a collection-mutation call when the
+// receiver holds a single non-array value: it wraps the value in a one-element
+// array, applies the mutation via arrayMethod, and writes the resulting array
+// back to the receiver's lvalue. A field declared as `.inv: @ref` is thus
+// promoted to an array on the first mutation (`arr.remove(x)` / `arr.append(x)`
+// become meaningful), matching the `in` operator's single-value handling.
+func (rt *runtime) mutateCoercedCollection(pos model.Pos, target model.Expr, env *env, recv *model.Value, name string, args []*model.Value) (*model.Value, error) {
+	arr := model.NewArray([]*model.Value{recv}, recv.Kind)
+	res, err := rt.arrayMethod(name, arr, args)
+	if err != nil {
+		return nil, err
+	}
+	if err := rt.writeLValue(target, env, arr); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // callValue invokes a function value (KindFunction) or, if the value is not a
