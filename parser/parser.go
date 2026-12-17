@@ -24,6 +24,12 @@ import (
 	"github.com/gremour/grife/model"
 )
 
+// selfRefMarker is the transient Ref id used for a lone `.` self-reference in a
+// declarative field value (e.g. the head noun in `.name_format: @gray, .`).
+// `stampBase` rewrites it to the owning object's id once the owner is known, so
+// it never survives past the parser.
+const selfRefMarker = "."
+
 // Parser accumulates source files and, on Finalize, builds the game State.
 type Parser struct {
 	state   *model.State
@@ -720,6 +726,10 @@ func stampBase(v *model.Value, owner *model.Object) {
 		if v.Base == nil {
 			v.Base = owner
 		}
+	case model.KindRef:
+		if v.Ref == selfRefMarker {
+			v.Ref = owner.ID
+		}
 	case model.KindArray:
 		for _, e := range v.Array {
 			stampBase(e, owner)
@@ -774,6 +784,13 @@ func parseValue(raw string, base Pos) (*model.Value, error) {
 			return nil, parseErrorf(base, "empty object reference")
 		}
 		return model.NewRef(target), nil
+	}
+
+	// A lone `.` is a self-reference to the object in whose field the value is
+	// declared (e.g. the head noun of a `.name_format`). It parses as a
+	// reference to a transient marker that `stampBase` resolves to the owner.
+	if raw == "." {
+		return model.NewRef(selfRefMarker), nil
 	}
 
 	// Boolean literal.

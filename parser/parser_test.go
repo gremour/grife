@@ -202,6 +202,37 @@ room:
 	assert.Equal(t, "abc, 5", v.Str)
 }
 
+// A `.name_format` (or any list field) may reference its own object with a bare
+// `.`; the `.` resolves to the declaring object (the head noun), exactly as if
+// its id were written.
+func TestDotSelfRefInListField(t *testing.T) {
+	s := mustParse(t, `
+room:
+gray:
+.name: серый
+wolf:
+.name: волк
+.name_format: @gray, .
+silver:
+.name: серебрянный
+key: silver
+.name_format: [@silver, .]
+`)
+	nf := s.Get("wolf").Fields["name_format"]
+	require.Equal(t, model.KindArray, nf.Kind)
+	require.Len(t, nf.Array, 2)
+	assert.Equal(t, model.KindRef, nf.Array[0].Kind)
+	assert.Equal(t, "gray", nf.Array[0].Ref)
+	// `.` became a reference to wolf itself.
+	assert.Equal(t, model.KindRef, nf.Array[1].Kind)
+	assert.Equal(t, "wolf", nf.Array[1].Ref)
+
+	// The bracketed form works the same way.
+	keyNF := s.Get("key").Fields["name_format"]
+	require.Equal(t, model.KindArray, keyNF.Kind)
+	assert.Equal(t, "key", keyNF.Array[1].Ref)
+}
+
 // A reference inside an array to an object declared later resolves in Finalize.
 func TestArrayForwardRef(t *testing.T) {
 	s := mustParse(t, `

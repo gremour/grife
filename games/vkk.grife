@@ -60,7 +60,7 @@ swim: verb
 
 wolf: portable
 .name: волк
-.name_format: @gray
+.name_format: @gray, @wolf
 .desc: Дикий серый волк. Похоже голодный. Палец в рот не клади!
 
 gray:
@@ -105,7 +105,16 @@ forest: distant
 
 dense:
 .name: дремучий
-.syn: темный, непроглядный, опасный
+.syn: @dark, @impenetrable, @dangerous
+
+dark:
+.name: темный
+
+impenetrable:
+.name: непроглядный
+
+dangerous:
+.name: опасный
 
 wheat: predescribed, furniture
 .name: пшеница 

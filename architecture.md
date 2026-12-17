@@ -1091,6 +1091,15 @@ lookAround:          # helper object, NOT a verb
   object in any grammatical case — `взять шкатулку` resolves an object declared
   only as `name: шкатулка` through its accusative `name_vin`. This is implemented
   in `executor.objectNamed`.
+- **The Russian letters `ё`/`е` are interchangeable when matching a word.** An
+  author may spell a name with either letter (`ёлка` vs `елка`), and a player may
+  address an object in either spelling; command parsing folds `ё` → `е` (and
+  `Ё` → `Е`) before comparing. The fold is applied **only to the 
+  yo/е pair** — the rest of the comparison is exact (case, other diacritics are
+  preserved), and it is done by a single shared helper (`executor.wordSame`)
+  used for `name`/`name_*` look-ups (`objectNamed`), `syn` synonyms and role
+  markers alike, so every word the player types is matched case-insensitively
+  with respect to yo.
 - **Russian case generation is kept in the engine as a single Go built-in**:
   `decline_ru(word, case, gender)`. It stays in Go because full Russian
   morphology is far too complex to reimplement in the mini language, and a

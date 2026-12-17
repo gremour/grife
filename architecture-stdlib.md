@@ -218,6 +218,15 @@ go: verb
 - `.syn` — alternative spellings: a single value or an array; each value is a
   string, or a reference to a helper object whose `name` is the alias (used when
   the alias must be declinable and therefore cannot be a bare string).
+
+  **Resolution priority: a `syn` match wins over a `name` match.** When the user
+  types a word that is both some object's `name` and (through a `syn`, including a
+  `syn` reference) another object's alias, the object owning the `syn` resolves.
+  This makes a declinable helper word referenced by `.syn: @mouth` effectively
+  non-addressable by its own name: "рот"/"рта" (the helper's `name`/`name_rod`)
+  address the **owner** of the synonym (the object whose `.syn: @mouth`), whose
+  case forms then apply, not the helper itself (see §7's object lookup and §8's
+  `resolveObject`).
 - `.do` — the action. It is **not** lazy (an explicit `=>` function), so it may
   mutate the state.
 - `.fast` — a hint: the verb does not consume a turn, so `after_turn` skips
@@ -309,7 +318,16 @@ the morphology it needs. An item declares its words in display order in
 **`.name_format`** — an array of object references, structurally the noun analogue
 of the verb's `.template` (deliberately named `.name_format`, not `.template`, so
 the two never collide). The **head noun is the item itself** and must appear in
-`.name_format` where it belongs (it is referenced by its own id).
+`.name_format` where it belongs: it may be referenced by its own id (`[ @silver,
+@key ]`) or, more tersely, **by a bare `.`** — a self-reference to the object in
+whose field the value is declared (`.name_format: @gray, .`). The `.` is parsed
+as a reference to the declaring object, exactly as if written by id.
+
+A `word` object referenced by some item's `.name_format` (other than that item
+itself) is purely a lexeme: it is **not addressable by its own name**. "серый"
+names `wolf`'s descriptor, not an object the player can point at, so the executor
+does not resolve it (see §8.2, `resolveObject`). The head noun's self-reference —
+whether `.` or its own id — keeps that item addressable.
 
 A `word` object carries:
 - `.name` — the token text. **Always a single token: no spaces.** (A token is the
@@ -478,6 +496,11 @@ The verb's argument structure is described by **roles**. A **role** describes a
 **slot** in the verb's syntax template — one argument of the verb. A role is a
 named grife object referenced from `.template` (and possibly from other roles'
 `.roles`); its id is just a name by which it is referenced.
+
+A role object referenced by some verb's `.template` is structural scaffolding,
+**not an addressable noun**: even if it happens to carry a `.name`, the executor
+does not resolve it from player input (see `resolveObject`, §8 resolution). Roles
+are addressed only by the engine when laying out the template.
 
 In the common case a role has a single, unambiguous way to be expressed. Its
 fields are:

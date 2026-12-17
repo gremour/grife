@@ -357,7 +357,7 @@ func synMatches(st *model.State, o *model.Object, word string) bool {
 func synValueMatches(st *model.State, v *model.Value, word string) bool {
 	switch v.Kind {
 	case model.KindString:
-		return v.Str == word
+		return wordSame(v.Str, word)
 	case model.KindRef:
 		ref := st.Get(v.Ref)
 		return ref != nil && objectNamed(st, ref, word)
@@ -375,11 +375,11 @@ var caseSuffixes = []string{"rod", "dat", "vin", "tv", "pr"}
 // "the executor looks up an object not only via `name` but also via the
 // `name_*` forms").
 func objectNamed(st *model.State, o *model.Object, word string) bool {
-	if v, ok := st.Lookup(o, "name"); ok && v.Kind == model.KindString && v.Str == word {
+	if v, ok := st.Lookup(o, "name"); ok && v.Kind == model.KindString && wordSame(v.Str, word) {
 		return true
 	}
 	for _, sfx := range caseSuffixes {
-		if v, ok := st.Lookup(o, "name_"+sfx); ok && v.Kind == model.KindString && v.Str == word {
+		if v, ok := st.Lookup(o, "name_"+sfx); ok && v.Kind == model.KindString && wordSame(v.Str, word) {
 			return true
 		}
 	}
