@@ -2,10 +2,10 @@ package executor
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
+	"github.com/gremour/grife/internal/grifetest"
 	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
 )
@@ -15,18 +15,7 @@ import (
 func loadGame(t *testing.T) *model.State {
 	t.Helper()
 	p := parser.New()
-	for _, f := range []struct{ name, path string }{
-		{"stdlib", "../stdlib/stdru.grife"},
-		{"game", "../examples/testgame.grife"},
-	} {
-		data, err := os.ReadFile(f.path)
-		if err != nil {
-			t.Fatalf("read %s: %v", f.path, err)
-		}
-		if err := p.AddFile(f.name, data); err != nil {
-			t.Fatalf("parse %s: %v", f.path, err)
-		}
-	}
+	grifetest.AddFiles(t, p, "../stdlib/stdru", "../examples/testgame.grife")
 	st, err := p.Finalize()
 	if err != nil {
 		t.Fatalf("finalize: %v", err)
@@ -705,7 +694,7 @@ kitchen: room
 }
 
 // TestNameFormatSelfRefAndHelpers checks that a `.` in `.name_format` is a
-// self-reference to the declaring object (the head noun), and that the 
+// self-reference to the declaring object (the head noun), and that the
 // referenced descriptor words are not addressable by their own name — so
 // `wolf.name_format: @gray, .` keeps "волк" addressing wolf while "серый" (a
 // helper word) resolves to nothing.

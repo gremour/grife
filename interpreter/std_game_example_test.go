@@ -3,6 +3,8 @@ package interpreter
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gremour/grife/model"
@@ -49,9 +51,11 @@ func evalDriver(st *model.State, src string) (*model.Value, error) {
 // move: the player is placed in the kitchen and steps east into the cellar. The
 // example exercises reading and executing real `.grife` sources end to end.
 func Example_game() {
-	stdlib, err := os.ReadFile("../stdlib/stdru.grife")
+	// The stdlib lives as several `.grife` files under stdlib/stdru; load them
+	// all, like grifec does when handed a directory.
+	stdlibEntries, err := os.ReadDir("../stdlib/stdru")
 	if err != nil {
-		fmt.Println("read stdlib error:", err)
+		fmt.Println("read stdlib dir error:", err)
 		return
 	}
 	game, err := os.ReadFile("../examples/testgame.grife")
@@ -60,9 +64,19 @@ func Example_game() {
 		return
 	}
 	p := parser.New()
-	if err := p.AddFile("stdru.grife", stdlib); err != nil {
-		fmt.Println("parse stdlib error:", err)
-		return
+	for _, e := range stdlibEntries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".grife") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("../stdlib/stdru", e.Name()))
+		if err != nil {
+			fmt.Println("read stdlib error:", err)
+			return
+		}
+		if err := p.AddFile(e.Name(), data); err != nil {
+			fmt.Println("parse stdlib error:", err)
+			return
+		}
 	}
 	if err := p.AddFile("testgame.grife", game); err != nil {
 		fmt.Println("parse game error:", err)

@@ -1,0 +1,80 @@
+# Это стандартная библиотека, определяющая базовые механики и объекты в игре,
+# чтобы можно было создавать игры. Компилируйте её со своим файлом игры, чтобы
+# использовать базовый фукционал, либо делайте копию и редактируйте для своих нужд.
+#
+# Объект с информацией об игре и специальными действиями на всякие случаи.
+# Объявите ровно одного наследника `game: *game` и переопределите поля .title,
+# .author, .lang, .tags и если надо .extra. Остальные поля переопределяйте по необходимости.
+#
+# Объекты-синглтоны со звёздочкой в имени (*game, *player) — базы, у которых
+# обязателен ровно один прямой наследник (например "game: *game"). Это проверяет
+# компилятор.
+*game:
+.title: Неизвестная игра
+.author: Неизвестный автор
+.desc: Описание игры
+.lang: unknown
+.tags: []
+.on_compile: => {
+    all = get_all_objects()
+    for obj in all {
+        if not obj.name or obj.inherits(verb) or obj.fixed_case { continue }
+        if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod", obj.gender) }
+        if not obj.name_dat { obj.name_dat = decline_ru(obj.name, "dat", obj.gender) }
+        if not obj.name_vin { obj.name_vin = decline_ru(obj.name, "vin", obj.gender) }
+        if not obj.name_tv  { obj.name_tv  = decline_ru(obj.name, "tv", obj.gender) }
+        if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, "pr", obj.gender) }
+    }
+}
+
+.on_start: => { .intro; look.do() }
+.intro: {
+    "<b>{.title}</b>"
+    "Автор: {.author}"
+    "{.extra? .extra: ""}"
+    "{.desc}"
+    '\nЕсли нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
+}
+.before_turn: verb => { }
+.after_turn: verb => { if not verb.fast{ .turn++ } }
+.turn: 0
+.unknown_verb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
+.unknown_noun: name => { "Не вижу здесь { name }." }
+
+
+# Родительский объект для всех комнат.
+room:
+.title: "<комната>"
+.desc: "<нет описания>"
+.inv: []
+.describe: => {
+    exits = []
+    if .n { exits.append("север") }
+    if .s { exits.append("юг") }
+    if .w { exits.append("запад") }
+    if .e { exits.append("восток") }
+    if .nw { exits.append("северо-запад") }
+    if .ne { exits.append("северо-восток") }
+    if .sw { exits.append("юго-запад") }
+    if .se { exits.append("юго-восток") }
+    base = "<b>{ .title }</b>\n{ .desc }"
+    if len(.inv) > 0 { base = "{base}\nЗдесь есть {describe_inv(.inv)}" }
+    if len(exits) == 0 { "{base}\n<i>Выходов нет</i>" }
+    else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }
+}
+
+# Игрок — камера в мир. `player.location` указывает на текущую комнату.
+# Скрипт игры ОБЯЗАТЕЛЬНО должен объявить объект `player: *player` и определить
+# `.location`, указывающий на стартовую комнату.
+*player:
+.name: я
+.name_rod: себя
+.name_vin: себя
+.name_dat: себе
+.name_tv: собой
+.name_pr: себе
+.describe: => { '{.desc}{len(.inv)>0?"\nУ тебя есть "+describe_inv(.inv):""}' }
+.inv: []
+.inv_limit: none
+.location: none
+.sublocation: none
