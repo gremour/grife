@@ -309,8 +309,8 @@ parse-time error. `arr` only widens reads that opt in.
   because an EOL would otherwise terminate the field. So any string containing an
   EOL forces the quoted form.
 - A quoted string is read **up to the closing quote** — the first unescaped
-  `"`; a `\"` inside the string is a literal quote (content) and does not close
-  it, so a string may contain quoted phrases.
+  quote of the same character; a `\"`/`\'` inside the string is a literal quote
+  (content) and does not close it, so a string may contain quoted phrases.
 - By default a multi-line string is **raw**: physical EOLs, blank lines and the
   indentation of continuation lines are preserved verbatim. This suits code and
   free-form text (e.g. a help screen) that should keep its literal layout.
@@ -339,6 +339,19 @@ parse-time error. `arr` only widens reads that opt in.
   The purpose of the alternate quote is to resolve delimiter conflicts inside
   interpolation, e.g. `"{exits.join(', ')}"` (rather than escaping the inner
   quotes).
+- The **data layer** treats `'...'` as a quoted string exactly like `"..."`,
+  so an unquoted apostrophe is no longer data: `desc: 'Работа огрубила кожу.'`
+  parses as the string `Работа огрубила кожу.` (the outer `'` are dropped), and
+  `\"`/`\'` are the escape forms. An apostrophe inside a double-quoted string
+  (and vice versa) stays literal, matching the code-layer rule. This also makes
+  the parser's quote tracking (continuation lines, comment stripping, function
+  and array splitting) treat both delimiters uniformly.
+- A **quoted string** at the data layer interpolates an unescaped `{ ... }`
+  snippet exactly like an unquoted template: `desc: 'Остался {.n} обрубок'`
+  has the block evaluated lazily and spliced in. A `\{`/`\}` stays a literal
+  brace (so `"Use \{ these \} literally."` reads `Use { these } literally.`), and
+  the head noun self-reference `.` inside such a block refers to the owning
+  object, exactly as in an unquoted template.
 - In the **code layer**, a quoted string may contain `{ ... }` interpolation:
   the embedded expression is evaluated in the current scope and its string form
   is spliced into the literal text, e.g. `"Выходы: {exits.join(', ')}"`. This is
@@ -449,10 +462,24 @@ parse-time error. `arr` only widens reads that opt in.
   contains an element equal to `x` (reference equality, like `==`); `"key" in
   dict` / `"key" in obj` is `true` if the dictionary / object carries that key /
   field (own or inherited); `x in none` is `false` (an undeclared optional
-  collection is empty). Its negation is the **`not in`** operator: `x not in
-  coll` is exactly `not (x in coll)`, and both have the **same precedence**
-  (comparison level). Examples: `if what in player.inv { ... }`,
-  `if "desc" in kitchen { ... }`, `if 9 not in kitchen.stock { ... }`.
+  collection is empty). A lone **non-array** value on the right of `in` is
+  treated as a **one-element array**: `x in v` is `"x == v"` (so `x in singleRef`
+  / `x in singleInt` behave like `x in [singleRef]` / `x in [singleInt]`). The
+  one exception is `"key" in obj`, which stays a field check. This frees authors
+  to declare a collection as a bare single value (`player.inv: @finger`) and
+  still test membership with `in`, matching the §5 single-or-array convention.
+  Its negation is the **`not in`** operator: `x not in coll` is exactly `not (x
+  in coll)`, and both have the **same precedence** (comparison level). Examples:
+  `if what in player.inv { ... }`, `if "desc" in kitchen { ... }`,
+  `if 9 not in kitchen.stock { ... }`.
+- Collection-mutation methods (**`append`**, **`insertAt`**, **`remove`**,
+  **`removeAt`**) follow the same single-value convention: applied to a lone
+  non-array receiver, the value is wrapped in a one-element array, the mutation
+  runs, and the result is **written back to the receiver's lvalue**. A field
+  declared as `.inv: @ref` is thus promoted to an array on its first mutation
+  (`inv.append(x)` / `inv.remove(x)` become meaningful and persist), consistent
+  with the `in` single-value handling and the §5 uniform-collection convention.
+  A receiver that is already an array mutates in place as before.
 - Logical operators: **only** `and`, `or`, `not` (word forms). The symbolic `&&`
   and `||` are **not** part of the language — the word forms are friendlier to
   authors without a programming background.

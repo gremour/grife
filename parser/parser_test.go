@@ -637,6 +637,53 @@ func TestRawMultilineDataLayerInnerQuotes(t *testing.T) {
 	assert.Equal(t, "скажи \"привет\", или просто \"hi\"", v.Str)
 }
 
+// TestSingleQuoteDataLayer verifies that `'...'` delimits a quoted string in
+// the data layer exactly like `"..."`: the outer `'` are dropped, escapes use
+// the `'` form, and an apostrophe inside a double-quoted string stays content.
+func TestSingleQuoteDataLayer(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.desc: 'Годы работы огрубили кожу'\n.quote: \"скажи \\\"hi\\\", а внутри 'апостроф'\"\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "Годы работы огрубили кожу", v.Str)
+
+	q, ok := s.Lookup(s.Get("kitchen"), "quote")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, q.Kind)
+	assert.Equal(t, "скажи \"hi\", а внутри 'апостроф'", q.Str)
+}
+
+// TestSingleQuoteMultilineDataLayer verifies the `m` prefix works with the
+// single-quote delimiter at the data layer.
+func TestSingleQuoteMultilineDataLayer(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.para: m'Line one.\n                Line two.'\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "para")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, v.Kind)
+	assert.Equal(t, "Line one. Line two.", v.Str)
+}
+
+// TestSingleQuoteInterpolatesDataLayer verifies that a quoted string (single or
+// double) at the data layer interpolates an unescaped `{ ... }` snippet exactly
+// like an unquoted template: literal portions are unescaped, blocks are turned
+// into lazy snippet parts, and an escaped `\{` stays a literal brace.
+func TestSingleQuoteInterpolatesDataLayer(t *testing.T) {
+	s := mustParse(t, "kitchen:\n.desc: 'От пальца остался {.n} обрубок'\n.ann: \"Use \\{ these \\} literally.\"\nb: x\nx:\n.n: 7\n")
+	v, ok := s.Lookup(s.Get("kitchen"), "desc")
+	require.True(t, ok)
+	require.Equal(t, model.KindTemplate, v.Kind)
+	require.Len(t, v.Parts, 3)
+	assert.Equal(t, "От пальца остался ", v.Parts[0].Text)
+	require.NotNil(t, v.Parts[1].Block)
+	assert.Contains(t, v.Parts[1].Block.Text, ".n")
+	assert.Equal(t, " обрубок", v.Parts[2].Text)
+
+	ann, ok := s.Lookup(s.Get("kitchen"), "ann")
+	require.True(t, ok)
+	require.Equal(t, model.KindString, ann.Kind)
+	assert.Equal(t, "Use { these } literally.", ann.Str)
+}
+
 func TestUnknownParent(t *testing.T) {
 	p := New()
 	require.NoError(t, p.AddFile("a.grife", []byte("kitchen: room\n")))
@@ -694,6 +741,22 @@ func TestParseErrorUnterminatedBlock(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unterminated { ... } block")
 	assert.Contains(t, err.Error(), "--> a.grife:2:")
+}
+
+// TestParseErrorCaretSpansToken checks that a token-oriented code-layer error
+// underlines exactly the offending token (not the rest of the line). Columns
+// are byte-based, so the caret run equals the token's byte width.
+func TestParseErrorCaretSpansToken(t *testing.T) {
+	_, err := ParseProgram(`{success: 'Вы'}`, model.Pos{File: "b.grife", Line: 1, Col: 1})
+	require.Error(t, err)
+	pe, ok := err.(*ParseError)
+	require.True(t, ok)
+	assert.Equal(t, 1, pe.Pos.Len, "the `:` token is one byte wide")
+
+	out := renderError(err, "{success: 'Вы'}")
+	// Column 9 points at the `:`; the caret line must show a single `^` there.
+	assert.Contains(t, out, "--> b.grife:1:9")
+	assert.Contains(t, out, "        ^")
 }
 
 func TestLeftToRightWins(t *testing.T) {

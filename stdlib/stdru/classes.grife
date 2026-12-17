@@ -4,15 +4,16 @@
 
 named:
 .rn: case => {
-    if not .name_format {
-        return .name
+    words = arr(.name_format)
+    if len(words) == 0 {
+        words = [.]
     }
-    res = []
     cased_name = "name"
     if case != "" and case != none and case != IM {
         cased_name = "name_{case}"
     }
-    for part in arr(.name_format) {
+    res = []
+    for part in words {
         if part.fixed_case {
             res.append(part.name)
         } else {
@@ -30,11 +31,17 @@ portable: named
 # physical-reachability probe behind `take`/`put` (design §Visibility): without
 # it the engine cannot know where a box "lies". Returns none when absent.
 find_holder: item, loc => {
-    if not loc or not loc.inv { return none }
+    if not loc { return none }
     if item in loc.inv { return loc }
-    for holder in loc.inv {
-        if holder.inv {
-            if item in holder.inv { return holder }
+    if item in loc.attached { return loc }
+    for holder in arr(loc.inv) {
+        if holder.inv or holder.attached {
+            inner = find_holder(item, holder)
+            if inner { return inner }
+        }
+    }
+    for holder in arr(loc.attached) {
+        if holder.inv or holder.attached {
             inner = find_holder(item, holder)
             if inner { return inner }
         }
@@ -50,15 +57,17 @@ furniture: predescribed named
 
 distant: predescribed named
 
+attached: predescribed named
+
 describe_inv: inv => {
     describable = [] 
-    for item in inv {
+    for item in arr(inv) {
         if not item.predescribed {
             describable.append(item)
         }
     }
     if len(describable) == 0 {  
-        return "пусто"
+        return none
     }
     if len(describable) == 1 {
         return describable[0].rn(IM)
@@ -75,7 +84,8 @@ container: named
 .is_open: false
 .describe: => {
     desc = .desc? .desc + "\n" : ""
-    "{desc}В {.rn(PR)} {describe_inv(.inv)}"
+    inv = describe_inv(.inv)
+    "{desc}В {.rn(PR)} {inv? inv : "пусто"}"
 }
 .inv_limit: none
 
@@ -83,6 +93,7 @@ surface: named
 .inv: []
 .describe: => {
     desc = .desc? .desc + "\n" : ""
-    "{desc}На {.rn(PR)} {describe_inv(.inv)}"
+    inv = describe_inv(.inv)
+    "{desc}На {.rn(PR)} {inv? inv : "пусто"}"
 }
 .inv_limit: none

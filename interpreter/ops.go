@@ -103,21 +103,30 @@ func (rt *runtime) binaryIn(pos model.Pos, l, r *model.Value) (*model.Value, err
 		return model.NewBool(ok), nil
 	case model.KindRef:
 		// `"field" in obj` reports whether the object carries the field (own or
-		// inherited). The left side must be a string field name.
-		if l.Kind != model.KindString {
-			return nil, rt.errorf(pos, "'in' on an object needs a string field name, got %s", l.Kind)
+		// inherited). The left side must be a string field name. Any other left
+		// operand falls through to the single-value handling below: a lone object
+		// reference on the right is a one-element collection, so `x in obj` is
+		// membership of x in `[obj]` (matching `x in [obj]`).
+		if l.Kind == model.KindString {
+			obj := rt.st.Get(r.Ref)
+			if obj == nil {
+				return model.NewBool(false), nil
+			}
+			_, ok := rt.st.Lookup(obj, l.Str)
+			return model.NewBool(ok), nil
 		}
-		obj := rt.st.Get(r.Ref)
-		if obj == nil {
-			return model.NewBool(false), nil
-		}
-		_, ok := rt.st.Lookup(obj, l.Str)
-		return model.NewBool(ok), nil
 	case model.KindNone:
 		return model.NewBool(false), nil
-	default:
-		return nil, rt.errorf(pos, "cannot use 'in' on %s", r.Kind)
 	}
+	// A single non-array value on the right is treated as a one-element array
+	// (architecture-stdlib.md §5's uniform collection convention): `x in val`
+	// means the same as `x in [val]`. This lets `.inv` declared as a lone `@ref`
+	// be tested for membership without wrapping it in square brackets.
+	eq, err := rt.rawEqual(l, r)
+	if err != nil {
+		return model.NewBool(false), nil
+	}
+	return model.NewBool(eq), nil
 }
 
 func (rt *runtime) binaryAdd(n *model.Binary, l, r *model.Value) (*model.Value, error) {

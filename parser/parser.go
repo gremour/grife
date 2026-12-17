@@ -132,53 +132,53 @@ func isCommentLine(line string) bool {
 // braces inside a string as literal text and respecting the `\"` escape.
 func needsContinuation(line string) bool {
 	depth := 0
-	inQuote := false
+	var q byte
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '\\':
-			// Skip the escaped byte so a '\"' does not toggle the quote.
+			// Skip the escaped byte so a `\"`/`\'` does not toggle the quote.
 			if i+1 < len(line) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, line[i])
 		case '{':
-			if !inQuote {
+			if q == 0 {
 				depth++
 			}
 		case '}':
-			if !inQuote {
+			if q == 0 {
 				depth--
 			}
 		}
 	}
-	return inQuote || depth > 0
+	return q != 0 || depth > 0
 }
 
 // unterminatedReason returns the diagnostic message for a multi-line value that
 // reaches the end of its file still open.
 func unterminatedReason(line string) string {
 	depth := 0
-	inQuote := false
+	var q byte
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '\\':
 			if i+1 < len(line) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, line[i])
 		case '{':
-			if !inQuote {
+			if q == 0 {
 				depth++
 			}
 		case '}':
-			if !inQuote {
+			if q == 0 {
 				depth--
 			}
 		}
 	}
-	if inQuote {
+	if q != 0 {
 		return "unterminated string literal"
 	}
 	if depth > 0 {
@@ -193,12 +193,29 @@ func openPos(line string, ln int) Pos {
 	// The logical line always lives in the same file as the key of the error;
 	// file name is filled in by the caller via addFile context. We only need the
 	// line/column here.
-	qi := strings.IndexByte(line, '"')
+	dqi := strings.IndexByte(line, '"')
+	sqi := -1
+	if dqi < 0 {
+		sqi = strings.IndexByte(line, '\'')
+	}
 	bi := strings.IndexByte(line, '{')
+	q := -1
+	switch {
+	case dqi >= 0 && sqi >= 0:
+		if dqi < sqi {
+			q = dqi
+		} else {
+			q = sqi
+		}
+	case dqi >= 0:
+		q = dqi
+	case sqi >= 0:
+		q = sqi
+	}
 	col := 0
 	switch {
-	case qi >= 0 && (bi < 0 || qi < bi):
-		col = qi + 1
+	case q >= 0 && (bi < 0 || q < bi):
+		col = q + 1
 	case bi >= 0:
 		col = bi + 1
 	default:
@@ -214,21 +231,39 @@ func hasFunction(raw string) bool {
 	return ok
 }
 
-// quoteOpen reports whether line ends inside an unclosed double-quoted string,
-// ignoring braces. It respects the `\"` escape.
+// quoteOpen reports whether line ends inside an unclosed quoted string
+// (double- or single-quoted), ignoring braces. It respects the `\` escape.
 func quoteOpen(line string) bool {
-	inQuote := false
+	var q byte
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '\\':
 			if i+1 < len(line) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, line[i])
 		}
 	}
-	return inQuote
+	return q != 0
+}
+
+// toggleQuote tracks the currently-open string delimiter. q is the open quote
+// (0 when none); c is the current byte. Inside a string only the matching
+// delimiter closes it; outside, either `"` or `'` opens one. So `'` inside a
+// `"`-delimited string (and vice versa) is literal content — the same
+// interchangeable-quote rule the code-layer lexer applies (code.go §scanString).
+func toggleQuote(q, c byte) byte {
+	if q != 0 {
+		if c == q {
+			return 0
+		}
+		return q
+	}
+	if c == '"' || c == '\'' {
+		return c
+	}
+	return 0
 }
 
 // splitFunction splits an explicit `=>` function value `params => body` at the
@@ -236,25 +271,25 @@ func quoteOpen(line string) bool {
 // there is no such separator.
 func splitFunction(raw string) (params, body string, ok bool) {
 	depth := 0
-	inQuote := false
+	var q byte
 	for i := 0; i < len(raw)-1; i++ {
 		switch raw[i] {
 		case '\\':
 			if i+1 < len(raw) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, raw[i])
 		case '{':
-			if !inQuote {
+			if q == 0 {
 				depth++
 			}
 		case '}':
-			if !inQuote {
+			if q == 0 {
 				depth--
 			}
 		case '=':
-			if !inQuote && depth == 0 && raw[i+1] == '>' {
+			if q == 0 && depth == 0 && raw[i+1] == '>' {
 				return strings.TrimSpace(raw[:i]), strings.TrimSpace(raw[i+2:]), true
 			}
 		}
@@ -332,26 +367,26 @@ func splitConstant(line string) (name, value string, ok bool) {
 	}
 
 	depth := 0
-	inQuote := false
+	var q byte
 	i := end
 	for ; i < len(line)-1; i++ {
 		switch line[i] {
 		case '\\':
-			if inQuote && i+1 < len(line) {
+			if q != 0 && i+1 < len(line) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, line[i])
 		case '{':
-			if !inQuote {
+			if q == 0 {
 				depth++
 			}
 		case '}':
-			if !inQuote {
+			if q == 0 {
 				depth--
 			}
 		case '=':
-			if !inQuote && depth == 0 && line[i+1] != '>' && line[i+1] != '=' {
+			if q == 0 && depth == 0 && line[i+1] != '>' && line[i+1] != '=' {
 				// Trim trailing spaces off the name.
 				name := strings.TrimSpace(line[:i])
 				if !isIdentifier(name) {
@@ -365,23 +400,23 @@ func splitConstant(line string) (name, value string, ok bool) {
 }
 
 // stripComment removes a trailing '#'-comment from line, leaving any '#'
-// that appears inside a double-quoted string literal untouched. A '#' starts a
+// that appears inside a quoted string literal untouched. A '#' starts a
 // comment and runs to the end of the PHYSICAL line (a multi-line value keeps its
-// following lines). A '\\"' inside a string does not close it, so it is not
+// following lines). A '\\' inside a string does not close it, so it is not
 // treated as a quote boundary.
 func stripComment(line string) string {
-	inQuote := false
+	var q byte
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '\\':
 			// Skip the escaped character so a '\"' does not toggle the quote.
-			if inQuote && i+1 < len(line) {
+			if q != 0 && i+1 < len(line) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, line[i])
 		case '#':
-			if !inQuote {
+			if q == 0 {
 				// Comment runs to the end of this physical line; any further
 				// lines (part of a multi-line value) are kept.
 				if nl := strings.IndexByte(line[i:], '\n'); nl < 0 {
@@ -933,16 +968,16 @@ func parseValue(raw string, base Pos) (*model.Value, error) {
 		return model.NewFloat(f), nil
 	}
 
-	// Multistring literal: `m"..."` folds physical EOLs (single EOL -> space,
-	// blank line -> one EOL). A plain `"..."` keeps physical line breaks
-	// verbatim (raw).
-	if len(raw) >= 2 && raw[0] == 'm' && raw[1] == '"' {
-		return parseQuoted(raw[1:], base, true)
+	// Multistring literal: `m"..."` / `m'...'` folds physical EOLs (single EOL
+	// -> space, blank line -> one EOL). A plain `"..."` / `'...'` keeps physical
+	// line breaks verbatim (raw).
+	if len(raw) >= 2 && raw[0] == 'm' && (raw[1] == '"' || raw[1] == '\'') {
+		return parseQuoted(raw[1:], base, true, raw[1])
 	}
 
-	// Quoted string.
-	if raw[0] == '"' {
-		return parseQuoted(raw, base, false)
+	// Quoted string (`"` or `'`).
+	if raw[0] == '"' || raw[0] == '\'' {
+		return parseQuoted(raw, base, false, raw[0])
 	}
 
 	// Otherwise: unquoted string, possibly containing { ... } code blocks.
@@ -1073,21 +1108,21 @@ func parseBareArray(raw string, base Pos) (*model.Value, error) {
 // raw's position for diagnostics.
 func matchingBracket(raw string, start int, base Pos) (int, error) {
 	depth := 0
-	inQuote := false
+	var q byte
 	for i := start; i < len(raw); i++ {
 		switch raw[i] {
 		case '\\':
-			if inQuote && i+1 < len(raw) {
+			if q != 0 && i+1 < len(raw) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, raw[i])
 		case '[':
-			if !inQuote {
+			if q == 0 {
 				depth++
 			}
 		case ']':
-			if !inQuote {
+			if q == 0 {
 				depth--
 				if depth == 0 {
 					return i, nil
@@ -1110,34 +1145,34 @@ type elemSpan struct{ start, end int }
 func splitTopLevel(s string) []elemSpan {
 	var spans []elemSpan
 	bracket, brace := 0, 0
-	inQuote := false
+	var q byte
 	start := 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
-			if inQuote && i+1 < len(s) {
+			if q != 0 && i+1 < len(s) {
 				i++
 			}
-		case '"':
-			inQuote = !inQuote
+		case '"', '\'':
+			q = toggleQuote(q, s[i])
 		case '[':
-			if !inQuote {
+			if q == 0 {
 				bracket++
 			}
 		case ']':
-			if !inQuote {
+			if q == 0 {
 				bracket--
 			}
 		case '{':
-			if !inQuote {
+			if q == 0 {
 				brace++
 			}
 		case '}':
-			if !inQuote {
+			if q == 0 {
 				brace--
 			}
 		case ',':
-			if !inQuote && bracket == 0 && brace == 0 {
+			if q == 0 && bracket == 0 && brace == 0 {
 				spans = append(spans, elemSpan{start, i})
 				start = i + 1
 			}
@@ -1186,28 +1221,35 @@ func expandRefWords(raw string) ([]elemSpan, bool) {
 	return spans, true
 }
 
-// parseQuoted parses a double-quoted string. Escapes follow the architecture:
-// `\\` -> `\`, `\"` -> `"`, `\n` -> newline, `\{`/`\}` or any `\x` drop the slash
-// and yield `x`. A `{` (not escaped) may open an embedded snippet; that is left
-// for the interpreter stage, so for now a quoted string with an unescaped `{`
-// is produced as a plain string. Physical EOLs (real line breaks in the source)
-// are folded before unescaping when fold is true: a single EOL -> space, a blank
-// line (two EOLs) -> one EOL; when fold is false the line breaks are preserved
-// verbatim. base is the position of raw's first byte. The `m` prefix before the
-// opening quote selects fold mode; a plain `"..."` is raw.
-func parseQuoted(raw string, base Pos, fold bool) (*model.Value, error) {
+// parseQuoted parses a quoted string delimited by q (`"` or `'`).
+// Escapes follow the architecture: `\\` -> `\`, `\q` -> `q`, `\n` -> newline,
+// `\{`/`\}` or any `\x` drop the slash and yield `x`. A `{` (not escaped) may
+// open an embedded snippet; that is left for the interpreter stage, so for now
+// a quoted string with an unescaped `{` is produced as a plain string.
+// Physical EOLs (real line breaks in the source) are folded before unescaping
+// when fold is true: a single EOL -> space, a blank line (two EOLs) -> one EOL;
+// when fold is false the line breaks are preserved verbatim. base is the
+// position of raw's first byte. The `m` prefix before the opening quote selects
+// fold mode; a plain `"`/`'` string is raw.
+//
+// A quoted string that contains an unescaped `{ ... }` is an **interpolated
+// template** (the same slice semantics as an unquoted template): each block is
+// evaluated lazily by the interpreter and spliced into the literal text, while
+// literal portions are unescaped as above. A `\{` is a literal brace and does not
+// open a block. Thus `'От пальца остался {.n} обрубок.'` interpolates `.n`.
+func parseQuoted(raw string, base Pos, fold bool, q byte) (*model.Value, error) {
 	body := raw[1:]
-	// Locate the closing quote — the first unescaped `"`. A `\"` inside the
+	// Locate the closing quote — the first unescaped `q`. A `\q` inside the
 	// string is a literal quote (content) and does not close it. This lets a
 	// string contain quoted phrases and keeps the closing brace/quote detection
-	// correct; without it an inner `"` would terminate the literal early.
+	// correct; without it an inner `q` would terminate the literal early.
 	end := -1
 	for i := 0; i < len(body); i++ {
 		if body[i] == '\\' {
 			i++ // skip the escaped byte, e.g. `\"`
 			continue
 		}
-		if body[i] == '"' {
+		if body[i] == q {
 			end = i
 			break
 		}
@@ -1224,6 +1266,53 @@ func parseQuoted(raw string, base Pos, fold bool) (*model.Value, error) {
 	if fold {
 		content = foldEOLs(content)
 	}
+
+	// Interpolated template fallback: if the content holds an unescaped `{`,
+	// splice `{ ... }` blocks into the literal text (evaluated lazily by the
+	// interpreter), like an unquoted template. Literal portions are unescaped.
+	if hasUnescapedBrace(content) {
+		var parts []model.Part
+		lit := strings.Builder{}
+		i := 0
+		for i < len(content) {
+			c := content[i]
+			if c == '\\' {
+				if i+1 >= len(content) {
+					break
+				}
+				next := content[i+1]
+				if next == '{' || next == '}' {
+					// `\{` / `\}`: a literal brace, not a block boundary.
+					lit.WriteByte(next)
+					i += 2
+					continue
+				}
+				lit.WriteByte(unescapeByte(q, next))
+				i += 2
+				continue
+			}
+			if c == '{' {
+				if lit.Len() > 0 {
+					parts = append(parts, model.Part{Text: lit.String()})
+					lit.Reset()
+				}
+				block, next, err := readBlock(content, i, base)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, model.Part{Block: block})
+				i = next
+				continue
+			}
+			lit.WriteByte(c)
+			i++
+		}
+		if lit.Len() > 0 {
+			parts = append(parts, model.Part{Text: lit.String()})
+		}
+		return &model.Value{Kind: model.KindTemplate, Parts: parts}, nil
+	}
+
 	var sb strings.Builder
 	for i := 0; i < len(content); i++ {
 		c := content[i]
@@ -1235,8 +1324,8 @@ func parseQuoted(raw string, base Pos, fold bool) (*model.Value, error) {
 			switch next {
 			case '\\':
 				sb.WriteByte('\\')
-			case '"':
-				sb.WriteByte('"')
+			case q:
+				sb.WriteByte(q)
 			case 'n':
 				sb.WriteByte('\n')
 			default:
@@ -1249,6 +1338,36 @@ func parseQuoted(raw string, base Pos, fold bool) (*model.Value, error) {
 		sb.WriteByte(c)
 	}
 	return model.NewString(sb.String()), nil
+}
+
+// unescapeByte maps a single escaped content byte to its unescape target,
+// matching the plain-string switch in parseQuoted.
+func unescapeByte(q, next byte) byte {
+	switch next {
+	case '\\':
+		return '\\'
+	case q:
+		return q
+	case 'n':
+		return '\n'
+	default:
+		return next
+	}
+}
+
+// hasUnescapedBrace reports whether s contains a `{` not preceded by a `\` (i.e.
+// a snippet opener rather than an escaped literal brace).
+func hasUnescapedBrace(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == '{' {
+			return true
+		}
+	}
+	return false
 }
 
 // parseTemplate parses an unquoted value that may contain `{ ... }` blocks. If
@@ -1355,24 +1474,25 @@ const maxBlockNesting = 64
 //   - nesting depth is guarded by maxBlockNesting.
 func readBlock(raw string, at int, base Pos) (*model.Snippet, int, error) {
 	depth := 0
-	inStr := false
+	var stq byte // currently-open string delimiter (0 when none)
 	for i := at; i < len(raw); i++ {
 		c := raw[i]
-		if inStr {
+		if stq != 0 {
 			// Inside a string literal: braces are text. Honor the C-style
-			// escape that makes a `"` literal, and skip the char after `\`.
+			// escape that makes the delimiter literal, and skip the char after
+			// `\`.
 			if c == '\\' && i+1 < len(raw) {
 				i++
 				continue
 			}
-			if c == '"' {
-				inStr = false
+			if c == stq {
+				stq = 0
 			}
 			continue
 		}
 		switch c {
-		case '"':
-			inStr = true
+		case '"', '\'':
+			stq = c
 		case '\\':
 			// `\{` / `\}` are literal braces: consume them without touching
 			// depth. Any other `\x` is unchanged and does not affect depth.

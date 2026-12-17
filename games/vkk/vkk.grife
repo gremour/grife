@@ -9,10 +9,31 @@ game: *game
 .lang: ru
 .tags: demo
 .extra: e-mail: gremour@mail.ru
+.after_turn: => {
+    super()
+    if wolf in east_side.inv and goat in east_side.inv and cabbage in east_side.inv {
+        "Цель достигнута!"
+        game.end(true)
+        return
+    }
+    loc = player.location == west_side? east_side : west_side
+    if wolf in loc.inv and goat in loc.inv {
+        "Волк съел козу!"
+        game.end(false)
+        return
+    }
+   if cabbage in loc.inv and goat in loc.inv {
+        "Коза съела капусту!"
+        game.end(false)
+        return
+    }
+}
 
 player: *player
 .location: @west_side
 .desc: Обычный крестьянин, немного подуставший от бесконечной работы в полях.
+.inv_limit: 1
+.attached: @finger
 
 west_side: room
 .title: На краю поля
@@ -27,7 +48,7 @@ west_side: room
 east_side: room
 .title: На окраине леса
 .desc: m"На этой стороне развернулся плотный дремучий лес.
-На востоке журчит всё та же быстрая река.
+На западе журчит всё та же быстрая река.
 
 На берегу реки стоит лодка."
 .noexit: "Пораздумав, ты решил не идти в лес. Там могут быть разбойники!"
@@ -35,8 +56,8 @@ east_side: room
 
 boat: surface furniture
 .name: лодка
-.desc: Старенькая деревянная лодка. Тесная, для одного человека. Может ещё мешок картошки поместится.
-.inv_limit: 1
+.desc: Старенькая деревянная лодка. Тесная, для одного человека.
+.inv_limit: 0
 
 swim: verb
 .name: плыть
@@ -44,6 +65,13 @@ swim: verb
 .template: @role_go_where
 .optional: @role_go_where
 .do: where => {
+    if where == none {
+        return "Куда плыть?"
+    }
+    if not player.sublocation {
+        "Для пересечения реки надо использовать лодку"
+    }
+    if not player.location { return "Твоё местоположение неизвестно." }
     if where != east and where != west {
         return "Не время для сплава по реке."
     }
@@ -53,16 +81,23 @@ swim: verb
     if where == west and player.location == west_side {
         return "В поле не уплыть"
     }
-    plaer.location.inv.remove(boat)
-    where.inv.append(boat)
-    move_player(where)
+    target = none
+    if where == west {
+        target = west_side
+    } else {
+        target = east_side
+    }
+    player.location.inv.remove(boat)
+    target.inv.append(boat)
+    move_player(target)
 }
 
 wolf: portable
 .name: волк
 .name_format: @gray .
 .anima: true
-.desc: Дикий серый волк. Похоже голодный. Палец в рот не клади!
+.desc: Дикий серый волк. Похоже голодный. Палец в пасть не клади!
+.attached: @maw
 
 gray:
 .name: серый
@@ -134,3 +169,35 @@ rip_off: verb
 .do: => {
     "Барин велел не трогать пшеницу. Не надо."
 }
+
+finger: predescribed attached
+.name: палец
+.desc: '{.eaten? "От пальца остался обрубок. Точнее обкусок." : "Годы работы в поле огрубили и укрепили кожу."}'
+.on_put_into: where => {
+    maw.inv.remove(.)
+    player.inv.append(.)
+    if .eaten {
+        return "Остальные пальцы ещё пригодятся."
+    }
+    .eaten = true
+    m"Волк отгрыз палец и начал с удовольствием жевать. Это больно!
+    Прожевав, волк проглотил и посмотрел с надеждой на добавку."
+}
+.eaten: false
+
+maw: predescribed container attached
+.name: пасть
+.name_format: . @of_wolf
+.syn: @mouth
+.desc: "Обычная клыкастая пасть волка"
+
+mouth:
+.name: рот
+
+of_wolf:
+.name: волк
+.name_rod: волка
+.name_dat: волка
+.name_vin: волка
+.name_tv: волка
+.name_pr: волка

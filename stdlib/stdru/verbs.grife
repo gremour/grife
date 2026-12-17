@@ -67,17 +67,20 @@ exit: verb
 .name: выход
 .do: => { builtin.exit() }
 .fast: true
+.game_end: true
 
 help: verb
 .name: помощь
 .do: "Это интерактивная игра. Пиши команды текстом, например:
 помощь: покажет эту подсказку;
+выход: выйти из игры (в консольном плеере работает Ctrl+C);
 осмотреться: (или просто \"осм\", или \"о\" покажет описание локации, в которой ты находишься;
 идти восток: (или просто \"восток\", или \"в\"): перейти в другую локацию на востоке;
 выход: завершить игру.
 ... TODO 
 "
 .fast: true
+.game_end: true
 
 # Осмотреть: отображает описание объекта
 look: verb
@@ -112,12 +115,12 @@ go: verb
 .do: dir => {
     if not dir { return "Куда ты хочешь пойти?" }
     if not dir.field { return "Нет такого направления." }
-    curLoc = player.location
-    if not curLoc { return "Твоё местоположение неизвестно." }
-    target = curLoc[dir.field]
+    cur_loc = player.location
+    if not cur_loc { return "Твоё местоположение неизвестно." }
+    target = cur_loc[dir.field]
     if not target {
-        if curloc.noexit {
-            return curloc.noexit
+        if cur_loc.noexit {
+            return cur_loc.noexit
         } else {
             return "Нет выхода в этом направлении."
         }
@@ -140,26 +143,34 @@ take: verb
 .template: @role_what @role_from_surface
 .do: what, from => {
     if not what { return "Что ты хочешь взять?" }
-    if not what.inherits(portable) { return "{what.rn(VIN)} не унести." }
 
     holder = none
     if from {
-        if what not in from.inv {
+        if what not in from.inv and what not in arr(from.attached) {
             return "Здесь этого нет."
+        }
+        holder = from
+        if what in arr(holder.attached) {
+            return "{what.rn(VIN)} не оторвать."
         }
     } else {
         holder = find_holder(what, player.location)
         if not holder {
             return "Здесь этого нет."
         }
+        if what in arr(holder.attached) {
+            return "{what.rn(VIN)} не оторвать."
+        }
     }
+
+    if not what.inherits(portable) { return "{what.rn(VIN)} не унести." }
 
     if player.inv_limit and len(player.inv) >= player.inv_limit {
         return "У тебя слишком много предметов"
     }
 
     source = from? from: holder
-    source.inv.remove(what)    
+    source.inv.remove(what)
     player.inv.append(what)
     "Ты взял {what.rn(VIN)}."
 }
@@ -176,7 +187,7 @@ take_from: verb
 
 put: verb
 .name: положить
-.syn: поставить, класть, положи
+.syn: положи, поставить, поставь, клади, класть, оставить, оставь, бросить, брось 
 .template: @role_what @role_onto
 .do: what, onto => {
     if not what { return "Что ты хочешь положить?" }
@@ -190,6 +201,10 @@ put: verb
     player.inv.remove(what)
     target.inv.append(what)
     "Ты положил {what.name_vin}."
+    if what.on_put_into {
+        what.on_put_into(onto)
+    }
+    none
 }
 
 get_in: verb

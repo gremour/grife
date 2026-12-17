@@ -113,7 +113,7 @@ func ParseProgram(text string, pos model.Pos) (*model.Program, error) {
 		return nil, err
 	}
 	if p.cur().kind != tokEOF {
-		return nil, parseErrorf(p.cur().pos, "unexpected token %q", p.cur().text)
+		return nil, parseTokErrorf(p.cur().pos, p.cur().text, "unexpected token %q", p.cur().text)
 	}
 	return &model.Program{Body: body}, nil
 }
@@ -324,7 +324,7 @@ func (lx *codeLexer) scanOne() error {
 		if isIdentStart(c) {
 			return lx.scanIdent()
 		}
-		return parseErrorf(lx.pos, "unexpected character %q", string(rune(c)))
+		return parseTokErrorf(lx.pos, string(rune(c)), "unexpected character %q", string(rune(c)))
 	}
 	return nil
 }
@@ -369,7 +369,7 @@ func (lx *codeLexer) scanBang() error {
 		lx.emit(tokNeq, "!=")
 		return nil
 	}
-	return parseErrorf(lx.pos, "unexpected character %q", "!")
+	return parseTokErrorf(lx.pos, "!", "unexpected character %q", "!")
 }
 
 func (lx *codeLexer) scanLt() error {
@@ -686,7 +686,7 @@ func parseInterpExpr(text string, pos model.Pos) (model.Expr, error) {
 		return nil, err
 	}
 	if p.cur().kind != tokEOF {
-		return nil, parseErrorf(p.cur().pos, "unexpected token %q in interpolation", p.cur().text)
+		return nil, parseTokErrorf(p.cur().pos, p.cur().text, "unexpected token %q in interpolation", p.cur().text)
 	}
 	return e, nil
 }
@@ -741,7 +741,7 @@ func (p *codeParser) peek(off int) token {
 // expect consumes the current token, demanding it be kind k, else errors.
 func (p *codeParser) expect(k tokenKind, what string) (token, error) {
 	if p.cur().kind != k {
-		return token{}, parseErrorf(p.cur().pos, "expected %s, found %q", what, p.cur().text)
+		return token{}, parseTokErrorf(p.cur().pos, p.cur().text, "expected %s, found %q", what, p.cur().text)
 	}
 	return p.advance(), nil
 }
@@ -949,7 +949,7 @@ func (p *codeParser) parseFor() (model.Stmt, error) {
 
 	// Header must be `in` or `(`/expression — a `{` here would be malformed.
 	if p.cur().kind == tokLBrace {
-		return nil, parseErrorf(p.cur().pos, "expected a loop header before '{'")
+		return nil, parseTokErrorf(p.cur().pos, p.cur().text, "expected a loop header before '{'")
 	}
 
 	// Try the `for x in seq` form: an identifier directly followed by `in`.
@@ -1327,7 +1327,7 @@ func (p *codeParser) parseIndex() (lo, hi model.Expr, isSlice bool, err error) {
 		p.advance()
 		return lo, nil, false, nil
 	default:
-		return nil, nil, false, parseErrorf(p.cur().pos, "expected ']'")
+		return nil, nil, false, parseTokErrorf(p.cur().pos, p.cur().text, "expected ']'")
 	}
 }
 
@@ -1372,7 +1372,7 @@ func (p *codeParser) parsePrimary() (model.Expr, error) {
 		p.advance()
 		return &model.FieldRef{Pos: t.pos, Name: t.text}, nil
 	case tokIf, tokElse, tokFor, tokIn, tokBreak, tokContinue, tokReturn:
-		return nil, parseErrorf(t.pos, "unexpected keyword %q in expression", t.text)
+		return nil, parseTokErrorf(t.pos, t.text, "unexpected keyword %q in expression", t.text)
 	case tokLBracket: // array literal `[e1, e2, ...]`
 		p.advance()
 		return p.parseArrayLit(t.pos)
@@ -1387,7 +1387,7 @@ func (p *codeParser) parsePrimary() (model.Expr, error) {
 		}
 		return e, nil
 	default:
-		return nil, parseErrorf(t.pos, "unexpected token %q in expression", t.text)
+		return nil, parseTokErrorf(t.pos, t.text, "unexpected token %q in expression", t.text)
 	}
 }
 
@@ -1446,13 +1446,13 @@ func numberLit(t token) (model.Expr, error) {
 	if strings.ContainsAny(text, ".eE") {
 		f, err := strconv.ParseFloat(text, 64)
 		if err != nil {
-			return nil, parseErrorf(t.pos, "invalid float literal %q", text)
+			return nil, parseTokErrorf(t.pos, text, "invalid float literal %q", text)
 		}
 		return &model.FloatLit{Pos: t.pos, Val: f}, nil
 	}
 	n, err := strconv.ParseInt(text, 10, 64)
 	if err != nil {
-		return nil, parseErrorf(t.pos, "invalid integer literal %q", text)
+		return nil, parseTokErrorf(t.pos, text, "invalid integer literal %q", text)
 	}
 	return &model.IntLit{Pos: t.pos, Val: n}, nil
 }

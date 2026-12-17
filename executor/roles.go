@@ -104,58 +104,105 @@ type roleTokenizer struct {
 }
 
 // fillRole tries to match one `.template` role (a leaf or a combined role) to
-// the remaining tokens. A marked leaf prefers an explicit marker; if the marker
-// is absent, a bare token that satisfies the leaf's `.of` class fills it (and
-// the marker is inferred). A bare leaf (no marker) simply takes the first
-// remaining object token.
+// the remaining tokens, in two phases. Phase 1: a leaf whose explicit marker
+// appears in the input wins — an explicit marker always takes priority over the
+// inferred fallback. Phase 2: if no leaf's marker is written out, a leaf may be
+// filled by a bare token that satisfies the leaf's `.of` class; for a marked
+// leaf this means the marker was forgotten, and it is echoed back (§8.6). A
+// bare leaf (no marker) simply takes the first remaining object token.
 func (m *roleTokenizer) fillRole(roleID string) slotFill {
-	for _, leafID := range m.leafRoles(roleID) {
+	leaves := m.leafRoles(roleID)
+	if len(leaves) == 0 {
+		return slotFill{}
+	}
+	// Phase 1: an explicit marker in the input wins. Scan every leaf's marker
+	// first, so a leaf whose marker is present is preferred even when an earlier
+	// leaf could fill the same argument by inferring its own marker — otherwise
+	// the written-out marker would be left over as an unmatched noun (e.g. in a
+	// combined onto role, "на бу мешок" must not let the "на" leaf swallow the
+	// argument and strand the explicit "в" of "в лодку").
+	if f, ok := m.fillExplicitMarker(leaves); ok {
+		return f
+	}
+	// Phase 2: infer a forgotten marker (or fill a bare leaf) with the first
+	// remaining token that fits the leaf's `.of` class.
+	for _, leafID := range leaves {
+		leaf := m.st.Get(leafID)
+		if leaf == nil {
+			continue
+		}
+		of := m.roleClass(leaf)
+		names := listStrings(m.st, leaf, "names")
+		if obj, idx, multi, n := m.nextFitting(of); obj != nil {
+			m.consume(idx, idx+n-1)
+			inf := len(names) > 0
+			var marker string
+			if inf {
+				marker = strings.Join(names, " ")
+			}
+			word := m.tokens[idx]
+			if multi {
+				word = strings.Join(m.tokens[idx:idx+n], " ")
+			}
+			return slotFill{filled: true, objID: obj.ID, tokenWord: word, inferredMarker: inf, marker: marker}
+		}
+	}
+	return slotFill{}
+}
+
+// fillExplicitMarker tries, for each leaf in turn, to fill it using a marker
+// that is written out in the input: the leaf's marker sequence at some position,
+// followed by an object token whose object fits the leaf's `.of` class (either a
+// multiword name phrase or a single word). Returns false when no leaf's marker
+// is present (or the token behind a present marker is unusable).
+func (m *roleTokenizer) fillExplicitMarker(leaves []string) (slotFill, bool) {
+	for _, leafID := range leaves {
 		leaf := m.st.Get(leafID)
 		if leaf == nil {
 			continue
 		}
 		names := listStrings(m.st, leaf, "names")
-		// `.of` names the class the role's object must belong to. The author
-		// writes it as a bare reference to the class object (`.of: surface`),
-		// which the parser stores as a ref; accept both a ref (use its id) and a
-		// plain string, so the class filter is honoured.
-		of := ""
-		if v, ok := m.st.Lookup(leaf, "of"); ok {
-			switch v.Kind {
-			case model.KindString:
-				of = v.Str
-			case model.KindRef:
-				of = v.Ref
-			}
+		if len(names) == 0 {
+			continue
 		}
-
-		if len(names) > 0 {
-			// Prefer an explicit marker sequence in the input.
-			if pos := m.findMarker(names); pos >= 0 {
-				objIdx := pos + len(names)
-				if objIdx < len(m.tokens) && !m.used[objIdx] {
-					word := m.tokens[objIdx]
-					if obj := m.resolveObject(word); obj != nil && classFits(m.st, obj, of) {
-						m.consume(pos, objIdx)
-						return slotFill{filled: true, objID: obj.ID, tokenWord: word}
-					}
+		of := m.roleClass(leaf)
+		// Prefer an explicit marker sequence in the input.
+		if pos := m.findMarker(names); pos >= 0 {
+			objIdx := pos + len(names)
+			if objIdx < len(m.tokens) && !m.used[objIdx] {
+				// A multiword name phrase takes priority over a single word, so
+				// "в пасть волка" resolves `maw` (name_format `. @of_wolf`) and
+				// consumes both tokens instead of leaving "волка" as leftover.
+				if obj, n := m.matchPhraseAt(objIdx, of); obj != nil {
+					m.consume(pos, objIdx+n-1)
+					word := strings.Join(m.tokens[objIdx:objIdx+n], " ")
+					return slotFill{filled: true, objID: obj.ID, tokenWord: word}, true
+				}
+				word := m.tokens[objIdx]
+				if obj := m.resolveObject(word); obj != nil && classFits(m.st, obj, of) {
+					m.consume(pos, objIdx)
+					return slotFill{filled: true, objID: obj.ID, tokenWord: word}, true
 				}
 			}
 		}
+	}
+	return slotFill{}, false
+}
 
-		// Fallback: fill with a bare token that fits `.of`. For a marked role
-		// this means the marker was forgotten, so we record it for the echo.
-		if obj, idx := m.nextFitting(of); obj != nil {
-			m.consume(idx, idx)
-			inf := len(names) > 0
-			marker := ""
-			if inf {
-				marker = strings.Join(names, " ")
-			}
-			return slotFill{filled: true, objID: obj.ID, tokenWord: m.tokens[idx], inferredMarker: inf, marker: marker}
+// roleClass returns the `.of` class object id a role leaf filters its object by,
+// or "" for no filter. The author writes it as a bare reference to the class
+// object (`.of: surface`), which the parser stores as a ref; accept both a ref
+// (use its id) and a plain string, so the class filter is honoured.
+func (m *roleTokenizer) roleClass(leaf *model.Object) string {
+	if v, ok := m.st.Lookup(leaf, "of"); ok {
+		switch v.Kind {
+		case model.KindString:
+			return v.Str
+		case model.KindRef:
+			return v.Ref
 		}
 	}
-	return slotFill{}
+	return ""
 }
 
 // leafRoles expands a role into its leaf roles: a leaf (no `.roles`) is itself;
@@ -193,22 +240,110 @@ outer:
 	return -1
 }
 
-// nextFitting returns the first unused token that resolves to an object of the
-// given class (`of`, or any object when empty) and its index, or nil/-1.
-func (m *roleTokenizer) nextFitting(of string) (*model.Object, int) {
-	for i, t := range m.tokens {
+// nextFitting returns the first unused token (or multiword name phrase) that
+// resolves to an object of the given class (`of`, or any object when empty), its
+// start index, whether it was a multiword phrase, and its length. A multiword
+// `name_format` phrase is tried before a single word at each position. Returns
+// nil/-1 when nothing fits.
+func (m *roleTokenizer) nextFitting(of string) (*model.Object, int, bool, int) {
+	for i := range m.tokens {
 		if m.used[i] {
 			continue
 		}
-		obj := m.resolveObject(t)
-		if obj == nil {
-			continue
+		if obj, n := m.matchPhraseAt(i, of); obj != nil {
+			return obj, i, true, n
 		}
-		if classFits(m.st, obj, of) {
-			return obj, i
+		if obj := m.resolveObject(m.tokens[i]); obj != nil && classFits(m.st, obj, of) {
+			return obj, i, false, 1
 		}
 	}
-	return nil, -1
+	return nil, -1, false, 0
+}
+
+// matchPhraseAt tries to match a multiword `name_format` phrase (two or more
+// parts) against a run of consecutive unused tokens beginning at idx, returning
+// the object (of the given class) and the number of tokens its phrase spans. The
+// longest matching phrase wins. A phrase part is matched against a token via the
+// same per-word address check as a single noun (name plus `name_*` case forms).
+//
+// Parts referenced by an object's own `name_format` are the object's declared
+// phrase, so they are matched even if they are non-addressable helpers elsewhere;
+// only the head object itself (the phrase owner) must be addressable (not in
+// `noname`). Returns nil when no multiword object fits.
+func (m *roleTokenizer) matchPhraseAt(idx int, of string) (*model.Object, int) {
+	var best *model.Object
+	bestLen := 0
+	for _, o := range m.st.Objects() {
+		if strings.HasPrefix(o.ID, "*") {
+			continue
+		}
+		if m.noname[o.ID] {
+			continue
+		}
+		parts := m.phraseParts(o)
+		if len(parts) < 2 || idx+len(parts) > len(m.tokens) {
+			continue
+		}
+		unused := true
+		for k := 0; k < len(parts); k++ {
+			if m.used[idx+k] {
+				unused = false
+				break
+			}
+		}
+		if !unused {
+			continue
+		}
+		ok := true
+		for k, part := range parts {
+			// A phrase part matches its own name/case forms or one of its syn
+			// synonyms, so a head "пасть" is also addressable through its
+			// synonym "рот" inside the phrase, mirroring the single-word path.
+			if !phrasePartNamed(m.st, part, m.tokens[idx+k]) {
+				ok = false
+				break
+			}
+		}
+		if ok && classFits(m.st, o, of) && len(parts) > bestLen {
+			best = o
+			bestLen = len(parts)
+		}
+	}
+	return best, bestLen
+}
+
+// phrasePartNamed reports whether a phrase part object matches a single token:
+// by its own `name`/`name_*` case forms or by one of its `syn` synonyms. This
+// mirrors the single-word `resolveObject` path but restricted to the specific
+// part, so a head noun with a `.syn` (e.g. `пасть` ↔ `рот`) is addressable both
+// ways inside a multiword phrase.
+func phrasePartNamed(st *model.State, part *model.Object, word string) bool {
+	return objectNamed(st, part, word) || synMatches(st, part, word)
+}
+
+// phraseParts returns the objects whose single-word names form o's addressable
+// name phrase, in order, as declared by o's `.name_format`. A self-reference
+// (`.`) resolves to o itself; a referenced helper object resolves to that
+// object. Returns nil when o has no `.name_format` (such an object is matched by
+// the single-word path).
+func (m *roleTokenizer) phraseParts(o *model.Object) []*model.Object {
+	refs := listRefs(m.st, o, "name_format")
+	if len(refs) == 0 {
+		return nil
+	}
+	parts := make([]*model.Object, 0, len(refs))
+	for _, id := range refs {
+		if id == o.ID {
+			parts = append(parts, o)
+			continue
+		}
+		ref := m.st.Get(id)
+		if ref == nil {
+			return nil
+		}
+		parts = append(parts, ref)
+	}
+	return parts
 }
 
 // resolveObject returns the object whose `syn` synonyms or `name` matches word,
