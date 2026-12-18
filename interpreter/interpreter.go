@@ -34,14 +34,16 @@ func Evaluate(st *model.State, base *model.Object, prog *model.Program, lazy boo
 // parameters (for `=>` functions). params is the raw parameter list text (a
 // comma-separated string); when nil, no parameters are bound.
 func EvaluateArgs(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, error) {
-	v, dbg, prt, _, err := evaluate(st, base, prog, params, args, lazy, nil)
+	v, dbg, prt, _, _, err := evaluate(st, base, prog, params, args, lazy, nil)
 	return v, dbg, prt, err
 }
 
-// EvaluateRun evaluates like EvaluateArgs but also reports whether the program
-// requested the game to end (the `exit` builtin was called). The executor uses
-// it to run a verb's `do`; the exit request is what tells the player to stop.
-func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, bool, error) {
+// EvaluateRun is EvaluateArgs with a report of whether the program requested the
+// game to end (the `exit` builtin was called) and whether it requested to roll
+// back the last turn (the `undo` builtin was called). The executor uses these
+// out-of-band flags to act after a verb's `do` completes; grife code consumes
+// the builtins' return values directly. EvaluateArgs/Evaluate drop both flags.
+func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool) (*model.Value, []string, []string, bool, bool, error) {
 	return evaluate(st, base, prog, params, args, lazy, nil)
 }
 
@@ -51,7 +53,7 @@ func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, param
 // `super()` searches; name is the method's field name. The executor invokes
 // `*game` hooks and verbs through this entry so their overrides can call
 // `super()` instead of copying the base code.
-func EvaluateMethod(st *model.State, recv *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, name string) (*model.Value, []string, []string, bool, error) {
+func EvaluateMethod(st *model.State, recv *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, name string) (*model.Value, []string, []string, bool, bool, error) {
 	return evaluate(st, recv, prog, params, args, lazy, []superFrame{{
 		name:  name,
 		recv:  recv,
@@ -61,8 +63,9 @@ func EvaluateMethod(st *model.State, recv *model.Object, prog *model.Program, pa
 }
 
 // evaluate is the shared evaluation core. It returns the snippet value, the
-// debug and print buffers, whether `exit()` was requested, and the first error.
-func evaluate(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, supers []superFrame) (*model.Value, []string, []string, bool, error) {
+// debug and print buffers, whether `exit()` was requested, whether `undo()` was
+// requested, and the first error.
+func evaluate(st *model.State, base *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, supers []superFrame) (*model.Value, []string, []string, bool, bool, error) {
 	rt := &runtime{
 		st:     st,
 		dbg:    make([]string, 0),
@@ -77,7 +80,7 @@ func evaluate(st *model.State, base *model.Object, prog *model.Program, params s
 	if params != "" {
 		names := splitParams(params)
 		if len(args) > len(names) {
-			return nil, rt.dbg, rt.prt, rt.exited, rt.errorf(model.Pos{}, "too many arguments: expected %d, got %d", len(names), len(args))
+			return nil, rt.dbg, rt.prt, rt.exited, rt.undo, rt.errorf(model.Pos{}, "too many arguments: expected %d, got %d", len(names), len(args))
 		}
 		for i, name := range names {
 			if i < len(args) {
@@ -99,19 +102,19 @@ func evaluate(st *model.State, base *model.Object, prog *model.Program, params s
 				// if the body is a function body; its value is the result.
 				// A logic error signalled via error() still takes precedence.
 				if rt.logicErr != nil {
-					return nil, rt.dbg, rt.prt, rt.exited, rt.logicErr
+					return nil, rt.dbg, rt.prt, rt.exited, rt.undo, rt.logicErr
 				}
-				return fe.val, rt.dbg, rt.prt, rt.exited, nil
+				return fe.val, rt.dbg, rt.prt, rt.exited, rt.undo, nil
 			default:
-				return nil, rt.dbg, rt.prt, rt.exited, rt.errorf(model.Pos{}, "break/continue outside a loop")
+				return nil, rt.dbg, rt.prt, rt.exited, rt.undo, rt.errorf(model.Pos{}, "break/continue outside a loop")
 			}
 		}
-		return nil, rt.dbg, rt.prt, rt.exited, err
+		return nil, rt.dbg, rt.prt, rt.exited, rt.undo, err
 	}
 	if rt.logicErr != nil {
-		return nil, rt.dbg, rt.prt, rt.exited, rt.logicErr
+		return nil, rt.dbg, rt.prt, rt.exited, rt.undo, rt.logicErr
 	}
-	return v, rt.dbg, rt.prt, rt.exited, nil
+	return v, rt.dbg, rt.prt, rt.exited, rt.undo, nil
 }
 
 func splitParams(s string) []string {
@@ -169,6 +172,7 @@ type runtime struct {
 	lazy     bool
 	path     string       // owner snippet/function path (kitchen.desc) labeling errors.
 	exited   bool         // set when the `exit` builtin requests the game to end.
+	undo     bool         // set when the `undo` builtin requests rolling back the last turn.
 	logicErr error        // set by the `error` builtin: the first logic error signalled in this run.
 	supers   []superFrame // the stack of enclosing method calls, for `super()`.
 }

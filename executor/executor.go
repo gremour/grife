@@ -14,7 +14,15 @@ import (
 
 	"github.com/gremour/grife/interpreter"
 	"github.com/gremour/grife/model"
+	"github.com/gremour/grife/serializer"
 )
+
+// undoDepth is how many consecutive `undo` commands can rewind the game. The
+// session history has to retain one extra snapshot on top of this: each undo
+// command's own turn pushes a pre-image that Undo() immediately discards (the
+// "что отменяем" boundary), so the history is sized undoDepth+1 to keep that
+// transient slot from shrinking the real undo depth.
+const undoDepth = 5
 
 // Validate checks that st is a playable game state. It verifies that the state
 // defines the player object (the author's inheritor of the stdlib `*player`
@@ -73,6 +81,55 @@ func Start(st *model.State) *Result {
 		return &Result{Debug: dbg, Err: err}
 	}
 	return normalizeResult(text, dbg)
+}
+
+// SnapshotTurn records the current state as the pre-image of the next real turn,
+// so that the `undo` builtin can roll the game back over it. The player calls it
+// once before each real (non-blank) turn — before BeforeTurn runs the
+// `before_turn` hook, so undoing reverts the whole turn including hook effects.
+// It lazily creates the session turn history and is a no-op guard against
+// nothing. Each pre-image is produced by serializer.MarshalSnapshot, which leaves
+// the turn history itself out of the bytes: a snapshot must never embed the
+// growing undo stack, or the history would bloat as it captures itself. It
+// returns any serialization error (which never occurs in practice for an
+// in-memory GOB encode).
+func SnapshotTurn(st *model.State) error {
+	if st.History == nil {
+		st.History = model.NewTurnHistory(undoDepth + 1)
+	}
+	snap, err := serializer.MarshalSnapshot(st)
+	if err != nil {
+		return err
+	}
+	st.History.Push(snap)
+	return nil
+}
+
+// undoState rolls the state back to the snapshot taken at the start of the
+// previous turn: it discards the snapshot of the current (the undo command's)
+// turn, pops the previous one and copies its contents into the live state. It
+// returns false when there is nothing to undo. The live session history is
+// preserved (and any fresh snapshots taken after a rollback still stack on top).
+func undoState(st *model.State) (bool, error) {
+	if st.History == nil {
+		return false, nil
+	}
+	snap, ok := st.History.Undo()
+	if !ok {
+		return false, nil
+	}
+	prev, err := serializer.Unmarshal(snap)
+	if err != nil {
+		return false, err
+	}
+	// Replace the live state in place rather than swapping the pointer — the
+	// caller (the player loop) holds the same *State and reads its maps directly
+	// (see model.State). Keep the live history; the snapshot's own history is nil.
+	st.ObjectMap = prev.ObjectMap
+	st.FunctionMap = prev.FunctionMap
+	st.ConstantMap = prev.ConstantMap
+	st.Sources = prev.Sources
+	return true, nil
 }
 
 // Step parses and executes one command line against st. It resolves the verb
@@ -164,7 +221,7 @@ func Step(st *model.State, line string) *Result {
 	// (Params); base is the verb object, lazy=false so a `do` may mutate state
 	// (e.g. move_player writes player.location). It runs as method "do" on the
 	// verb, so an overridden verb can call `super()` to reuse its ancestor's body.
-	val, dbg, prt, exited, err := interpreter.EvaluateMethod(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false, "do")
+	val, dbg, prt, exited, undo, err := interpreter.EvaluateMethod(st, verb, do.Fn.BodyAst, do.Fn.Params, args, false, "do")
 	if err != nil {
 		return &Result{Debug: dbg, Err: err}
 	}
@@ -176,6 +233,18 @@ func Step(st *model.State, line string) *Result {
 	// The verb's code called the `exit` builtin: the game ends after this turn.
 	if exited {
 		return &Result{Exit: true, Debug: dbg}
+	}
+	// The verb's code called the `undo` builtin: roll the state back to the start
+	// of the previous turn. The switch happens here, after the run, because a
+	// mid-run replacement would leave evaluation holding pointer
+	// into a discarded state. The builtin only signals when a rollback is
+	// possible, so a miss here is unexpected; treat it as nothing to undo.
+	if undo {
+		if applied, derr := undoState(st); derr != nil {
+			return &Result{Debug: dbg, Err: derr}
+		} else if !applied {
+			return &Result{Debug: dbg, Err: fmt.Errorf("undo requested but nothing to undo")}
+		}
 	}
 	// A verb whose `do` returns `none` produced no result text (e.g. one that
 	// only mutates state or prints); render the printed lines rather than the
@@ -218,7 +287,7 @@ func evalField(st *model.State, base *model.Object, name string, v *model.Value,
 	if v.Fn.BodyAst == nil {
 		return "", nil, fmt.Errorf("object %s '%s' function body not parsed", base.ID, name)
 	}
-	val, dbg, prt, _, err := interpreter.EvaluateMethod(st, base, v.Fn.BodyAst, v.Fn.Params, args, false, name)
+	val, dbg, prt, _, _, err := interpreter.EvaluateMethod(st, base, v.Fn.BodyAst, v.Fn.Params, args, false, name)
 	if err != nil {
 		return "", dbg, err
 	}

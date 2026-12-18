@@ -1508,7 +1508,7 @@ func evalMethod(t *testing.T, grife, obj, name string, args []*model.Value) (str
 	if !ok || v.Kind != model.KindFunction {
 		t.Fatalf("object %q has no method %q", obj, name)
 	}
-	val, dbg, prt, _, err := EvaluateMethod(st, base, v.Fn.BodyAst, v.Fn.Params, args, false, name)
+	val, dbg, prt, _, _, err := EvaluateMethod(st, base, v.Fn.BodyAst, v.Fn.Params, args, false, name)
 	if err != nil {
 		return "", dbg, err
 	}
@@ -1593,7 +1593,7 @@ func TestSuperNoAncestorErrors(t *testing.T) {
 // yields no value.
 func TestEvalExitBuiltin(t *testing.T) {
 	prog := parseProg(t, `"done"; builtin.exit() `)
-	v, _, prt, exit, err := EvaluateRun(model.NewState(), nil, prog, "", nil, true)
+	v, _, prt, exit, _, err := EvaluateRun(model.NewState(), nil, prog, "", nil, true)
 	if err != nil {
 		t.Fatalf("EvaluateRun: %v", err)
 	}
@@ -1610,7 +1610,7 @@ func TestEvalExitBuiltin(t *testing.T) {
 
 	// Without calling exit, EvaluateRun reports exit=false.
 	prog2 := parseProg(t, `1 + 1 `)
-	_, _, _, exit2, err := EvaluateRun(model.NewState(), nil, prog2, "", nil, true)
+	_, _, _, exit2, _, err := EvaluateRun(model.NewState(), nil, prog2, "", nil, true)
 	if err != nil {
 		t.Fatalf("EvaluateRun: %v", err)
 	}
@@ -1625,7 +1625,7 @@ func TestEvalExitBuiltin(t *testing.T) {
 // several times in one run the FIRST call's message wins.
 func TestEvalErrorBuiltin(t *testing.T) {
 	prog := parseProg(t, `"start"; error("field X is missing") `)
-	v, _, prt, _, err := EvaluateRun(model.NewState(), nil, prog, "", nil, true)
+	v, _, prt, _, _, err := EvaluateRun(model.NewState(), nil, prog, "", nil, true)
 	if err == nil {
 		t.Fatal("expected a non-nil error after error()")
 	}
@@ -1643,7 +1643,7 @@ func TestEvalErrorBuiltin(t *testing.T) {
 	// When error() is called several times in one run, the FIRST call's message
 	// is the one returned.
 	multi := parseProg(t, `error("first problem"); error("second problem") `)
-	_, _, _, _, err2 := EvaluateRun(model.NewState(), nil, multi, "", nil, true)
+	_, _, _, _, _, err2 := EvaluateRun(model.NewState(), nil, multi, "", nil, true)
 	if err2 == nil {
 		t.Fatal("expected a non-nil error for multiple error() calls")
 	}
@@ -1656,7 +1656,7 @@ func TestEvalErrorBuiltin(t *testing.T) {
 
 	// Without calling error, no logic error is reported.
 	ok := parseProg(t, `1 + 1 `)
-	_, _, _, _, err3 := EvaluateRun(model.NewState(), nil, ok, "", nil, true)
+	_, _, _, _, _, err3 := EvaluateRun(model.NewState(), nil, ok, "", nil, true)
 	if err3 != nil {
 		t.Fatalf("a normal program must not produce an error, got %v", err3)
 	}
@@ -1673,7 +1673,7 @@ func TestRefRendersIdentifier(t *testing.T) {
 		t.Fatalf("Finalize: %v", err)
 	}
 	prog := parseProg(t, `"kitchen id is {kitchen}" `)
-	v, _, _, _, err := EvaluateRun(st, nil, prog, "", nil, false)
+	v, _, _, _, _, err := EvaluateRun(st, nil, prog, "", nil, false)
 	if err != nil {
 		t.Fatalf("EvaluateRun: %v", err)
 	}

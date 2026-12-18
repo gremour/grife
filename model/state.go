@@ -46,6 +46,62 @@ type State struct {
 	// and is omitted from gob serialization when empty, in which case runtime
 	// diagnostics degrade to the plain one-line form.
 	Sources map[string][]string `gob:"sources,omitempty"`
+
+	// History is the bounded stack of per-turn state snapshots that the `undo()`
+	// builtin rolls back through. It is a first-class field and round-trips with
+	// the serializer, so saving and reloading a session keeps what can still be
+	// undone. Snapshots on the stack are produced by serializer.MarshalSnapshot,
+	// which deliberately leaves this field out of each pre-image: a snapshot must
+	// never carry the growing stack back in time (see TurnHistory). A freshly
+	// compiled game has nil History — undo history comes into being only when the
+	// player starts taking turns.
+	History *TurnHistory `gob:"history"`
+}
+
+// TurnHistory is the per-session stack of per-turn state snapshots that `undo()`
+// rolls back through. It stays on the state and serializes with it, but the
+// snapshots themselves are made history-free by MarshalSnapshot. Each snapshot is
+// opaque GOB bytes; the fields are exported only so gob can encode the stack.
+type TurnHistory struct {
+	Limit int      // maximum number of snapshots retained; older ones are evicted.
+	Stack [][]byte // snapshots, oldest first.
+}
+
+// NewTurnHistory returns an empty history that retains at most limit snapshots.
+func NewTurnHistory(limit int) *TurnHistory {
+	return &TurnHistory{Limit: limit}
+}
+
+// Push records a snapshot, evicting the oldest snapshot when the history is at
+// its capacity. Pushing a state that equals the previous one (e.g. a blank or
+// no-op turn) is harmless: undoing it restores the same state.
+func (h *TurnHistory) Push(snap []byte) {
+	h.Stack = append(h.Stack, snap)
+	if h.Limit > 0 && len(h.Stack) > h.Limit {
+		h.Stack = h.Stack[len(h.Stack)-h.Limit:]
+	}
+}
+
+// CanUndo reports whether a successful undo is possible. At least two snapshots
+// must be stacked: the newest one, taken for the undo command's own turn (which
+// is discarded, never replayed), and the one for the turn to roll back to.
+func (h *TurnHistory) CanUndo() bool { return len(h.Stack) >= 2 }
+
+// Undo performs one rollback: it discards the newest snapshot (the pre-image of
+// the undo command itself — the player asked to undo, not to replay), then pops
+// the next snapshot as the state to restore to. It returns that snapshot, or
+// (nil, false) when there is nothing to undo.
+func (h *TurnHistory) Undo() ([]byte, bool) {
+	if len(h.Stack) == 0 {
+		return nil, false
+	}
+	h.Stack = h.Stack[:len(h.Stack)-1]
+	if len(h.Stack) == 0 {
+		return nil, false
+	}
+	target := h.Stack[len(h.Stack)-1]
+	h.Stack = h.Stack[:len(h.Stack)-1]
+	return target, true
 }
 
 // NewState returns an empty state.

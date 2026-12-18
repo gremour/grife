@@ -249,3 +249,71 @@ func TestRoundTripConstants(t *testing.T) {
 		t.Fatalf("Evaluate constant on decoded state = %v, err=%v", val, err)
 	}
 }
+
+// TestMarshalSnapshotDropsHistory proves the two encode paths differ exactly on
+// the turn history: a full save keeps it, an undo pre-image drops it, and
+// MarshalSnapshot is a no-op on the live state either way.
+func TestMarshalSnapshotDropsHistory(t *testing.T) {
+	st := loadGame(t)
+	st.History = model.NewTurnHistory(5)
+	for i := 0; i < 3; i++ {
+		st.History.Push([]byte{'s' + byte(i)})
+	}
+
+	// Full save: history round-trips.
+	full, err := Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	back, err := Unmarshal(full)
+	if err != nil {
+		t.Fatalf("Unmarshal(full): %v", err)
+	}
+	if back.History == nil || len(back.History.Stack) != 3 {
+		t.Fatalf("full save History = %+v, want the 3 stacked snapshots", back.History)
+	}
+
+	// Undo pre-image: history is left out, and the live state keeps its stack.
+	snap, err := MarshalSnapshot(st)
+	if err != nil {
+		t.Fatalf("MarshalSnapshot: %v", err)
+	}
+	pre, err := Unmarshal(snap)
+	if err != nil {
+		t.Fatalf("Unmarshal(snapshot): %v", err)
+	}
+	if pre.History != nil {
+		t.Fatalf("undo pre-image must not carry the turn history, got %+v", pre.History)
+	}
+	if st.History == nil || len(st.History.Stack) != 3 {
+		t.Fatal("MarshalSnapshot must be a no-op on st: live history preserved")
+	}
+}
+
+// TestSnapshotStackDoesNotSelfCapture feeds a growing history through
+// MarshalSnapshot and asserts each pre-image stays the size of a plain game. If
+// a snapshot captured the stack that already held its predecessors, its size
+// would grow with N instead of staying constant — the recursion the +1 history
+// sizing and MarshalSnapshot exist to prevent.
+func TestSnapshotStackDoesNotSelfCapture(t *testing.T) {
+	st := loadGame(t)
+	st.History = model.NewTurnHistory(100)
+	var first int
+	for i := 0; i < 60; i++ {
+		snap, err := MarshalSnapshot(st)
+		if err != nil {
+			t.Fatalf("MarshalSnapshot %d: %v", i, err)
+		}
+		if i == 0 {
+			first = len(snap)
+		}
+		st.History.Push(snap)
+		if len(snap) > first*2 {
+			t.Fatalf("snapshot %d is %dB vs first %dB: a pre-image must not grow with history",
+				i, len(snap), first)
+		}
+	}
+	if st.History.Limit != 100 || len(st.History.Stack) != 60 {
+		t.Fatalf("unexpected history after the run: limit=%d stack=%d", st.History.Limit, len(st.History.Stack))
+	}
+}

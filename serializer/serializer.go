@@ -62,10 +62,29 @@ func registerAST() {
 	})
 }
 
-// Marshal encodes the state to GOB bytes. It does no file I/O. The returned
-// bytes are self-contained: decoding them with Unmarshal reproduces an
-// equivalent state, including the parsed code-layer ASTs.
+// Marshal encodes the full state to GOB bytes, including the live-session turn
+// history (the undo() snapshot stack), so saving and reloading a session
+// preserves what can still be undone. It does no file I/O. The returned bytes are
+// self-contained: decoding them with Unmarshal reproduces an equivalent state,
+// including the parsed code-layer ASTs and the turn history.
 func Marshal(st *model.State) ([]byte, error) {
+	return marshal(st, true)
+}
+
+// MarshalSnapshot encodes the state to GOB bytes WITHOUT the turn history. It is
+// what SnapshotTurn uses to record an undo pre-image: each pre-image must be the
+// plain game state with no trace of the growing undo stack, or the stack would
+// carry its past snapshots back in time and bloat quadratically as it grows.
+func MarshalSnapshot(st *model.State) ([]byte, error) {
+	return marshal(st, false)
+}
+
+// marshal is the shared encoding core. includeHistory=false drops the state's
+// History field from the wire, so an undo pre-image never embeds the stack that
+// already holds earlier pre-images. In both cases Marshal is a no-op on st: the
+// cyclic Base back-references and (when excluded) the history are restored
+// before returning, on success and on error alike.
+func marshal(st *model.State, includeHistory bool) ([]byte, error) {
 	registerAST()
 	// Every declarative template field carries a Base pointer back to its
 	// declaring object, which would make the object graph cyclic (and
@@ -73,13 +92,18 @@ func Marshal(st *model.State) ([]byte, error) {
 	// restore them afterwards so Marshal is a no-op on st.
 	bases := snapshotBases(st)
 	clearBases(st)
+	defer restoreBases(bases)
+	var hist *model.TurnHistory
+	if !includeHistory {
+		hist = st.History
+		st.History = nil
+		defer func() { st.History = hist }()
+	}
 	var buf bytes.Buffer
 	enc := gob.NewEncoder(&buf)
 	if err := enc.Encode(st); err != nil {
-		restoreBases(bases)
 		return nil, err
 	}
-	restoreBases(bases)
 	return buf.Bytes(), nil
 }
 

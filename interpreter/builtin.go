@@ -26,7 +26,7 @@ var builtinNames = map[string]bool{
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
 	"get_all_objects": true, "decline_ru": true, "id": true,
-	"arr": true, "exit": true, "error": true,
+	"arr": true, "exit": true, "error": true, "undo": true,
 }
 
 // IsBuiltin reports whether name is a built-in function.
@@ -149,6 +149,26 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 		// player stops the loop. exit() itself yields no value.
 		rt.exited = true
 		return model.NewValueNone(), nil
+	case "undo":
+		// Request to roll the state back to the start of the previous turn. The
+		// request is signalled via the runtime flag and acted on by the executor
+		// after the run completes (so evaluation never holds stale object
+		// pointers into a replaced state). undo() returns whether a rollback is
+		// possible: it peeks the session turn history and, if there is nothing
+		// to undo, leaves the flag unset and returns false so the caller can
+		// phrase a "nothing to undo" message. It is a state mutation, so it is
+		// rejected from a lazy (read-only) snippet.
+		if len(args) != 0 {
+			return nil, rt.errorf(pos, "undo expects 0 arguments")
+		}
+		if err := rt.guardWrite(pos); err != nil {
+			return nil, err
+		}
+		if rt.st.History == nil || !rt.st.History.CanUndo() {
+			return model.NewBool(false), nil
+		}
+		rt.undo = true
+		return model.NewBool(true), nil
 	case "error":
 		// Signal a runtime/logic error in the script, e.g. when a field the
 		// author expected to be filled is missing. Unlike an engine-level runtime
