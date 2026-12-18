@@ -124,11 +124,23 @@ func Step(st *model.State, line string) *Result {
 	} else {
 		parsed := parseRoles(st, verb, words[0], words[1:])
 		if len(parsed.leftover) > 0 {
-			w := parsed.leftover[0]
+			w := unknownNounWord(st, verb, parsed.leftover)
 			return fallbackHook(st, "unknown_noun", w, fmt.Errorf("there's no %s here", w))
 		}
 		args = parsed.args
 		correction = parsed.corrected
+	}
+
+	// Visibility gate (architecture-stdlib.md §8.10): once a game has populated
+	// its `game.visibles`, every resolved role argument must be present there,
+	// or the game's `not_visible` hook answers the command in place of running
+	// the verb. A verb opts out with `.handle_not_visible: true`. The gate is
+	// inert until `game.visibles` is non-empty (before the first
+	// `build_visibles`), so games that do not use the mechanism are unaffected.
+	if !verbHandlesNotVisible(st, verb) {
+		if hidden := notVisibleArg(st, args); hidden != nil {
+			return notVisibleResult(st, hidden)
+		}
 	}
 
 	do, ok := st.Lookup(verb, "do")
@@ -176,6 +188,21 @@ func Step(st *model.State, line string) *Result {
 		return &Result{Debug: dbg, Err: err}
 	}
 	return normalizeResult(prependText(text, prt), dbg)
+}
+
+// notVisibleResult answers a command whose role argument is not in the game's
+// `.visibles`: it runs the `*game.not_visible` hook with a reference to the
+// hidden object so the game phrases the message (e.g. "Ты не видишь здесь X.").
+// A missing hook or empty text falls back to an executor-level error.
+func notVisibleResult(st *model.State, what *model.Value) *Result {
+	text, dbg, err := runHook(st, "not_visible", what)
+	if err != nil {
+		return &Result{Debug: dbg, Err: err}
+	}
+	if text == "" {
+		return &Result{Debug: dbg, Err: fmt.Errorf("not visible: %s", what.Ref)}
+	}
+	return normalizeResult(text, dbg)
 }
 
 // evalField evaluates a field value that is either a plain string (rendered

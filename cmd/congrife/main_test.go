@@ -66,7 +66,7 @@ func TestPlay(t *testing.T) {
 		t.Fatalf("stdout missing the '> ' prompt:\n%s", got)
 	}
 	// The unknown verb is answered by the game's unknown_verb hook (not an error).
-	if !strings.Contains(got, "Не понимаю глагол прыгать") {
+	if !strings.Contains(got, "Не понимаю глагол 'прыгать'") {
 		t.Fatalf("stdout missing the unknown_verb hook's reply:\n%s", got)
 	}
 }

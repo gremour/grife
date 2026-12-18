@@ -48,7 +48,7 @@ Identifiers with a fixed spelling — **object ids, field names, and the
 built-in function names** — follow **`snake_case`** by convention (as in Python):
 lowercase letters and underscores between words, e.g. `role_what`, `name_rod`,
 `look_around`, `move_player`, and built-ins like `type_of`,
-`is_array`, `is_function`, `arr`, `deep_equals`, `find_by_ancestor`,
+`is_array`, `is_function`, `arr`, `deep_equals`, `find_by_ancestor`, `id`,
 `decline_ru`. Named constants are the one exception: they use **`UPPER_CASE`**
 so they read as compile-time values (§8.4).
 
@@ -1267,11 +1267,16 @@ lookAround:          # helper object, NOT a verb
   command table from them. With many verbs, an index over those objects may be
   built as an optimization.
 - Finding objects by ancestor is done by a **separate Go function exported to
-  grife**: `find_by_ancestor(proto)` returns the list of objects whose ancestor chain
-  includes `proto`, considering all parents under multiple inheritance. The
-  executor uses the same function (e.g. `find_by_ancestor(verb)`). It does **not**
-  restrict results to visible/reachable objects; that filtering is applied
-  separately against `visible` / `reachable` when needed.
+  grife**: `find_by_ancestor(proto)` returns an array of **references** to the
+  objects whose ancestor chain includes `proto`, considering all parents under
+  multiple inheritance. References let the caller read fields on the results
+  directly. Its per-object mirror is the reservation method `obj.inherits(proto)`
+  (next bullet). When only the object's identifier (`@obj` → its `id` string) is
+  needed — for output, messages, or indexing — use the builtin `id(obj)`. The
+  executor uses an equivalent Go search (e.g. over `verb`) rather than the grife
+  function. `find_by_ancestor` does **not** restrict results to visible/reachable
+  objects; that filtering is applied separately against `visible` / `reachable`
+  when needed.
 - For a **per-object** check, grife has the reserved object method
   `obj.inherits(proto)`, returning `true`/`false` whether `obj`'s ancestor chain
   includes `proto` (the reverse direction of `find_by_ancestor`, on a pair of

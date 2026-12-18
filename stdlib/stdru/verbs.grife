@@ -10,6 +10,7 @@ verb:
 # Части света.
 
 world_dir:
+.desc: "Обычный {.name}"
 
 north: verb world_dir
 .name: север
@@ -88,10 +89,10 @@ look: verb
 .syn: осм, о
 .template: @role_what
 .do: what => { 
-    if not what { look_around.do() }
-    else if what.describe { what.describe() }
-    else if what.desc { return what.desc }
-    else { "Это ничем не примечательно." }
+    if not what { look_around.do(); return }
+    if what.describe { what.describe(); return }
+    if what.desc { return what.desc; return }
+    "Это ничем не примечательно."
 }
 .fast: true
 
@@ -146,11 +147,11 @@ take: verb
 
     holder = none
     if from {
-        if what not in from.inv and what not in arr(from.attached) {
+        if what not in from.inv and what not in arr(from.parts) {
             return "Здесь этого нет."
         }
         holder = from
-        if what in arr(holder.attached) {
+        if what in arr(holder.parts) {
             return "{what.rn(VIN)} не оторвать."
         }
     } else {
@@ -158,7 +159,7 @@ take: verb
         if not holder {
             return "Здесь этого нет."
         }
-        if what in arr(holder.attached) {
+        if what in arr(holder.parts) {
             return "{what.rn(VIN)} не оторвать."
         }
     }
@@ -185,12 +186,30 @@ take_from: verb
     take.do(what, from)
 }
 
+# Всмопомательная функция, которая ищет в локации предмет и возвращает
+# владельца инвентаря, где он находится.
+find_holder: item, loc => {
+    if not loc { return none }
+    if item in loc.inv { return loc }
+    for holder in arr(loc.inv) {
+        if holder.inv {
+            inner = find_holder(item, holder)
+            if inner { return inner }
+        }
+    }
+    none
+}
+
 put: verb
 .name: положить
-.syn: положи, поставить, поставь, клади, класть, оставить, оставь, бросить, брось 
+.syn: положи, поставить, поставь, клади, класть, оставить, оставь, бросить, брось, сунуть, сунь
 .template: @role_what @role_onto
 .do: what, onto => {
     if not what { return "Что ты хочешь положить?" }
+    if what.on_put {
+        what.on_put()
+        return
+    }
     if what not in player.inv {
         return "Чтобы что-нибудь положить, надо сначала это взять."
     }

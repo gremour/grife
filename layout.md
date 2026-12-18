@@ -117,7 +117,7 @@ parsed snippet and returns the snippet's return value.
 
 Implementations of the **built-in functions** — those that are exported by
 default and available in grife (`len`, `clone`, `get`, `set`, `keys`,
-`contains`, `type_of`, `is_array`, conversions, `debug`, `print`, `find_by_ancestor`, ...).
+`contains`, `type_of`, `is_array`, conversions, `debug`, `print`, `find_by_ancestor`, `id`, ...).
 The engine core stays abstract about how a built-in works; it only knows that the
 name exists.
 

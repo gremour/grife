@@ -26,8 +26,7 @@
         if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, PR, obj.gender) }
     }
 }
-
-.on_start: => { .intro; look.do() }
+.on_start: => { .build_visibles(); .intro; look.do() }
 .intro: {
     "<b>{.title}</b>"
     "Автор: {.author}"
@@ -36,13 +35,48 @@
     '\nЕсли нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
 }
 .before_turn: verb => { }
-.after_turn: verb => { if not verb.fast{ .turn++ } }
+.after_turn: verb => { .build_visibles(); if not verb.fast{ .turn++ } }
 .turn: 0
-.unknown_verb: name => { "Не понимаю глагол { name }, попробуйте переформулировать." }
-.unknown_noun: name => { "Не вижу здесь { name }." }
+.unknown_verb: name => { "Не понимаю глагол '{ name }', попробуйте переформулировать." }
+.unknown_noun: name => { "Не знаю предмета '{ name }'." }
+.not_visible: what => { "Ты не видишь здесь {what.rn(VIN)}." }
 .ended: false
 .end: success => { .ended = true; "{success ? 'Вы выиграли!' : 'Вы проиграли...'}" }
 .end_error: "Игра уже окончена."
+.build_visibles: => {
+    .visibles = []
+    to_process = get_visibles(find_by_ancestor(distant))
+    to_process = to_process + get_visibles(find_by_ancestor(world_dir))
+    to_process = to_process + get_visibles(player)
+    to_process = to_process + get_visibles(player.location.inv)
+    for true {
+        internals = []
+        for item in to_process {
+            if item.inv {
+                internals = internals + get_visibles(item.inv)
+            }
+            if item.parts {
+                internals = internals + get_visibles(item.parts)
+            }
+        }
+        .visibles = .visibles + to_process
+        if len(internals) == 0 {
+            break
+        }
+        to_process = internals
+    }
+}
+.visibles: []
+
+get_visibles: from => {
+    res = []
+    for item in arr(from) {
+        if not item.hidden {
+            res.append(item)
+        }
+    }
+    res
+}
 
 # Родительский объект для всех комнат.
 room:

@@ -97,7 +97,7 @@ func TestStepUnknownSubject(t *testing.T) {
 	if res.Err != nil {
 		t.Fatalf("expected no Err (the hook answers), got %v", res.Err)
 	}
-	if !strings.Contains(res.Text, "Не вижу здесь") {
+	if !strings.Contains(res.Text, "Не знаю предмета") {
 		t.Fatalf("Text = %q, want the unknown_noun hook's message", res.Text)
 	}
 	if res.Exit {
@@ -115,6 +115,47 @@ func TestStepUnknownNounFallback(t *testing.T) {
 	}
 	if !strings.Contains(res.Err.Error(), "no подвал here") {
 		t.Fatalf("Err = %q, want it to mention the missing subject", res.Err)
+	}
+}
+
+// TestStepUnknownNounNotMarker checks that, when a role marker (a preposition
+// like "в") precedes an unresolvable noun, the unknown-subject reply names the
+// noun, not the marker: "фы предмет в коробка" must report "no коробка here",
+// not "no в here". A marker is a role word, never the object the player means.
+func TestStepUnknownNounNotMarker(t *testing.T) {
+	src := "" +
+		"verb:\n" +
+		"foo: verb\n" +
+		".name: фы\n" +
+		".template: @what @onto\n" +
+		"do: what, onto => { \"угу\" }\n" +
+		"what:\n" +
+		"onto:\n" +
+		".names: в\n" +
+		"item:\n" +
+		".name: предмет\n" +
+		"room:\n" +
+		"player:\n" +
+		".location: @room\n" +
+		".inv: [@item]\n"
+	st := buildState(t, src)
+
+	// `what` resolves "предмет"; "в" is an onto-marker; "коробка" is unknown.
+	res := Step(st, "фы предмет в коробка")
+	if res.Err == nil {
+		t.Fatalf("expected an Err (no *game hook), got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "no коробка here") {
+		t.Fatalf("Err = %q, want it to name 'коробка', not the marker 'в'", res.Err)
+	}
+
+	// An unresolvable bare noun (no marker involved) is still reported directly.
+	res = Step(st, "фы предмет стул")
+	if res.Err == nil {
+		t.Fatalf("expected an Err, got %+v", res)
+	}
+	if !strings.Contains(res.Err.Error(), "no стул here") {
+		t.Fatalf("Err = %q, want it to name 'стул'", res.Err)
 	}
 }
 

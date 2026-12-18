@@ -33,7 +33,7 @@ player: *player
 .location: @west_side
 .desc: Обычный крестьянин, немного подуставший от бесконечной работы в полях.
 .inv_limit: 1
-.attached: @finger
+.parts: @finger
 
 west_side: room
 .title: На краю поля
@@ -97,7 +97,7 @@ wolf: portable
 .name_format: @gray .
 .anima: true
 .desc: Дикий серый волк. Похоже голодный. Палец в пасть не клади!
-.attached: @maw
+.parts: @maw
 
 gray:
 .name: серый
@@ -170,12 +170,10 @@ rip_off: verb
     "Барин велел не трогать пшеницу. Не надо."
 }
 
-finger: predescribed attached
+finger: part
 .name: палец
 .desc: '{.eaten? "От пальца остался обрубок. Точнее обкусок." : "Годы работы в поле огрубили и укрепили кожу."}'
-.on_put_into: where => {
-    maw.inv.remove(.)
-    player.inv.append(.)
+.on_put: where => {
     if .eaten {
         return "Остальные пальцы ещё пригодятся."
     }
@@ -185,11 +183,11 @@ finger: predescribed attached
 }
 .eaten: false
 
-maw: predescribed container attached
+maw: part container
 .name: пасть
 .name_format: . @of_wolf
 .syn: @mouth
-.desc: "Обычная клыкастая пасть волка"
+.desc: "Обычная клыкастая пасть волка."
 
 mouth:
 .name: рот
