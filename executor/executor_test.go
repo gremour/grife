@@ -9,6 +9,7 @@ import (
 	"github.com/gremour/grife/interpreter"
 	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
+	"github.com/gremour/grife/serializer"
 )
 
 // loadGame builds a State from the Russian stdlib and the sample game, the same
@@ -73,6 +74,181 @@ func TestStepUnknownVerb(t *testing.T) {
 	}
 	if res.Exit {
 		t.Fatal("unknown verb must not stop the loop")
+	}
+}
+
+// TestUndoRollsBackTurn checks the session undo mechanism end to end, following
+// the player-loop turn protocol (SnapshotTurn + Step). A real turn that mutates
+// state (moving the player) is rolled back by the "отменить" verb; with no
+// history there is nothing to undo.
+func TestUndoRollsBackTurn(t *testing.T) {
+	st := loadGame(t)
+	loc := func() string {
+		p := st.Get("player")
+		v, _ := st.Lookup(p, "location")
+		if v == nil {
+			return ""
+		}
+		return v.Ref
+	}
+	if loc() != "kitchen" {
+		t.Fatalf("start location = %q, want kitchen", loc())
+	}
+
+	// First turn ever, with an empty history: nothing to undo.
+	SnapshotTurn(st)
+	if res := Step(st, "отменить"); res.Err != nil {
+		t.Fatalf("отменить (empty history): %v", res.Err)
+	} else if !strings.Contains(res.Text, "Дальше не отменить") {
+		t.Fatalf("empty-history text = %q, want 'Дальше не отменить'", res.Text)
+	}
+	if loc() != "kitchen" {
+		t.Fatalf("location changed with nothing to undo: %q", loc())
+	}
+
+	// A real turn: go east from the kitchen into the cellar.
+	SnapshotTurn(st)
+	if res := Step(st, "идти восток"); res.Err != nil {
+		t.Fatalf("идти восток: %v", res.Err)
+	}
+	if loc() != "cellar" {
+		t.Fatalf("after go: location = %q, want cellar", loc())
+	}
+
+	// Undo that turn: back to the kitchen.
+	SnapshotTurn(st)
+	res := Step(st, "отменить")
+	if res.Err != nil {
+		t.Fatalf("отменить: %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "Ход отменен") {
+		t.Fatalf("undo text = %q, want 'Ход отменен'", res.Text)
+	}
+	if loc() != "kitchen" {
+		t.Fatalf("after undo: location = %q, want kitchen", loc())
+	}
+}
+
+// TestUndoSurvivesSaveLoad checks that a mid-session save (a full serializer
+// round trip) keeps the turn history: reloading the state and playing on still
+// lets the player undo the moves made before the save.
+func TestUndoSurvivesSaveLoad(t *testing.T) {
+	st := loadGame(t)
+	loc := func(s *model.State) string {
+		v, _ := s.Lookup(s.Get("player"), "location")
+		if v == nil {
+			return ""
+		}
+		return v.Ref
+	}
+
+	// A real turn: move into the cellar.
+	SnapshotTurn(st)
+	if res := Step(st, "идти восток"); res.Err != nil {
+		t.Fatalf("идти восток: %v", res.Err)
+	}
+	if loc(st) != "cellar" {
+		t.Fatalf("before save: location = %q, want cellar", loc(st))
+	}
+
+	// "Save" the session (full serialization carries the history) and "load" it.
+	wantSnap := len(st.History.Stack)
+	wantLimit := st.History.Limit
+	wire, err := serializer.Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	back, err := serializer.Unmarshal(wire)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if back.History == nil || len(back.History.Stack) != wantSnap || back.History.Limit != wantLimit {
+		t.Fatalf("loaded session did not preserve undo history: got %+v, want %d snapshots / limit %d",
+			back.History, wantSnap, wantLimit)
+	}
+	if loc(back) != "cellar" {
+		t.Fatalf("after load: location = %q, want cellar", loc(back))
+	}
+
+	// Undo still works on the reloaded state.
+	SnapshotTurn(back)
+	res := Step(back, "отменить")
+	if res.Err != nil {
+		t.Fatalf("отменить after load: %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "Ход отменен") {
+		t.Fatalf("undo after load text = %q, want 'Ход отменен'", res.Text)
+	}
+	if loc(back) != "kitchen" {
+		t.Fatalf("after undo on loaded state: location = %q, want kitchen", loc(back))
+	}
+}
+
+// TestUndoDepth verifies that exactly undoDepth consecutive undos rewind that
+// many real turns, and that the (undoDepth+1)-sized history keeps the transient
+// pre-undo snapshot from shrinking the real depth.
+func TestUndoDepth(t *testing.T) {
+	st := buildState(t, `
+verb:
+undo_verb: verb
+.name: отменить
+.do: => { if builtin.undo() { "Отменено." } else { "Нечего отменять." } }
+.fast: true
+room:
+player:
+.location: @room
+bump: verb
+.name: стук
+.count: 0
+.do: => { .count = .count + 1; "стукнул" }
+`)
+	count := func() int {
+		v, ok := st.Lookup(st.Get("bump"), "count")
+		if !ok || v == nil {
+			return -1
+		}
+		return int(v.Int)
+	}
+
+	// Advance 5 real turns, one snapshot per turn (as the player loop does).
+	for i := 1; i <= 5; i++ {
+		if err := SnapshotTurn(st); err != nil {
+			t.Fatalf("SnapshotTurn %d: %v", i, err)
+		}
+		if res := Step(st, "стук"); res.Err != nil {
+			t.Fatalf("стук %d: %v", i, res.Err)
+		}
+		if count() != i {
+			t.Fatalf("after turn %d count = %d, want %d", i, count(), i)
+		}
+	}
+
+	// Each undo rewinds exactly one turn back to count-1.
+	for u := 1; u <= undoDepth; u++ {
+		if err := SnapshotTurn(st); err != nil {
+			t.Fatalf("SnapshotTurn undo %d: %v", u, err)
+		}
+		if res := Step(st, "отменить"); res.Err != nil {
+			t.Fatalf("отменить %d: %v", u, res.Err)
+		}
+		if want := 5 - u; count() != want {
+			t.Fatalf("after undo %d count = %d, want %d", u, count(), want)
+		}
+	}
+
+	// One more undo has nothing left to rewind: no-op, message, state intact.
+	if err := SnapshotTurn(st); err != nil {
+		t.Fatalf("SnapshotTurn final: %v", err)
+	}
+	res := Step(st, "отменить")
+	if res.Err != nil {
+		t.Fatalf("final отменить: %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "Нечего отменять") {
+		t.Fatalf("final undo text = %q, want 'Нечего отменять'", res.Text)
+	}
+	if count() != 0 {
+		t.Fatalf("final count = %d, want 0", count())
 	}
 }
 
@@ -218,7 +394,7 @@ player:
 	if !ok || endhook.Kind != model.KindFunction || endhook.Fn.BodyAst == nil {
 		t.Fatalf("game has no usable .end hook: %+v", endhook)
 	}
-	if _, _, _, _, err := interpreter.EvaluateMethod(st, game, endhook.Fn.BodyAst, endhook.Fn.Params, []*model.Value{model.NewValueNone()}, false, "end"); err != nil {
+	if _, _, _, _, _, err := interpreter.EvaluateMethod(st, game, endhook.Fn.BodyAst, endhook.Fn.Params, []*model.Value{model.NewValueNone()}, false, "end"); err != nil {
 		t.Fatalf("game.end: %v", err)
 	}
 
@@ -244,6 +420,85 @@ player:
 	res = Step(st, "выход")
 	if !res.Exit {
 		t.Fatalf("after end, 'выход' should still stop the loop, got %+v", res)
+	}
+}
+
+// TestUndoAfterGameEnd checks that the "отменить" verb still works once the game
+// has ended: it carries `past_end: true`, so the endgame guard lets it through,
+// and rolling back the final turn clears `.ended` and returns the player to the
+// state of the turn before it. A normal verb is still blocked with `.end_error`.
+func TestUndoAfterGameEnd(t *testing.T) {
+	st := loadGame(t)
+	loc := func() string {
+		v, _ := st.Lookup(st.Get("player"), "location")
+		if v == nil {
+			return ""
+		}
+		return v.Ref
+	}
+
+	// A real turn: move into the cellar.
+	if err := SnapshotTurn(st); err != nil {
+		t.Fatalf("SnapshotTurn (move): %v", err)
+	}
+	if res := Step(st, "идти восток"); res.Err != nil {
+		t.Fatalf("идти восток: %v", res.Err)
+	}
+	if loc() != "cellar" {
+		t.Fatalf("after move: location = %q, want cellar", loc())
+	}
+
+	// The game ends on the following turn (a verb's `do` calls the stdlib
+	// `*game.end` hook).
+	if err := SnapshotTurn(st); err != nil {
+		t.Fatalf("SnapshotTurn (end): %v", err)
+	}
+	game := GameObject(st)
+	endhook, ok := st.Lookup(game, "end")
+	if !ok || endhook.Kind != model.KindFunction || endhook.Fn.BodyAst == nil {
+		t.Fatalf("game has no usable .end hook: %+v", endhook)
+	}
+	if _, _, _, _, _, err := interpreter.EvaluateMethod(st, game, endhook.Fn.BodyAst, endhook.Fn.Params, []*model.Value{model.NewValueNone()}, false, "end"); err != nil {
+		t.Fatalf("game.end: %v", err)
+	}
+	if !gameEnded(st) {
+		t.Fatal("game should be ended after the .end hook")
+	}
+
+	// A verb without the flags is refused with the game's end_error text.
+	res := Step(st, "взять волка")
+	if res.Err != nil || res.Exit {
+		t.Fatalf("a normal verb after end should answer end_error, got %+v", res)
+	}
+	if !strings.Contains(res.Text, "Игра уже окончена") {
+		t.Fatalf("a normal verb after end should print end_error, got %q", res.Text)
+	}
+
+	// The "отменить" verb (past_end: true) still runs and rolls the final turn back.
+	if err := SnapshotTurn(st); err != nil {
+		t.Fatalf("SnapshotTurn (undo): %v", err)
+	}
+	res = Step(st, "отменить")
+	if res.Err != nil {
+		t.Fatalf("отменить after end: %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "Ход отменен") {
+		t.Fatalf("undo after end text = %q, want 'Ход отменен'", res.Text)
+	}
+	// The ended flag is gone: we rolled back into the turn before the game ended,
+	// so play can continue from there.
+	if gameEnded(st) {
+		t.Fatal("undoing the final turn must clear the ended flag")
+	}
+	if loc() != "cellar" {
+		t.Fatalf("after undo: location = %q, want cellar", loc())
+	}
+	// The game is playable again.
+	if res := Step(st, "идти запад"); res.Err != nil {
+		t.Fatalf("play after undo: %v", res.Err)
+	}
+	if loc() != "kitchen" {
+		t.Fatalf("play after undo: location = %q, want kitchen", loc())
 	}
 }
 

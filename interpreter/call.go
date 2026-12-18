@@ -183,7 +183,7 @@ func (rt *runtime) runFunctionBody(pos model.Pos, base *model.Object, v *model.V
 	if v.Fn.BodyAst == nil {
 		return nil, rt.errorf(pos, "function body not parsed")
 	}
-	val, dbg, prt, _, err := evaluate(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy, supers)
+	val, dbg, prt, _, _, err := evaluate(rt.st, base, v.Fn.BodyAst, v.Fn.Params, args, rt.lazy, supers)
 	rt.dbg = append(rt.dbg, dbg...)
 	rt.prt = append(rt.prt, prt...)
 	if err != nil {

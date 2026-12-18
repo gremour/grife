@@ -169,22 +169,26 @@ state:
 
 **Executor guard.** While `.ended == true`, the executor answers **every**
 command — a known verb and an unknown word alike — with the `.end_error` text,
-with a single exception: verbs whose object carries `game_end: true`. This is
-an **opt-in flag** the game author sets on commands that may still run once the
-game has ended; the stdlib's `exit` verb sets it so the player can always quit.
-It is a plain field read from the resolved verb, not a hardcoded name, so an
-author can allow any command after the game is over by tagging its verb with
-`game_end: true`. No hook (`unknown_verb`, `unknown_noun`, `before_turn`,
-`after_turn`) runs for a blocked command, and a blocked command has no side
-effects. The guarded message is produced by the executor itself and is not run
-through the verb system. Additionally, while the game has ended the
+with a single exception: verbs whose object carries `game_end: true` **or**
+`past_end: true`. These are **opt-in flags** the game author sets on commands
+that may still run once the game has ended; the stdlib's `exit` verb sets
+`game_end: true` so the player can always quit, and its `undoes` verb sets
+`past_end: true` so the player can still roll back the final turn after the game
+is over (`past_end` is the same opt-in as `game_end`, provided so a live-session
+bookkeeping command does not have to read as if it "reaches the end"). They are
+plain fields read from the resolved verb, not hardcoded names, so an author can
+allow any command after the game is over by tagging its verb with
+`game_end: true`/`past_end: true`. No hook (`unknown_verb`, `unknown_noun`,
+`before_turn`, `after_turn`) runs for a blocked command, and a blocked command
+has no side effects. The guarded message is produced by the executor itself and
+is not run through the verb system. Additionally, while the game has ended the
 `before_turn` and `after_turn` lifecycle hooks are **never invoked** (`BeforeTurn`/
 `AfterTurn` in the executor short-circuit to a no-op), so no `.turn` increment
 or side effect runs once the game is over.
 
 An absent `*game`/`.ended`, or a non-`true` `.ended`, disables the guard
-entirely. A verb without `game_end` (or with it set to a falsy value) is
-blocked once the game has ended.
+entirely. A verb with neither `game_end` nor `past_end` (or with the fields set
+to falsy values) is blocked once the game has ended.
 
 ---
 
@@ -954,6 +958,94 @@ the room's loose items (`describe_inv` reads only `.inv`).
 *(The distinct `put`/`put_on`/`put_in` names all reduce to this single `put` verb:
 its combined `onto` role expresses the on/in distinction through the marker and the
 class filter, exactly as §8.7's `place` example describes.)*
+
+---
+
+## 8.11 Undo (`undo()` and the "отменить" verb)
+
+`undo()` is the mechanism to rewind the game by one real turn. Undo history is a
+**first-class part of the state**: it is serialized and reloaded like any other
+field, so saving and resuming a session keeps what can still be undone. It is not,
+however, created by a freshly compiled game — a release starts with an empty
+history, and snapshots come into being only as the player takes turns.
+
+**The turn snapshot.** The player loop calls the executor's `SnapshotTurn(state)`
+once before each real (non-blank) turn — *before* `BeforeTurn` runs the
+`before_turn` hook. That makes undo a *full rollback of the turn*: undoing reverts
+the effects of `before_turn`, of the verb's `do`, and of `after_turn` together.
+Blank lines take no snapshot, so they never consume undo depth. `SnapshotTurn`
+serializes the whole state into an opaque snapshot via the serializer's
+`MarshalSnapshot` and pushes it onto the state's `History` field (a `*TurnHistory`).
+
+**The snapshots never self-capture.** `MarshalSnapshot` is the one that matters
+for the growth guarantee: unlike the full save `Marshal`, it **excludes the state's
+`History` field** from the wire. A snapshot so produced is just the plain game
+state, with no trace of the stack that already holds its earlier snapshots. If a
+pre-image *did* carry the history, each snapshot would embed all of its
+predecessors, the stack would grow quadratically, and a save would bloat without
+bound. Because `History` lives on the live state (kept intact by `SnapshotTurn`),
+a full save `Marshal` does still include it — round-tripping a session's undo
+history — while every individual pre-image stays the size of a plain game.
+
+**The history is a bounded stack.** `TurnHistory` keeps up to `undoDepth + 1`
+snapshots, where `undoDepth = 5`. The extra slot is deliberate: the undo command's
+own turn pushes a pre-image that `Undo()` immediately discards (see below), so one
+slot must be reserved for that transient picture or it would silently shrink the
+real depth. As a result of the `+1` sizing, exactly `undoDepth` (five) consecutive
+`undo` commands really rewind the game by that many turns; the oldest snapshot is
+evicted once the stack is full.
+
+**Undoing one turn.** The `undo` builtin does *not* mutate state itself. It sets an
+out-of-band request flag (flushed through the sixth return of the interpreter's
+`EvaluateRun`/`EvaluateMethod`, exactly like the `exit` flag) and reports whether a
+rollback is possible. The executor acts on the flag *after* the verb's `do` run
+completes — swapping maps mid-run would leave evaluation holding pointers into a
+discarded state. On the flag, the executor calls `Undo()`, which
+- discards the topmost snapshot: the pre-image of the undo command's own turn,
+  which the player asked to undo rather than replay; then
+- pops the next snapshot (the pre-image of the turn to roll back to) and copies its
+  object/function/constant maps back into the live state, replacing them in place
+  (the player already holds the same `*State`). The live `History` is kept, so
+  further undos and fresh snapshots still stack on top.
+
+**"Nothing to undo".** A rollback needs at least two stacked snapshots: the undo
+turn's own pre-image plus the previous turn's. When the history has fewer than two
+snapshots, `undo()` returns `false` without setting the flag; the standard "отменить"
+verb renders `Дальше не отменить.` and no state change happens. On success the verb
+renders `Ход отменен.`
+
+**The standard verb.** The stdlib defines the `undoes` verb (object id `undoes`)
+under the `.name`/`.syn` `отменить` / `отмена, откатить, откат`. Its `do` calls
+`builtin.undo()` — the `builtin.` prefix is mandatory, because a bare `undo()`
+call would resolve `undo` to the verb's own object (name resolution rule of §8.2)
+and fail with "object is not a function".
+
+```grife
+undoes: verb
+.name: отменить
+.syn: отмена, откатить, откат
+.do: => {
+    if builtin.undo() { "Ход отменен." }
+    else { "Дальше не отменить." }
+}
+.fast: true
+.past_end: true
+```
+
+**Undo after the game has ended.** The verb carries `past_end: true`, so the
+end-game guard (§4.1) lets it through even once the game's `.ended == true`, while
+ordinary commands are refused with `.end_error`. This matters because the final
+turn of a game is the one a player most often wants to take back — undoing it
+rolls the state back to the pre-image taken before that turn, which also clears
+`.ended`, letting the player keep playing from there. The rollback mechanism is
+unchanged: for the undo command to run after the end, the player's loop still
+snapshots its own (post-end) pre-image before executing it.
+
+Undo is a turn of its own: like any real command it consumes a snapshot (its own
+discarded pre-image) and is subject to the same `before_turn`/`after_turn` cycle
+(`before_turn`/`after_turn` are no-ops once the game has ended, §4.1). It is not
+free — issuing it repeatedly without intervening real turns eventually reports
+`Дальше не отменить.`
 
 ---
 

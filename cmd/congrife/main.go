@@ -211,6 +211,14 @@ func play(st *model.State, in io.Reader, out io.Writer, scr *scribe, verbose, co
 		// The before_turn/after_turn hooks wrap each real (non-blank) turn. Resolve
 		// the command's verb once so the hooks can inspect it (e.g. `verb.fast`).
 		verb := executor.ResolveVerb(st, firstWord(line))
+		// Snapshot the pre-turn state before the before_turn hook runs, so that an
+		// undo() rolls the whole turn back (including hook effects). Only real
+		// (non-blank) turns snapshot, so blank lines never eat undo depth.
+		if strings.TrimSpace(line) != "" {
+			if err := executor.SnapshotTurn(st); err != nil {
+				reportErr(err)
+			}
+		}
 		emit(executor.BeforeTurn(st, verb))
 		res := executor.Step(st, line)
 		emit(res)

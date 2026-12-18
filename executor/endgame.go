@@ -1,8 +1,10 @@
 // Game-over handling: once the game's root object reports `.ended == true`, the
 // executor stops accepting ordinary commands. The only commands that still run
-// are those whose verb carries `game_end: true` (a flag the game author sets on
-// the verbs that may run after the game is over — the stdlib sets it on the
-// `exit` verb). Any other command is answered with the game's `.end_error`
+// are those whose verb carries `game_end: true` or `past_end: true` — flags the
+// game author sets on verbs that may run after the game is over. The stdlib sets
+// `game_end: true` on the `exit` verb (to leave the session) and `past_end: true`
+// on the `undoes` verb (so the player can still roll back the final turn after
+// the game has ended). Any other command is answered with the game's `.end_error`
 // message.
 package executor
 
@@ -43,20 +45,29 @@ func endErrorText(st *model.State) string {
 	return s
 }
 
-// verbAllowsEnd reports whether the verb carries `game_end` set to a truthy
-// value. It is the opt-in flag a game author sets on commands that may still
-// run once the game has ended (the stdlib's `exit` verb carries `game_end:
-// true`). Absent or false disables running the verb after the game is over.
+// verbAllowsEnd reports whether the verb is allowed to run once the game has
+// ended. A verb opts in by setting either `game_end` or `past_end` to a truthy
+// value: `game_end` marks commands that may still run after the game is over
+// (the stdlib's `exit` verb), and `past_end` is the same opt-in used for
+// bookkeeping commands the player must still be able to issue after the final
+// turn — the stdlib sets it on `undoes` so the session's last move can be rolled
+// back once the game is done. Absent or falsy both disables running the verb
+// after the game is over.
 func verbAllowsEnd(st *model.State, verb *model.Object) bool {
 	if verb == nil {
 		return false
 	}
-	v, ok := st.Lookup(verb, "game_end")
+	return truthyFlag(st, verb, "game_end") || truthyFlag(st, verb, "past_end")
+}
+
+// truthyFlag reports whether the verb carries the named field set to a truthy
+// value. Only `none` and the boolean `false` are falsy; any other value (a bool
+// `true`, a string, a number) is truthy — matching the interpreter's `truthy`.
+func truthyFlag(st *model.State, verb *model.Object, field string) bool {
+	v, ok := st.Lookup(verb, field)
 	if !ok {
 		return false
 	}
-	// Only `none` and the boolean `false` are falsy; any other value (a bool
-	// `true`, a string, a number) is truthy — matching the interpreter's `truthy`.
 	switch v.Kind {
 	case model.KindNone, model.KindBool:
 		return v.Kind == model.KindBool && v.Bool
