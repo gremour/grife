@@ -881,12 +881,34 @@ func TestEvalTypeTools(t *testing.T) {
 
 func TestEvalFindByAncestor(t *testing.T) {
 	grife := "verb:\n.names: []\ngo: verb\nlook: verb\nroom:\n"
-	got, _, err := evalState(t, grife, "", `find_by_ancestor(verb)`, true)
+	// find_by_ancestor now yields references (not id-strings), so an element can
+	// be used as an object: `.inherits()` works on it.
+	got, _, err := evalState(t, grife, "", `find_by_ancestor(verb)[0].inherits(verb)`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "true" {
+		t.Fatalf("find_by_ancestor element is not a usable ref: %q", got)
+	}
+	got, _, err = evalState(t, grife, "", `find_by_ancestor(verb)`, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(got, "go") || !strings.Contains(got, "look") {
 		t.Fatalf("find_by_ancestor result = %q, want it to contain go and look", got)
+	}
+}
+
+// TestEvalID checks the `id(obj)` builtin: the string identifier of a ref, the
+// per-object mirror of find_by_ancestor/get_all_objects (which yield refs).
+func TestEvalID(t *testing.T) {
+	grife := "room:\nkitchen: room\n"
+	got, _, err := evalState(t, grife, "", `id(find_by_ancestor(room)[0])`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "kitchen" {
+		t.Fatalf("id(find_by_ancestor(room)[0]) = %q, want kitchen", got)
 	}
 }
 

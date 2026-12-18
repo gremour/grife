@@ -208,14 +208,18 @@ func (m *roleTokenizer) roleClass(leaf *model.Object) string {
 // leafRoles expands a role into its leaf roles: a leaf (no `.roles`) is itself;
 // a combined role (with `.roles`) is recursively expanded into its leaves.
 func (m *roleTokenizer) leafRoles(roleID string) []string {
-	role := m.st.Get(roleID)
+	return expandLeafRoles(m.st, roleID)
+}
+
+func expandLeafRoles(st *model.State, roleID string) []string {
+	role := st.Get(roleID)
 	if role == nil {
 		return nil
 	}
-	if refs := listRefs(m.st, role, "roles"); len(refs) > 0 {
+	if refs := listRefs(st, role, "roles"); len(refs) > 0 {
 		var out []string
 		for _, leaf := range refs {
-			out = append(out, m.leafRoles(leaf)...)
+			out = append(out, expandLeafRoles(st, leaf)...)
 		}
 		return out
 	}
@@ -440,6 +444,50 @@ func listStrings(st *model.State, o *model.Object, field string) []string {
 	return asStrings(v)
 }
 
+// unknownNounWord picks the token to report as an unknown subject from the
+// leftover tokens of a command. The first leftover token is normally the right
+// answer, except when it is a role marker (a preposition like "в"/"на"/"из"):
+// a marker that preceded an unresolvable noun stays left over itself, and we do
+// not want to report a preposition as the unknown item — we want the noun that
+// followed it. So collect the verb's marker words and skip them.
+func unknownNounWord(st *model.State, verb *model.Object, leftover []string) string {
+	if len(leftover) == 0 {
+		return ""
+	}
+	markers := verbMarkers(st, verb)
+	for _, w := range leftover {
+		if !isMarker(markers, w) {
+			return w
+		}
+	}
+	return leftover[0]
+}
+
+// verbMarkers returns the set of marker words ("в", "на", "из", ...) declared by
+// any leaf role of the verb's `.template`. A marker here is treated as a
+// preposition, never as an object the player could mean.
+func verbMarkers(st *model.State, verb *model.Object) map[string]bool {
+	m := map[string]bool{}
+	for _, roleID := range listRefs(st, verb, "template") {
+		for _, leafID := range expandLeafRoles(st, roleID) {
+			leaf := st.Get(leafID)
+			if leaf == nil {
+				continue
+			}
+			for _, n := range listStrings(st, leaf, "names") {
+				m[foldYo(strings.ToLower(n))] = true
+			}
+		}
+	}
+	return m
+}
+
+// isMarker reports whether a leftover word is one of the marker (preposition)
+// words.
+func isMarker(markers map[string]bool, w string) bool {
+	return markers[foldYo(strings.ToLower(w))]
+}
+
 // asRefs maps a value to a list of object ids. Per the uniform list convention
 // (§5) an element may be either a reference (KindRef, e.g. `@role_what`) or a
 // plain string id (e.g. `.roles: role_from_surface_1, role_from_surface_2`); both
@@ -463,6 +511,70 @@ func asRefs(v *model.Value) []string {
 	default:
 		return nil
 	}
+}
+
+// visibleSet returns the set of object ids present in a `.visibles` collection
+// value, and whether it holds at least one id. The value may be a single ref, an
+// array of refs, or — robust to a mis-shaped `build_visibles` — a nested array
+// of refs; all refs are collected recursively. An empty or `none` value yields
+// an empty set and `populated == false`.
+func visibleSet(v *model.Value) (set map[string]bool, populated bool) {
+	set = make(map[string]bool)
+	var walk func(*model.Value)
+	walk = func(x *model.Value) {
+		if x == nil {
+			return
+		}
+		switch x.Kind {
+		case model.KindRef:
+			set[x.Ref] = true
+		case model.KindArray:
+			for _, e := range x.Array {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return set, len(set) > 0
+}
+
+// notVisibleArg returns the first resolved role argument that is absent from the
+// game's `.visibles` list, or nil when every argument is visible. The gate is
+// active only when the game has populated a non-empty `.visibles`: an empty or
+// absent list means the author has not established visibility yet (the first
+// turn before any `build_visibles`), so nothing is enforced. See
+// architecture-stdlib.md §8.10.
+func notVisibleArg(st *model.State, args []*model.Value) *model.Value {
+	game := GameObject(st)
+	if game == nil {
+		return nil
+	}
+	v, ok := st.Lookup(game, "visibles")
+	if !ok {
+		return nil
+	}
+	visible, populated := visibleSet(v)
+	if !populated {
+		return nil
+	}
+	for _, arg := range args {
+		if arg == nil || arg.Kind != model.KindRef {
+			continue
+		}
+		if !visible[arg.Ref] {
+			return arg
+		}
+	}
+	return nil
+}
+
+// verbHandlesNotVisible reports whether a verb opts out of the visibility gate
+// via its `.handle_not_visible: true` field — used by verbs that intentionally
+// address objects the player cannot currently see (none currently in the
+// stdlib, but the mechanism is reserved).
+func verbHandlesNotVisible(st *model.State, verb *model.Object) bool {
+	v, ok := st.Lookup(verb, "handle_not_visible")
+	return ok && v.Kind == model.KindBool && v.Bool
 }
 
 // asStrings maps a value to a list of strings.

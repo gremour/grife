@@ -25,30 +25,6 @@ named:
 
 portable: named
 
-# find_holder returns the object whose `.inv` list contains `item`, searching the
-# inventory reachable at `loc`: an item loose in the room itself (returns `loc`),
-# or inside any surface/container sitting in the room, recursively. It is the
-# physical-reachability probe behind `take`/`put` (design §Visibility): without
-# it the engine cannot know where a box "lies". Returns none when absent.
-find_holder: item, loc => {
-    if not loc { return none }
-    if item in loc.inv { return loc }
-    if item in loc.attached { return loc }
-    for holder in arr(loc.inv) {
-        if holder.inv or holder.attached {
-            inner = find_holder(item, holder)
-            if inner { return inner }
-        }
-    }
-    for holder in arr(loc.attached) {
-        if holder.inv or holder.attached {
-            inner = find_holder(item, holder)
-            if inner { return inner }
-        }
-    }
-    none
-}
-
 # Описание предмета есть в описании комнаты.
 predescribed:
 .predescribed: true
@@ -57,7 +33,7 @@ furniture: predescribed named
 
 distant: predescribed named
 
-attached: predescribed named
+part: predescribed named
 
 describe_inv: inv => {
     describable = [] 

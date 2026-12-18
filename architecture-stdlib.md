@@ -710,7 +710,11 @@ game's own output:
 `(идти на восток)` for input "идти восток". When every marker was written out
 explicitly ("идти на восток"), no echo is produced. Roles that resolve to no
 object at all, or to an object of the wrong class, are left unmatched and
-reported via the `unknown_noun` hook.
+reported via the `unknown_noun` hook. When reporting an unmatched token, a role
+**marker** (a preposition such as "в"/"на"/"из") is never the subject named by
+the player — so if a marker was followed by an unresolvable noun, the reply
+names that noun, not the marker: `положить палец в коробку` reports it does not
+know "коробку", not "в".
 
 Correction falls out of the data itself: a slot whose role has a marker but no
 matching input (e.g. a second bare argument that a marked `onto` role expects) is
@@ -840,11 +844,12 @@ implementation in the executor is recorded here:
   bare "взять шкатулку" finds the object wherever `name_*` says it is. Deciding
   *whether an object is, in fact, here to take* is a **stdlib grife** concern: the
   verb bodies call `find_holder(item, loc)`, which walks the current room's `.inv`
-  and its `.attached` (and, recursively, the `surface`/`container` items inside
-  either), returning the
-  object whose `.inv` or `.attached` actually holds `item` (or `none`). That keeps the
+  and, recursively, the `surface`/`container` items inside it, returning the
+  object whose `.inv` actually holds `item` (or `none`). That keeps the
   "what is reachable" rule author-overridable (design §Visibility), as the engine
-  stays deliberately ignorant of rooms/inventories.
+  stays deliberately ignorant of rooms/inventories. (Whether an object may be
+  *addressed by name at all* — not just taken — is the separate `game.visibles`
+  gate of §8.10.)
 
 The handling verbs/roles in `stdlib/stdru/verbs.grife` and `stdlib/stdru/roles.grife`:
 
@@ -876,48 +881,75 @@ put: verb               # .name: положить — place onto a surface or in
   contents in their own `.inv`. This is the straightforward "what is in the room"
   convention that `find_holder` walks.
 
-### 8.10 Attached items (`.attached` — join an entity without being in its inventory)
+### 8.10 Parts (`.parts`, `part`) and the visibility gate (`game.visibles`)
 
-`.attached` is an author-facing alternative to `.inv` for a very common case:
-an item that is **physically joined to** a holder (a handle on a chest, a
-finger on a hand, a maw on a wolf) and therefore present wherever the holder
-is, without occupying one of the holder's inventory slots and without being
-listed as a loose article of that holder.
+`.parts` is an author-facing list of an object's **physically joined** articles —
+a handle on a chest, a finger on a hand, a maw on a wolf — that are present
+wherever the holder is, without occupying one of the holder's inventory slots and
+without being listed as a loose article of that holder. The joinable class is
+`part` (named `attachable` in earlier drafts; `.attached`/`attached` renamed to
+`.parts`/`part` because a joined item is a *part*, not mere attachment).
 
-Semantics, all enforced in `stdlib/stdru` grife (the engine stays ignorant of
-rooms/inventories, §Visibility):
+Semantics, enforced in `stdlib/stdru` grife and the executor's role gate (the
+engine stays ignorant of rooms/inventories, §Visibility):
 
-- **Reachability** — `find_holder(item, loc)` walks both `.inv` **and** `.attached`,
-  recursively (a holder reached via `.attached` is itself recursed into). So an
-  attached item is treated exactly like an inventory item when the player
-  searches the room: a command may name it and expect it to be found.
-- **Not takable** — `take`/`take_from` refuse an item found through `.attached`
-  with the dedicated message **«{item} не оторвать. »** (distinct from «не
-  унести» for plain non-`portable` furniture). Checking `.attached` happens
-  before the `portable` check, so even a nominal `portable` item that an author
-  attaches cannot be picked up.
-- **Not listed in inventory** — attached items live in `.attached`, not in the
-  holder's `.inv`, so the generic inventory describe (`describe_inv`) never
-  lists them: a room, surface or container describes only what its own `.inv`
-  holds. Attaching an item so it is present but not a loose article requires no
-  special describe logic.
+- **Not an inventory article.** Parts live in `.parts`, not in the holder's
+  `.inv`, so the generic inventory describe (`describe_inv`) never lists them: a
+  room, surface or container describes only what its own `.inv` holds. A part is
+  also *not* reachable through `find_holder` (which only walks `.inv`); an item
+  meant to be taken out of a holder belongs in `.inv`, not `.parts`.
+- **`take` refuses parts** — a noun found in a holder's `.parts` can never be
+  taken («не оторвать»): a body part or a joined handle stays where it is.
+- **`manipulable` parts are usable in place.** A part defaults to inert, but an
+  item carrying `.manipulable: true` is treated by *hand-verbs* as if it were in
+  the player's hand even though it is not in `player.inv`. The canonical example
+  is putting one's own finger into a wolf's maw: `take` still refuses it as a
+  part, yet `put` (and any verb that consults the shared `player_holds(what)`
+  helper) may handle it directly — an author opt-in scoped to a single item, so
+  only such parts become usable and the rule scales to any verb that reads
+  `player_holds`.
+- **Visible through `game.visibles`.** Each turn the game recomputes
+  `game.visibles`, the set of objects the player can currently see and touch. The
+  stdlib's `*game.build_visibles` fills it from: everything inheriting `distant`,
+  items carried in `player.inv`, the player's own `.parts`, the current room's
+  `.inv`, and, recursively, the `.inv` and `.parts` inside all of those. Anything
+  else that must always be addressable (the `world_dir` directions, the player
+  itself) the author adds to `game.visibles`.
 
-Declaring: `.attached` is a plain collection field authored like `.inv`
-(`.attached: @maw` or `.attached: [@a, @b]`). By convention a `predescribed`
-attached item that also acts as a container keeps a `container` marker so its
-contents remain reachable (see vkk's `maw`).
+**Executor role gate.** Once `game.visibles` is non-empty, the executor treats it
+as the *addressability whitelist* for role arguments: parsing a command resolves
+each role's noun to an object, and if that object is absent from `game.visibles`
+the verb is **not** run — the game's `*game.not_visible` hook answers instead.
+
+```grife
+.not_visible: what => { "Ты не видишь здесь {what.rn(VIN)}." }
+```
+
+Mechanics:
+
+- A role argument not present in `game.visibles` is answered by `not_visible`, so
+  the player cannot act on an object that is not currently in the room, carried, or
+  otherwise visible.
+- A verb that intentionally addresses not-yet-seen objects declares
+  `.handle_not_visible: true` to skip the gate (none in the stdlib yet; the
+  mechanism is reserved).
+- The gate is **inert while `game.visibles` is empty** (the default and the
+  pre-`build_visibles` state): games that do not populate the list are unaffected,
+  and the very first turn before any `build_visibles` does not reject everything.
+
+Declaring a part:
 
 ```grife
 wolf: portable
-.attached: @maw        # the maw is wherever the wolf is, but is not its inventory
+.parts: @maw            # the maw is wherever the wolf is, but is not its inventory
 
-maw: predescribed container attached
+maw: part container      # a `part` may itself be a container/surface, per the author
 .name: пасть
 ```
 
-A concrete reader is *always* reachable through its holder: `взять пасть`
-answers «Пасть волка не оторвать.», and `осмотреть пасть` describes it, yet
-`осмотреться` does not list «пасть» among the room's loose items.
+So in a game with `game.visibles` populated, `взять пасть` is answered by
+`not_visible`, and even when the maw is in `game.visibles` it is not listed among
+the room's loose items (`describe_inv` reads only `.inv`).
 
 *(The distinct `put`/`put_on`/`put_in` names all reduce to this single `put` verb:
 its combined `onto` role expresses the on/in distinction through the marker and the

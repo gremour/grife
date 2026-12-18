@@ -46,7 +46,7 @@ func TestScribeRecordsSessionPlain(t *testing.T) {
 		"Погреб кухни",    // the move's result
 		"<b>",             // markup is kept in the transcript
 		"<i>",
-		"Не понимаю глагол прыгать", // the unknown_verb hook's reply row
+		"Не понимаю глагол 'прыгать'", // the unknown_verb hook's reply row
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("transcript missing %q:\n%s", want, got)

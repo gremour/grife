@@ -25,7 +25,7 @@ var builtinNames = map[string]bool{
 	"is_array": true, "is_function": true, "type_of": true, "int": true, "float": true,
 	"str": true, "bool": true, "keys": true, "get": true, "set": true,
 	"contains": true, "debug": true, "print": true, "find_by_ancestor": true,
-	"get_all_objects": true, "decline_ru": true,
+	"get_all_objects": true, "decline_ru": true, "id": true,
 	"arr": true, "exit": true, "error": true,
 }
 
@@ -180,6 +180,11 @@ func (rt *runtime) callBuiltin(pos model.Pos, name string, args []*model.Value) 
 		return rt.builtinGetAllObjects()
 	case "decline_ru":
 		return rt.builtinDeclineRu(pos, args)
+	case "id":
+		if len(args) != 1 {
+			return nil, rt.errorf(pos, "id expects 1 argument")
+		}
+		return rt.builtinID(pos, args[0])
 	default:
 		return nil, rt.errorf(pos, "unknown built-in %q", name)
 	}
@@ -485,18 +490,18 @@ func (rt *runtime) builtinFindByAncestor(pos model.Pos, proto *model.Value) (*mo
 	default:
 		return nil, rt.errorf(pos, "find_by_ancestor expects an object")
 	}
-	var names []string
+	ids := make([]string, 0, 8)
 	for _, o := range rt.st.Objects() {
 		if rt.isDescendantOf(o, protoID) {
-			names = append(names, o.ID)
+			ids = append(ids, o.ID)
 		}
 	}
-	sort.Strings(names)
-	elems := make([]*model.Value, len(names))
-	for i, n := range names {
-		elems[i] = model.NewString(n)
+	sort.Strings(ids)
+	elems := make([]*model.Value, len(ids))
+	for i, id := range ids {
+		elems[i] = model.NewRef(id)
 	}
-	return model.NewArray(elems, model.KindString), nil
+	return model.NewArray(elems, model.KindRef), nil
 }
 
 // isDescendantOf reports whether o (transitively) inherits from protoID.
@@ -521,6 +526,18 @@ func (rt *runtime) builtinGetAllObjects() (*model.Value, error) {
 		elems = append(elems, model.NewRef(o.ID))
 	}
 	return model.NewArray(elems, model.KindRef), nil
+}
+
+// builtinID returns the string identifier of an object reference, the mirror of
+// `find_by_ancestor`/`get_all_objects`, which yield references. Signature:
+// id(obj) -> string.
+func (rt *runtime) builtinID(pos model.Pos, v *model.Value) (*model.Value, error) {
+	switch v.Kind {
+	case model.KindRef:
+		return model.NewString(v.Ref), nil
+	default:
+		return nil, rt.errorf(pos, "id expects an object")
+	}
 }
 
 // builtinDeclineRu produces one grammatical-case form of a Russian word from

@@ -434,27 +434,42 @@ func TestExplicitMarkerWinsOverInferredFallback(t *testing.T) {
 	}
 }
 
-// TestAttachedItemSemantics verifies the stdlib `.attached` convention: an item
-// reachable through a holder's `.attached` (an alternative to `.inv`) is found
-// but cannot be `take`n (own refusal message), and it never appears in the
-// holder's inventory describe.
-func TestAttachedItemSemantics(t *testing.T) {
+// TestVisibilityGate verifies the stdlib visibility convention: once a game has
+// populated `game.visibles`, every role argument a verb resolves must be present
+// there (a `.parts`/inventory/distant item the player can currently see/touch);
+// otherwise the game's `not_visible` hook answers the command. A verb carrying
+// `.handle_not_visible: true` bypasses the gate.
+func TestVisibilityGate(t *testing.T) {
 	p := parser.New()
 	grifetest.AddFiles(t, p, "../stdlib/stdru")
 	src := `
+game: *game
+.visibles: [@stol, @box, @finger]
+
 kitchen: room
 .title: Кухня
 .desc: Кухня.
-.inv: [@wolf]
+.inv: [@stol, @wolf]
 
 player: *player
 .location: @kitchen
+.parts: @finger
+
+stol: furniture
+.name: стол
+
+box: container
+.name: коробка
+.desc: Коробка.
+
+finger: part
+.name: палец
 
 wolf: portable
 .name: волк
-.attached: @maw
+.parts: @maw
 
-maw: predescribed container attached
+maw: part
 .name: пасть
 .desc: Пасть.
 
@@ -463,9 +478,11 @@ osmotr: verb
 .template: @role_what
 .do: what => { if what.describe { what.describe() } else { "x" } }
 
-osmotr_all: verb
-.name: осмотреться
-.do: => { player.location.describe }
+osmotr_always: verb
+.name: выглядывать
+.handle_not_visible: true
+.template: @role_what
+.do: what => { if what.describe { what.describe() } else { "x" } }
 `
 	if err := p.AddFile("g", []byte(src)); err != nil {
 		t.Fatalf("AddFile: %v", err)
@@ -478,35 +495,36 @@ osmotr_all: verb
 		t.Fatalf("OnCompile: %v", err)
 	}
 
-	// The attached maw is reachable (its holder `wolf` sits in the room's
-	// `.inv`), so `take` recognizes it but refuses with its own message —
-	// not the generic "не унести" of non-portable furniture.
-	res := Step(st, "взять пасть")
-	if res.Err != nil {
-		t.Fatalf("взять пасть: %v", res.Err)
-	}
-	if !strings.Contains(res.Text, "не оторвать") {
-		t.Fatalf("attached refusal expected, got %q", res.Text)
-	}
-	if strings.Contains(res.Text, "не унести") {
-		t.Fatalf("attached must not use the non-portable refusal, got %q", res.Text)
+	// A visible argument (an item in `game.visibles`) is addressed normally.
+	if res := Step(st, "осмотреть коробку"); res.Err != nil {
+		t.Fatalf("осмотреть коробку: %v", res.Err)
+	} else if strings.Contains(res.Text, "не видишь") {
+		t.Fatalf("visible box gated out: %q", res.Text)
 	}
 
-	// The attached maw must not be listed in the room's inventory describe.
-	res = Step(st, "осмотреться")
-	if res.Err != nil {
-		t.Fatalf("осмотреться: %v", res.Err)
-	}
-	if strings.Contains(res.Text, "пасть") {
-		t.Fatalf("attached item leaked into inventory: %q", res.Text)
+	// An item in `player.parts` that is also visible is addressable.
+	if res := Step(st, "осмотреть палец"); res.Err != nil {
+		t.Fatalf("осмотреть палец: %v", res.Err)
+	} else if strings.Contains(res.Text, "не видишь") {
+		t.Fatalf("visible part gated out: %q", res.Text)
 	}
 
-	// `look` still addresses the attached object by name.
-	res = Step(st, "осмотреть пасть")
+	// The wolf is addressable by name but absent from `game.visibles`: the verb
+	// is not run, and the game's `not_visible` hook answers instead.
+	res := Step(st, "осмотреть волка")
 	if res.Err != nil {
-		t.Fatalf("осмотреть пасть: %v", res.Err)
+		t.Fatalf("expected the not_visible hook to answer, got %v", res.Err)
 	}
-	if !strings.Contains(res.Text, "Пасть") {
-		t.Fatalf("attached item not addressable by name: %q", res.Text)
+	if !strings.Contains(res.Text, "не видишь") {
+		t.Fatalf("not_visible hook not fired for hidden wolf: %q", res.Text)
+	}
+
+	// A verb with `.handle_not_visible: true` bypasses the gate and runs.
+	res = Step(st, "выглядывать волка")
+	if res.Err != nil {
+		t.Fatalf("выглядывать волка: %v", res.Err)
+	}
+	if strings.Contains(res.Text, "не видишь") {
+		t.Fatalf("handle_not_visible verb must bypass the gate, got %q", res.Text)
 	}
 }
