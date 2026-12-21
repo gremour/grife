@@ -154,7 +154,7 @@ impenetrable:
 dangerous:
 .name: опасный
 
-wheat: predescribed, furniture
+wheat: predescribed furniture
 .name: пшеница 
 .name_format: @ripe .
 .desc: "Спелая пшеница растёт на поле"
@@ -169,6 +169,10 @@ rip_off: verb
 .do: => {
     "Барин велел не трогать пшеницу. Не надо."
 }
+
+sky: distant
+.name: небо
+.desc: Голубое безоблачное небо.
 
 finger: part
 .name: палец

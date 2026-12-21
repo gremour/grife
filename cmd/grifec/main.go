@@ -21,13 +21,21 @@ import (
 	"github.com/gremour/grife/serializer"
 )
 
+// version is the release version, stamped at build time by the release scripts
+//
+//	go build -ldflags "-X main.version=<ver>"
+//
+// and shown appended to the first line of the usage text (on -h or a missing
+// required argument). It is "dev" for ad-hoc builds not made by those scripts.
+var version = "dev"
+
 func main() {
-	out := flag.String("o", "", "path of the .grifegm file to write")
-	flag.Usage = usage
+	out := flag.String("o", "", "path of the .grifegm file to write (required)")
+	flag.Usage = defaultUsage
 	flag.Parse()
 
 	if *out == "" || flag.NArg() == 0 {
-		usage()
+		flag.Usage()
 		os.Exit(2)
 	}
 
@@ -231,14 +239,14 @@ func checkSingletons(st *model.State) error {
 	return nil
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `usage: grifec -o <output.grifegm> <source> [<source> ...]
-
-Compiles grife sources into a release grife game (a .grifegm file holding a
-GOB-serialized state). Each <source> is either a .grife file or a directory:
-a directory contributes every .grife file directly inside it (non-recursive).
-It parses the sources, runs the executor's game validation (the player contract,
-etc.), and writes the .grifegm to -o. It exits with a non-zero status on any
-parse, validation or serialization error.
-`)
+// defaultUsage prints the help: a one-line description, then the standard
+// "Usage of <prog>:" header and the registered flags via flag.PrintDefaults().
+// Delegating the flag list to the flag package keeps it in sync with the actual
+// flag definitions instead of a hand-written block.
+func defaultUsage() {
+	fmt.Fprintf(os.Stderr, "Compiler for interactive fiction 'grife' language. Version %s\n", version)
+	fmt.Fprintf(os.Stderr, "Usage:\n%s [flags] file1.grife [file2.grife ...] \n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "Also Works on directories:\n%s [flags] dir1 [dir2 ...] \n", os.Args[0])
+	fmt.Fprintln(os.Stderr, "Flags:")
+	flag.PrintDefaults()
 }

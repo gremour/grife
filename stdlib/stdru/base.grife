@@ -39,6 +39,7 @@
 .turn: 0
 .unknown_verb: name => { "Не понимаю глагол '{ name }', попробуйте переформулировать." }
 .unknown_noun: name => { "Не знаю предмета '{ name }'." }
+.bad_noun_role: name => { "{ name } для этого не годится." }
 .not_visible: what => { "Ты не видишь здесь {what.rn(VIN)}." }
 .ended: false
 .end: success => { .ended = true; "{success ? 'Вы выиграли!' : 'Вы проиграли...'}" }

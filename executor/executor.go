@@ -135,9 +135,10 @@ func undoState(st *model.State) (bool, error) {
 // Step parses and executes one command line against st. It resolves the verb
 // (calling the `*game.unknown_verb` hook when none matches, so a game phrases
 // its own message), resolves each subject object by name (calling
-// `*game.unknown_noun` when one is missing), then calls the verb's `do` function
-// with those objects and renders its result. The two hooks fall back to the
-// executor's default errors when a game has no `*game`/hook.
+// `*game.unknown_noun` when one is missing, or `*game.bad_noun_role` when the
+// named object exists but fits no role's class), then calls the verb's `do`
+// function with those objects and renders its result. The hooks fall back to
+// the executor's default errors when a game has no `*game`/hook.
 //
 // Resolution and run-time problems are reported through Result.Err (which the
 // player prints to stderr) rather than a Go-level fatal error, so the player's
@@ -182,6 +183,14 @@ func Step(st *model.State, line string) *Result {
 		parsed := parseRoles(st, verb, words[0], words[1:])
 		if len(parsed.leftover) > 0 {
 			w := unknownNounWord(st, verb, parsed.leftover)
+			// A leftover noun that names a known object was rejected by every
+			// role's `.of` class filter (it exists, but fits no slot — e.g.
+			// "положить палец в небо" where `небо` is a `distant`, not a
+			// surface/container). Route it to the game's `bad_noun_role` hook;
+			// only a token naming no object at all is an `unknown_noun`.
+			if resolveObjectByWord(st, w, nonAddressableIDs(st)) != nil {
+				return fallbackHook(st, "bad_noun_role", w, fmt.Errorf("the %s does not fit any role", w))
+			}
 			return fallbackHook(st, "unknown_noun", w, fmt.Errorf("there's no %s here", w))
 		}
 		args = parsed.args

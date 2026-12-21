@@ -528,3 +528,72 @@ osmotr_always: verb
 		t.Fatalf("handle_not_visible verb must bypass the gate, got %q", res.Text)
 	}
 }
+
+// TestBadNounRole checks that a command whose noun names a known object that
+// fits no role's class (e.g. "положить палец в небо", where `небо` is a
+// `distant`, not a surface/container) is answered by the game's `bad_noun_role`
+// hook rather than `unknown_noun` — the object exists, it just fits no slot.
+func TestBadNounRole(t *testing.T) {
+	p := parser.New()
+	grifetest.AddFiles(t, p, "../stdlib/stdru")
+	src := `
+game: *game
+.visibles: [@finger, @sky]
+
+player: *player
+.location: @yard
+.parts: @finger
+
+yard: room
+.title: Двор
+.desc: Двор.
+.inv: [@sky]
+
+finger: part
+.name: палец
+
+sky: distant
+.name: небо
+.desc: Небо.
+
+put_verb: verb
+.name: положить
+.template: @role_what @role_onto
+.do: what, onto => { "положил" }
+`
+	if err := p.AddFile("g", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+
+	// A genuinely unknown noun still routes to `unknown_noun`.
+	res := Step(st, "положить звезду в коробку")
+	if res.Err != nil {
+		t.Fatalf("положить звезду в коробку: %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "Не знаю предмета") {
+		t.Fatalf("unknown noun should use the unknown_noun hook, got %q", res.Text)
+	}
+
+	// `небо` exists but is a `distant`, not a surface/container: the
+	// `bad_noun_role` hook answers instead of `unknown_noun`.
+	res = Step(st, "положить палец в небо")
+	if res.Err != nil {
+		t.Fatalf("положить палец в небо: %v", res.Err)
+	}
+	if !strings.Contains(strings.ToLower(res.Text), "небо") {
+		t.Fatalf("bad_noun_role reply should name the noun, got %q", res.Text)
+	}
+	if strings.Contains(res.Text, "Не знаю предмета") {
+		t.Fatalf("known-but-unfitting noun must use bad_noun_role, not unknown_noun: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "не годится") {
+		t.Fatalf("bad_noun_role hook text expected, got %q", res.Text)
+	}
+}

@@ -29,7 +29,9 @@ type roleResult struct {
 	// by a bare token (an inferred/forgotten marker).
 	corrected []string
 	// leftover holds the input tokens that matched no role and no `.of` class.
-	// Step routes these to the `unknown_noun` hook.
+	// Step routes these either to the `unknown_noun` hook (the token names no
+	// object) or to the `bad_noun_role` hook (it names a known object that fits
+	// no slot's class).
 	leftover []string
 }
 
@@ -368,25 +370,34 @@ func (m *roleTokenizer) phraseParts(o *model.Object) []*model.Object {
 // because the inheritor inherits every name field, so it matches whenever the
 // base would.
 func (m *roleTokenizer) resolveObject(word string) *model.Object {
-	for _, o := range m.st.Objects() {
+	return resolveObjectByWord(m.st, word, m.noname)
+}
+
+// resolveObjectByWord returns the addressable object whose `syn` synonyms or
+// `name` matches word, or nil. It shares resolveObject's semantics so the
+// verb/argument fallback path in Step can decide whether a leftover noun is a
+// known object (→ the `bad_noun_role` hook) or a genuinely unknown one (→
+// `unknown_noun`). noname carries the helper-object ids (nonAddressableIDs).
+func resolveObjectByWord(st *model.State, word string, noname map[string]bool) *model.Object {
+	for _, o := range st.Objects() {
 		if strings.HasPrefix(o.ID, "*") {
 			continue
 		}
-		if synMatches(m.st, o, word) {
+		if synMatches(st, o, word) {
 			return o
 		}
 	}
-	for _, o := range m.st.Objects() {
+	for _, o := range st.Objects() {
 		if strings.HasPrefix(o.ID, "*") {
 			continue
 		}
 		// Helper words referenced by some object's `.name_format`/`.template`
 		// are not addressable by their own name — only the object owning the
 		// reference chain is.
-		if m.noname[o.ID] {
+		if noname[o.ID] {
 			continue
 		}
-		if objectNamed(m.st, o, word) {
+		if objectNamed(st, o, word) {
 			return o
 		}
 	}
