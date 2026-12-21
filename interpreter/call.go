@@ -198,6 +198,13 @@ func (rt *runtime) runFunctionBody(pos model.Pos, base *model.Object, v *model.V
 // arguments are forwarded; otherwise the given arguments win. The base body
 // runs against the inheritor (`recv`), so relative field reads still resolve
 // on the receiver.
+//
+// If the running field was overridden *in place* with `!obj.field:`, the
+// previous directly-declared value was captured as a shadow on the object that
+// carries the override (`f.where`). `super()` re-dispatches to that shadow
+// first, so an override can extend the original behaviour; only when no shadow
+// exists (the field was inherited, or plain) does it fall through to the
+// ancestor walk, as before.
 func (rt *runtime) runSuper(pos model.Pos, args []*model.Value) (*model.Value, error) {
 	if len(rt.supers) == 0 {
 		return nil, rt.errorf(pos, "super() used outside of a method")
@@ -206,6 +213,13 @@ func (rt *runtime) runSuper(pos model.Pos, args []*model.Value) (*model.Value, e
 	callArgs := args
 	if len(args) == 0 {
 		callArgs = f.args
+	}
+	if !f.noShadow {
+		if sh, ok := f.where.Shadow[f.name]; ok && sh != nil {
+			supers := append(append([]superFrame{}, rt.supers...),
+				superFrame{name: f.name, recv: f.recv, where: f.where, args: callArgs, noShadow: true})
+			return rt.runFunctionBody(pos, f.recv, sh, callArgs, supers)
+		}
 	}
 	for _, p := range f.where.Parents {
 		par := rt.st.Get(p)

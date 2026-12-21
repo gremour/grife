@@ -3,6 +3,8 @@
   "scopeName": "source.grife",
   "fileTypes": ["grife"],
   "patterns": [
+    { "include": "#override-object-declaration" },
+    { "include": "#override-field-declaration" },
     { "include": "#object-declaration" },
     { "include": "#field-declaration" },
     { "include": "#bare-declaration" },
@@ -206,6 +208,26 @@
       "captures": {
         "1": { "name": "entity.name.type.grife" },
         "2": { "name": "punctuation.definition.assignment.grife" }
+      }
+    },
+
+    "override-object-declaration": {
+      "comment": "An in-place rewrite of an already-declared object (`!room:` or `!room: *base`): the leading `!` marks an override, then the target object is styled like a fresh object declaration.",
+      "match": "^[ \\t]*([!])([A-Za-z_]\\w*)([ \\t]*:)(?!\\.)",
+      "captures": {
+        "1": { "name": "keyword.operator.grife" },
+        "2": { "name": "entity.name.type.grife" },
+        "3": { "name": "punctuation.definition.assignment.grife" }
+      }
+    },
+
+    "override-field-declaration": {
+      "comment": "A single-field override of an already-declared object (`!take.do:`), including nested dict paths (`!obj.a.b:`). Requires at least one `.` after the object so it never collides with `!room:`.",
+      "match": "^[ \\t]*([!])((?:[A-Za-z_]\\w*)(?:\\.[A-Za-z_]\\w*)+)([ \\t]*:)",
+      "captures": {
+        "1": { "name": "keyword.operator.grife" },
+        "2": { "name": "entity.name.function.grife" },
+        "3": { "name": "punctuation.definition.assignment.grife" }
       }
     },
 

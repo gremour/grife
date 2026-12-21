@@ -147,6 +147,66 @@ player: *player
 	}
 }
 
+// TestRoundTripOverrideShadow proves the override shadow (and its parsed `=>`
+// body) survives Marshal→Unmarshal with its Base restored. This exercises the
+// serializer's Shadow-aware Base cycle break: a shadow holding a templated or
+// function value must round-trip like a live field.
+func TestRoundTripOverrideShadow(t *testing.T) {
+	src := `
+*verb:
+.do: what => "fallback:" + what
+take: *verb
+.do: what => "orig:" + what
+!take.do: what => "new:" + super()
+`
+	p := parser.New()
+	if err := p.AddFile("t", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+
+	data, err := Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	back, err := Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+
+	take := back.Get("take")
+	if take == nil {
+		t.Fatal("decoded state has no take object")
+	}
+	// The override field and its shadow both survived.
+	if _, ok := take.Fields["do"]; !ok {
+		t.Fatal("decoded take lost its overridden .do field")
+	}
+	sh, ok := take.Shadow["do"]
+	if !ok {
+		t.Fatal("decoded take lost its override shadow")
+	}
+	if sh.Fn.BodyAst == nil {
+		t.Fatal("decoded shadow's function body was not parsed back")
+	}
+
+	// A super() through the shadow still works after the round trip.
+	prog, err := parser.ParseProgram(`take.do("x")`, model.Pos{File: "t", Line: 1, Col: 1})
+	if err != nil {
+		t.Fatalf("ParseProgram: %v", err)
+	}
+	val, _, _, err := interpreter.Evaluate(back, nil, prog, false)
+	if err != nil {
+		t.Fatalf("Evaluate take.do: %v", err)
+	}
+	if val.Str != "new:orig:x" {
+		t.Fatalf("take.do on decoded state = %q, want \"new:orig:x\"", val.Str)
+	}
+}
+
 // TestRoundTripDynamicObjects proves that objects created at runtime
 // (`object`, `clone`) — registered in ObjectMap under generated IDs — survive
 // Marshal→Unmarshal, and that new ID allocation after decoding does not collide

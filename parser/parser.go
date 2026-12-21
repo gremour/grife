@@ -39,6 +39,12 @@ type Parser struct {
 	// pos maps an object ID to the source position where it was declared, and
 	// doubling as the duplicate-declaration registry (a present key = declared).
 	pos map[string]Pos
+	// overrides maps an override target to the position where it was overridden
+	// with `!`. The key is the object ID (`!obj:`) or the dotted object.field
+	// path (`!obj.field:`). It doubles as the single-override registry: because
+	// the order in which files are parsed is not otherwise declared, a target
+	// may be overridden at most once, so a repeated `!` is an error.
+	overrides map[string]Pos
 	// consts maps a named constant to the position where it was declared; it
 	// doubles as the duplicate-constant registry (a present key = declared).
 	consts map[string]Pos
@@ -51,11 +57,12 @@ type Parser struct {
 // New returns an empty parser.
 func New() *Parser {
 	return &Parser{
-		state:   model.NewState(),
-		fns:     make(map[string]*model.Value),
-		pos:     make(map[string]Pos),
-		consts:  make(map[string]Pos),
-		sources: make(map[string][]string),
+		state:     model.NewState(),
+		fns:       make(map[string]*model.Value),
+		pos:       make(map[string]Pos),
+		overrides: make(map[string]Pos),
+		consts:    make(map[string]Pos),
+		sources:   make(map[string][]string),
 	}
 }
 
@@ -322,13 +329,19 @@ func (p *Parser) parseLine(file, line string, ln int) error {
 		return nil
 	}
 
+	if strings.HasPrefix(trimmed, "!") {
+		return p.parseOverride(pos, trimmed)
+	}
 	if strings.HasPrefix(trimmed, ".") {
 		return p.parseField(pos, trimmed)
 	}
-	// A declaration whose leading id part contains a dot (`a.b.c: v`) is not a
-	// new object but a qualified field write, addressed via a path.
+	// A declaration whose leading id part contains a dot (`a.b.c: v`) is a
+	// detached qualified field write. That form is forbidden in the declarative
+	// data layer: a field is declared with a leading `.field:` beneath its
+	// object's declaration, and an already-declared object/field is changed via
+	// the `!` override operator.
 	if left, _, found := cutOnColon(trimmed); found && strings.Contains(left, ".") {
-		return p.parseQualifiedField(pos, trimmed)
+		return parseErrorf(pos, "field %q must be declared with a leading dot beneath its object, or overridden with `!`", strings.TrimSpace(left))
 	}
 	// `NAME = value` is a named constant declaration (in the declarative data
 	// layer); the left side must be a plain identifier.
@@ -470,33 +483,9 @@ func (p *Parser) parseObject(pos Pos, line string) error {
 		return nil
 	}
 
-	var parents []string
-	if parentPart != "" {
-		// Parents are single identifiers, so the list may be separated by commas
-		// and/or whitespace: `a, b` and `a b` are equivalent. This also lets an
-		// inheritance list be written without commas (`furniture: predescribed
-		// named`).
-		for _, raw := range strings.FieldsFunc(parentPart, func(r rune) bool {
-			return r == ',' || unicode.IsSpace(r)
-		}) {
-			name := strings.TrimSpace(raw)
-			// A leading '@' in a parent list is accepted and ignored.
-			name = strings.TrimPrefix(name, "@")
-			// A leading '*' names a singleton base (e.g. `player: *player`)
-			// and is kept as part of the parent id.
-			singleton := strings.HasPrefix(name, "*")
-			name = strings.TrimPrefix(name, "*")
-			if name == "" {
-				return parseErrorf(pos, "empty parent name in object %q", id)
-			}
-			if !isIdentifier(name) {
-				return parseErrorf(pos, "invalid parent name %q in object %q", name, id)
-			}
-			if singleton {
-				name = "*" + name
-			}
-			parents = append(parents, name)
-		}
+	parents, err := p.parseParentList(pos, id, parentPart)
+	if err != nil {
+		return err
 	}
 
 	p.current = model.NewObject(id, parents)
@@ -586,62 +575,167 @@ func (p *Parser) parseField(pos Pos, line string) error {
 	return nil
 }
 
-// parseQualifiedField handles a qualified field write `owner.path: value`, for
-// example `kitchen.count: 13`. The dotted path addresses the field explicitly:
-// every segment but the last names an object or nested dictionary to descend
-// into, and the last segment is the field being assigned. This lets a field be
-// declared (or re-assigned) without a leading dot-entry beneath its object.
-func (p *Parser) parseQualifiedField(pos Pos, line string) error {
-	pathPart, valuePart, found := cutOnColon(line)
-	if !found {
-		return parseErrorf(pos, "expected `owner.path: value`, got %q", line)
+// parseParentList splits an object's parent list into parent object IDs.
+// Parents are single identifiers, so the list may be separated by commas and/or
+// whitespace: `a, b` and `a b` are equivalent (this lets an inheritance list be
+// written without commas, as `furniture: predescribed named`). A leading '@' in
+// a parent is accepted and ignored; a leading '*' names a singleton base and is
+// kept as part of the parent id.
+func (p *Parser) parseParentList(pos Pos, id, parentPart string) ([]string, error) {
+	var parents []string
+	if parentPart == "" {
+		return parents, nil
 	}
-	segs := strings.Split(strings.TrimSpace(pathPart), ".")
+	for _, raw := range strings.FieldsFunc(parentPart, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	}) {
+		name := strings.TrimSpace(raw)
+		// A leading '@' in a parent list is accepted and ignored.
+		name = strings.TrimPrefix(name, "@")
+		// A leading '*' names a singleton base (e.g. `player: *player`)
+		// and is kept as part of the parent id.
+		singleton := strings.HasPrefix(name, "*")
+		name = strings.TrimPrefix(name, "*")
+		if name == "" {
+			return nil, parseErrorf(pos, "empty parent name in object %q", id)
+		}
+		if !isIdentifier(name) {
+			return nil, parseErrorf(pos, "invalid parent name %q in object %q", name, id)
+		}
+		if singleton {
+			name = "*" + name
+		}
+		parents = append(parents, name)
+	}
+	return parents, nil
+}
+
+// parseOverride handles an override declaration — a line beginning with `!`.
+// It redefines something already declared (by the standard library, or by a
+// file added earlier): either a whole object (`!obj: parent1, parent2`, which
+// resets its parents and fields and then rebuilds its body from the following
+// `.field:` lines) or a single field / nested dict path (`!obj.field: value`).
+// Overriding an object or field that does not yet exist is an error, and a
+// target may be overridden at most once (the order in which files are parsed is
+// not otherwise declared — see the `overrides` registry).
+func (p *Parser) parseOverride(pos Pos, line string) error {
+	body := strings.TrimSpace(strings.TrimPrefix(line, "!"))
+	pathPart, valuePart, found := cutOnColon(body)
+	if !found {
+		return parseErrorf(pos, "expected `!object:` or `!object.field: value`, got %q", line)
+	}
+	path := strings.TrimSpace(pathPart)
+	if path == "" {
+		return parseErrorf(pos, "override target is empty")
+	}
+	segs := strings.Split(path, ".")
+	// Every segment is a valid identifier; a leading '*' marks a singleton-base
+	// object id (e.g. `!*game.desc:`) and is kept.
 	for _, s := range segs {
-		if !isIdentifier(s) {
-			return parseErrorf(pos, "invalid field path segment %q", s)
+		if !isIdentifier(strings.TrimPrefix(s, "*")) {
+			return parseErrorf(pos, "invalid override target %q", path)
 		}
 	}
 	if len(segs) == 1 {
-		return parseErrorf(pos, "qualified field path needs at least one dot: %q", pathPart)
+		return p.parseOverrideObject(pos, segs[0], valuePart)
 	}
+	return p.parseOverrideField(pos, segs, valuePart)
+}
 
-	// The first segment must be an existing object.
-	obj := p.state.Get(segs[0])
+// parseOverrideObject handles `!obj:` — a full rewrite of an existing object.
+// The object must already be declared; its parents and own fields (and any
+// captured override shadows) are reset, and the object becomes the current one
+// so the following `.field:` lines rebuild its body. A parent list after the
+// colon (e.g. `!obj: *game`) supplies new parents; a bare `!obj:` leaves the
+// object parentless.
+func (p *Parser) parseOverrideObject(pos Pos, id, parentPart string) error {
+	if _, dup := p.overrides[id]; dup {
+		return parseErrorf(pos, "object %q already overridden (in %s)", id, p.overrides[id].File)
+	}
+	obj := p.state.Get(id)
 	if obj == nil {
-		return parseErrorf(pos, "object %q not found in qualified field path", segs[0])
+		return parseErrorf(pos, "cannot override undeclared object %q", id)
+	}
+	parentPart = strings.TrimSpace(parentPart)
+	parentPart = stripComment(parentPart)
+	parents, err := p.parseParentList(pos, id, parentPart)
+	if err != nil {
+		return err
+	}
+	obj.Parents = parents
+	obj.Fields = make(map[string]*model.Value)
+	obj.Shadow = make(map[string]*model.Value)
+	p.current = obj
+	p.overrides[id] = pos
+	return nil
+}
+
+// parseOverrideField handles `!obj.field: value` (and nested dict paths such as
+// `!obj.a.b: value`), replacing a single value on an existing object. The
+// object must already be declared.
+//
+// A single-field override (`!obj.field:`) captures the object's previous
+// directly-declared value for that field as a shadow, so a `super()` call in
+// the new body re-dispatches to the original instead of recursing. When the
+// field was not directly declared on the object (it was inherited, or is new)
+// no shadow is captured, and `super()` in the new body falls through to the
+// ancestor chain as usual. Nested dict-path overrides replace leaf values only
+// and capture no shadow.
+func (p *Parser) parseOverrideField(pos Pos, segs []string, valuePart string) error {
+	objID := segs[0]
+	key := strings.Join(segs, ".")
+	fieldPath := strings.Join(segs[1:], ".")
+	// The target must be addressable as `obj.field` (the dotted key), so an
+	// object-level `!obj:` (keyed by the bare id) never collides with it.
+	if _, dup := p.overrides[key]; dup {
+		return parseErrorf(pos, "field %q on object %q already overridden (in %s)", fieldPath, objID, p.overrides[key].File)
+	}
+	obj := p.state.Get(objID)
+	if obj == nil {
+		return parseErrorf(pos, "cannot override field on undeclared object %q", objID)
 	}
 
 	valuePos := pos
 	lead := len(valuePart) - len(strings.TrimLeft(valuePart, " \t"))
-	valuePos.Col = pos.Col + len(pathPart) + 1 + lead
+	valuePos.Col = pos.Col + len(strings.Join(segs, ".")) + 1 + lead
 
 	val, err := parseValue(strings.TrimSpace(valuePart), valuePos)
 	if err != nil {
 		return err
 	}
 
-	// Descend through the intermediate segments. Each must already be a nested
-	// dictionary field on the value reached so far, so we can reach the innermost
-	// map. Then write the last segment into that map.
-	dict := obj.Fields // the map we eventually write into
+	// Single-field override: capture the previous directly-declared value as a
+	// shadow for `super()`.
+	if len(segs) == 2 {
+		field := segs[1]
+		if prev, ok := obj.Fields[field]; ok && obj.Shadow == nil {
+			obj.Shadow = make(map[string]*model.Value)
+			obj.Shadow[field] = prev
+		}
+		stampBase(val, obj)
+		obj.Fields[field] = val
+		p.overrides[key] = pos
+		return nil
+	}
+
+	// Nested dict path: descend through existing dictionary fields and write
+	// the last segment into the innermost map. The target field lives inside a
+	// dict, never on the object itself, so no shadow is involved.
+	dict := obj.Fields
 	for _, seg := range segs[1 : len(segs)-1] {
 		inner, exists := dict[seg]
 		if !exists {
-			return parseErrorf(pos, "field path segment %q on object %q does not exist", seg, segs[0])
+			return parseErrorf(pos, "field path segment %q on object %q does not exist", seg, objID)
 		}
 		if inner.Kind != model.KindDict {
-			return parseErrorf(pos, "field path segment %q on object %q is not a dictionary", seg, segs[0])
+			return parseErrorf(pos, "field path segment %q on object %q is not a dictionary", seg, objID)
 		}
 		dict = inner.Dict
 	}
-
 	last := segs[len(segs)-1]
-	if _, dup := dict[last]; dup {
-		return parseErrorf(pos, "duplicate field %q on object %q", last, segs[0])
-	}
 	stampBase(val, obj)
 	dict[last] = val
+	p.overrides[key] = pos
 	return nil
 }
 
@@ -716,7 +810,11 @@ func (p *Parser) codePass() error {
 		return CheckProgramIn(ast, lazy, objects)
 	}
 	for _, o := range p.state.Objects() {
-		for fieldName, v := range o.Fields {
+		// Process both the object's live fields and its captured override
+		// shadows: a shadow holds the previously-declared value that a
+		// `super()` re-dispatches to, and if it is a `=>` function its body must
+		// be parsed and checked like any other.
+		process := func(owner *model.Object, fieldName string, v *model.Value) error {
 			switch v.Kind {
 			case model.KindTemplate:
 				for i := range v.Parts {
@@ -728,18 +826,28 @@ func (p *Parser) codePass() error {
 					if err != nil {
 						return err
 					}
-					ast.Path = o.ID + "." + fieldName
+					ast.Path = owner.ID + "." + fieldName
 					b.Ast = ast
 					if err := do(ast, true); err != nil {
 						return err
 					}
 				}
 			case model.KindFunction:
-				ast, err := p.parseAndCheckFn(&v.Fn, false, o.ID+"."+fieldName)
+				_, err := p.parseAndCheckFn(&v.Fn, false, owner.ID+"."+fieldName)
 				if err != nil {
 					return err
 				}
-				_ = ast
+			}
+			return nil
+		}
+		for fieldName, v := range o.Fields {
+			if err := process(o, fieldName, v); err != nil {
+				return err
+			}
+		}
+		for fieldName, v := range o.Shadow {
+			if err := process(o, fieldName, v); err != nil {
+				return err
 			}
 		}
 	}

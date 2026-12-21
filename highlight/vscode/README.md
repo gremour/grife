@@ -9,6 +9,8 @@ Syntax highlighting for the **Grife** interactive-fiction language
 - `#` line comments;
 - object declarations (`room:`, `kitchen: room`) and object/field labels
   (`.name:`, `kitchen.count:`, `.desc:`);
+- `!` overrides of already-declared objects and fields (`!room:` rewrites an
+  object, `!take.do:` replaces a single field);
 - literals: numbers (`3`, `3.14`), booleans and `none`, `@object` references;
 - quoted strings (`"…"` and `'…'`) with escape sequences and `{ … }`
   interpolation;

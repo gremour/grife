@@ -99,8 +99,7 @@ implemented:
   leaving the `\n` escape as an unfolded hard break.
 
 Covered by `TestEOLFoldingDataLayer`, `TestEOLEscapingUnchanged`,
-`TestParseStringEOLFolding`; the `features.grife` example's `.para` (and its
-golden output) now render folded.
+`TestParseStringEOLFolding`.
 
 ---
 
