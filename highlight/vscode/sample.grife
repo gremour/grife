@@ -34,3 +34,11 @@ describe: value => {
     }
     str(value) + " items"
 }
+
+# Overriding already-declared stdlib objects and fields.
+!kitchen:
+.title: "Rewritten kitchen"
+
+!take.do: what, from => {
+    super()
+}

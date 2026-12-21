@@ -275,8 +275,12 @@ parse-time error. `arr` only widens reads that opt in.
   even when `verb` is `none`.
 - Fields are declared with relative dot-notation `.name`, `.desc`. A new object
   ends with a line break.
-- Explicit qualification of the object in the key is possible: `kitchen.desc: ...`
-  — then `.name` beneath it is interpreted relative to `kitchen`.
+- **Detached qualified fields are forbidden.** Writing a field to an existing
+  object by qualifying it in the key (`kitchen.desc: ...`) is no longer valid in
+  the declarative data layer: a field must be declared with a leading `.field:`
+  beneath its object's declaration. To change an already-declared object or
+  field, use the `!` override operator below. (This removes the grammar's only
+  ambiguity between an object declaration and a field write.)
 - **References to other objects in the data layer are written with a leading
   `@`.** A bare `cellar` would be ambiguous — it could be the string `"cellar"` or
   a reference to the object `cellar`. Prefixing the name with `@` makes the
@@ -287,6 +291,37 @@ parse-time error. `arr` only widens reads that opt in.
   `attic: @room` are equivalent: the `@` signals that `room` is an object
   reference even where there is no ambiguity. This is a convenience for
   consistency with the `@`-reference syntax in field values.
+
+### Overriding stdlib objects and fields — the `!` operator
+
+A game ships as the standard library plus the author's objects, all parsed into
+one shared name space. To change or extend stdlib behaviour without editing the
+library (which lets the game keep its own stdlib version and upgrade it
+independently), a declaration beginning with `!` redefines something that has
+already been declared.
+
+- `!room:` — **rewrites** an existing object `room`: its parent list and own
+  fields are reset, and the following `.field:` lines rebuild its body. A parent
+  list may follow (`!room: *game`); a bare `!room:` leaves the object parentless.
+- `!take.do: ...` — **replaces a single field** of an existing object
+  (the dotted path may descend through nested dictionaries: `!obj.a.b: ...`).
+- **Overriding an object or field that has not been declared is an error**, so a
+  `!` must follow the declaration it overrides (stdlib is parsed before the game
+  in `grifec`).
+- **A target may be overridden only once.** Because the order in which files are
+  parsed is otherwise not declared, a repeated `!` on the same object
+  (`!room:` twice) or the same field (`!take.do:` twice) is an error.
+
+### Overriding and `super()`
+
+When a single field is overridden (`!take.do:`) and the object already had that
+field of its own, the previous directly-declared value is captured as a **shadow**
+on the object. A `super()` call in the overriding body re-dispatches to this
+shadow — the original behaviour — instead of recursing; the receiver and the
+original arguments are preserved. If the object had no field of that name of its
+own (the field was inherited, or is brand new), no shadow is captured and
+`super()` falls through to the nearest ancestor that defines it, as usual. See
+"Method dispatch and `super()`" (§7) for the dispatch details.
 
 ---
 
@@ -564,6 +599,22 @@ it is absent and mutates it if it already exists.
 - `super()` outside any method context (e.g. in a top-level function or a plain
   template) is a runtime error, as is a `super()` whose ancestor chain defines no
   such method.
+- **Overridden fields extend `super()` with a shadow.** When a field is
+  overridden in place with `!obj.field:` and the object already owned that field,
+  the previous directly-declared value is captured as a shadow on the object.
+  `super()` from the overriding body re-dispatches to **that shadow** (the
+  original value) before considering the ancestor chain, so an override can
+  extend the original behaviour rather than re-implementing it:
+  ```grife
+  take: verb
+  .do: what, from => { ... original ... }
+  !take.do: what, from => { ... extended ...; super() }
+  ```
+  The shadow runs with the same receiver and forwarded arguments; a `super()`
+  from *inside the shadow body* itself falls through to the ancestor chain (the
+  shadow is a single captured leaf, never a second dispatch point). When the
+  field was inherited or is brand new — no direct value to capture — `super()`
+  proceeds to the ancestor walk exactly as before.
 - The executor runs verb `do`s, the `*game` hooks, and any field function
   through this method context, so all of them may use `super()`.
 

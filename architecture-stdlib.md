@@ -32,6 +32,14 @@ classes, roles, verbs), compiled together with the author's game file. A game
 author may either compile the stdlib alongside their own file or copy and edit
 it.
 
+**The preferred way to change the stdlib is the `!` override operator** (see
+`architecture.md` §3): a game redefines an existing stdlib object (`!room:` to
+rebuild it) or a single field (`!take.do:` to replace a verb's `do`, with
+`super()` re-dispatching to the original) without editing the stdlib sources.
+This keeps the game's own stdlib version separate from the library, so the
+library can be upgraded and the game's overrides still apply — there is no need
+to copy `stdlib/stdru` into the game.
+
 An id with a leading `*` (`*game`, `*player`) name a **singleton base** — a
 service object a game inherits exactly once, the inheritor named after the base
 without its `*` (e.g. `game: *game`, `player: *player`). The compiler enforces

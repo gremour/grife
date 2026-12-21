@@ -1542,6 +1542,30 @@ func TestSuperRunsOnReceiver(t *testing.T) {
 	expect(t, got, "12") // parent reads .turn on the inheritor (10) + 1, then + 1
 }
 
+// TestSuperShadowDispatchesToOverriddenOriginal pins the `!obj.field:` override
+// shadow: super() in the overriding body re-dispatches to the object's previous
+// directly-declared value (captured at the `!`), not to the ancestor.
+func TestSuperShadowDispatchesToOverriddenOriginal(t *testing.T) {
+	const game = "*verb:\n.do: what => \"fallback:\" + what\ntake: *verb\n.do: what => \"orig:\" + what\n!take.do: what => \"new:\" + super()\n"
+	got, _, err := evalMethod(t, game, "take", "do", []*model.Value{model.NewString("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "new:orig:x")
+}
+
+// TestSuperShadowFallsThroughToAncestor: overriding a field the object never
+// directly declared captures no shadow, so super() falls through to the nearest
+// ancestor that defines it (the pre-override behaviour).
+func TestSuperShadowFallsThroughToAncestor(t *testing.T) {
+	const game = "*verb:\n.do: what => \"fallback:\" + what\nwalk: *verb\n!walk.do: what => \"new:\" + super()\n"
+	got, _, err := evalMethod(t, game, "walk", "do", []*model.Value{model.NewString("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, "new:fallback:x")
+}
+
 // TestSuperForwardsOriginalArgs checks that a bare super() forwards the method's
 // original arguments to the ancestor; explicit arguments at the call site win.
 const superGame = "*game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: *game\n.fmt: a, b => \"[\" + super(b, a) + \"]\"\n"

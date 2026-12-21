@@ -124,6 +124,9 @@ func Unmarshal(data []byte) (*model.State, error) {
 		for _, v := range o.Fields {
 			stampBase(v, o)
 		}
+		for _, v := range o.Shadow {
+			stampBase(v, o)
+		}
 	}
 	return st, nil
 }
@@ -158,6 +161,9 @@ func snapshotBases(st *model.State) []baseRef {
 		for _, v := range o.Fields {
 			rec(v)
 		}
+		for _, v := range o.Shadow {
+			rec(v)
+		}
 	}
 	return out
 }
@@ -174,6 +180,9 @@ func restoreBases(refs []baseRef) {
 func clearBases(st *model.State) {
 	for _, o := range st.Objects() {
 		for _, v := range o.Fields {
+			clearValueBase(v)
+		}
+		for _, v := range o.Shadow {
 			clearValueBase(v)
 		}
 	}

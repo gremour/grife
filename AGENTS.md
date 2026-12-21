@@ -70,7 +70,8 @@ The language is called **Grife** (after the `.grife` file extension).
 - `examples/basic.grife` — a basic example of the language syntax: declaring
   objects `room:` (root) and `kitchen: room`, dot-fields, auto-detection of types,
   a lazy snippet with the expression `{.knives + .forks}` inside a string.
-- `examples/features.grife` — a didactic tour of the language's features.
+- `examples/testgame.grife` — a small playable Russian game used as a parser test
+  input and as the default sample for the player.
 
 ## Directory layout
 

@@ -723,6 +723,148 @@ func TestFieldOutsideObject(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestDetachedQualifiedFieldForbidden locks in the ban on detached qualified
+// fields: `obj.field: value` outside an object's declaration block is rejected,
+// and must instead be written with a leading dot or as a `!` override.
+func TestDetachedQualifiedFieldForbidden(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("room:\nkitchen: room\nkitchen.count: 13\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "must be declared with a leading dot beneath its object, or overridden with `!`")
+}
+
+// TestOverrideObjectRewrite resets an existing object's parents and fields and
+// rebuilds its body from the following `.field:` lines.
+func TestOverrideObjectRewrite(t *testing.T) {
+	st := mustParse(t, `
+room:
+.name: Old
+.level: 1
+!room:
+.name: New
+.visited: true
+`)
+	room := st.Get("room")
+	require.NotNil(t, room)
+	require.Empty(t, room.Parents)
+	require.Len(t, room.Fields, 2)
+	require.Equal(t, "New", room.Fields["name"].Str)
+	v, ok := room.Fields["visited"]
+	require.True(t, ok)
+	require.True(t, v.Bool)
+	// Rewriting an object clears any captured shadows.
+	require.Empty(t, room.Shadow)
+}
+
+// TestOverrideObjectRewriteParents supplies a new parent list on `!obj:`.
+func TestOverrideObjectRewriteParents(t *testing.T) {
+	st := mustParse(t, `
+*base:
+.foo: from-base
+room: *base
+.name: Old
+!room: *base
+.name: New
+`)
+	room := st.Get("room")
+	require.NotNil(t, room)
+	require.Equal(t, []string{"*base"}, room.Parents)
+	require.Equal(t, "New", room.Fields["name"].Str)
+	// The (re)set parent is honoured: .foo is read from *base.
+	foo, ok := st.Lookup(room, "foo")
+	require.True(t, ok)
+	require.Equal(t, "from-base", foo.Str)
+}
+
+// TestOverrideUndeclaredObjectError: `!` on an object that has never been
+// declared is an error.
+func TestOverrideUndeclaredObjectError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("!ghost:\n.name: x\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot override undeclared object \"ghost\"")
+}
+
+// TestOverrideObjectTwiceError: a target may be overridden at most once, because
+// the order in which files are parsed is not otherwise declared.
+func TestOverrideObjectTwiceError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("room:\n!room:\n!room:\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "already overridden")
+}
+
+// TestOverrideFieldCapturesShadow: `!obj.field:` replaces a directly-declared
+// field and captures the previous value as a shadow for super().
+func TestOverrideFieldCapturesShadow(t *testing.T) {
+	st := mustParse(t, `
+*verb:
+.do: what => "fallback"
+take: *verb
+.do: what => "orig"
+!take.do: what => "new"
+`)
+	take := st.Get("take")
+	require.NotNil(t, take)
+	// The direct field holds the override.
+	require.Equal(t, model.KindFunction, take.Fields["do"].Kind)
+	require.Equal(t, `"new"`, take.Fields["do"].Fn.Body)
+	// The previous directly-declared value is captured as a shadow.
+	require.NotNil(t, take.Shadow)
+	require.Equal(t, `"orig"`, take.Shadow["do"].Fn.Body)
+}
+
+// TestOverrideFieldNoShadowForInheritedOrNew: overriding a field the object does
+// not directly declare (it inherits it, or it is brand new) captures no shadow.
+func TestOverrideFieldNoShadowForInheritedOrNew(t *testing.T) {
+	st := mustParse(t, `
+*verb:
+.do: what => "fallback"
+walk: *verb
+!walk.do: what => "new"
+!walk.brandNew: 42
+`)
+	walk := st.Get("walk")
+	require.NotNil(t, walk)
+	require.Nil(t, walk.Shadow)
+	require.Equal(t, model.KindFunction, walk.Fields["do"].Kind)
+	require.Equal(t, `"new"`, walk.Fields["do"].Fn.Body)
+	require.Equal(t, int64(42), walk.Fields["brandNew"].Int)
+}
+
+// TestOverrideFieldUndeclaredObjectError: `!obj.field` on an undeclared object
+// is an error.
+func TestOverrideFieldUndeclaredObjectError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("!ghost.field: x\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot override field on undeclared object \"ghost\"")
+}
+
+// TestOverrideFieldTwiceError: a given object.field may be overridden once.
+func TestOverrideFieldTwiceError(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("room:\n.foo: 1\n!room.foo: 2\n!room.foo: 3\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "already overridden")
+}
+
+// TestOverrideFieldNestedDictPath overrides a value inside a nested dictionary.
+func TestOverrideFieldNestedDictPath(t *testing.T) {
+	st := mustParse(t, `
+room:
+.stock: object
+!room.stock.forks: 13
+`)
+	room := st.Get("room")
+	require.NotNil(t, room)
+	stock := room.Fields["stock"]
+	require.Equal(t, model.KindDict, stock.Kind)
+	require.Equal(t, int64(13), stock.Dict["forks"].Int)
+	// Nested dict-path overrides capture no shadow.
+	require.Empty(t, room.Shadow)
+}
+
 // The parse error is rendered Rust-style with the file, line, column and a caret.
 func TestParseErrorRender(t *testing.T) {
 	p := New()

@@ -183,12 +183,16 @@ type runtime struct {
 // inheritor); where is the object whose ancestor chain `super()` should search
 // next (the object that actually carries the currently-running override);
 // args are the arguments the method was originally called with, which a
-// bare `super()` forwards to the base.
+// bare `super()` forwards to the base. noShadow marks a frame created to run a
+// captured override shadow (see runSuper): its body's own `super()` must not
+// re-dispatch the same shadow, or it would recurse — it falls through to the
+// ancestor walk instead.
 type superFrame struct {
-	name  string
-	recv  *model.Object
-	where *model.Object
-	args  []*model.Value
+	name     string
+	recv     *model.Object
+	where    *model.Object
+	args     []*model.Value
+	noShadow bool
 }
 
 // errorf records the first error, formatting a message with the position and,

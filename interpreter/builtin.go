@@ -327,6 +327,12 @@ func (rt *runtime) instantiate(pos model.Pos, src *model.Object, keepParents boo
 	}
 	o := model.NewObject(rt.st.NextObjectID(src.ID), parents)
 	o.Fields = fields
+	if len(src.Shadow) > 0 {
+		o.Shadow = make(map[string]*model.Value, len(src.Shadow))
+		for k, v := range src.Shadow {
+			o.Shadow[k] = cloneValue(v)
+		}
+	}
 	rt.st.Add(o)
 	return model.NewRef(o.ID), nil
 }

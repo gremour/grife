@@ -17,6 +17,13 @@ type Object struct {
 	ID      string
 	Parents []string // parent object IDs, in declaration order.
 	Fields  map[string]*Value
+
+	// Shadow maps an overridden field name to the previous directly-declared
+	// value captured when the field was overridden *in place* via `!obj.field:`
+	// (see parser.parseOverrideField). It lets `super()` inside the overriding
+	// body re-dispatch to the original value. It is nil unless at least one of
+	// this object's own fields has been overridden; values are never inherited.
+	Shadow map[string]*Value `gob:"shadow,omitempty"`
 }
 
 // NewObject creates an object with an empty field map.

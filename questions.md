@@ -1,6 +1,6 @@
 # Grife — open design questions
 
-Open questions and gaps from reviewing `architecture.md` and `examples/features.grife`.
+Open questions and gaps from reviewing `architecture.md`.
 Each item is fixed by number. As a question is decided it is moved into
 `architecture.md` and removed here.
 
