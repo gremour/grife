@@ -1,3 +1,4 @@
 *.grifegm
 *.scribe
 /*.json
+/build/

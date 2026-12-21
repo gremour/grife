@@ -124,6 +124,9 @@ and overrides what it needs.
   receives the unresolved word bound to a single `name` parameter.
 - `unknown_noun` — called when a subject names no object; receives the word as
   `name`.
+- `bad_noun_role` — called when a subject names a known object that fits no
+  role's `.of` class in the command (the object exists, but no slot accepts it);
+  receives the word as `name`. See §8.
 
 Hooks resolve fields against the **inheritor**, never the base `*game`, so an
 override takes effect and a relative read like `.title` returns the inheritor's
@@ -713,8 +716,12 @@ understood and echoes it **in parentheses as the first printed line**, before th
 game's own output:
 `(идти на восток)` for input "идти восток". When every marker was written out
 explicitly ("идти на восток"), no echo is produced. Roles that resolve to no
-object at all, or to an object of the wrong class, are left unmatched and
-reported via the `unknown_noun` hook. When reporting an unmatched token, a role
+object at all are left unmatched and reported via the `unknown_noun` hook; a
+token that names a **known** object which fits no role's class (the object
+exists, but no slot accepts it — e.g. "положить палец в небо", where `небо` is
+a `distant`, not a surface/container) is reported via the `bad_noun_role` hook
+instead, so the game can answer "known but unusable here" rather than "unknown".
+When reporting an unmatched token, a role
 **marker** (a preposition such as "в"/"на"/"из") is never the subject named by
 the player — so if a marker was followed by an unresolvable noun, the reply
 names that noun, not the marker: `положить палец в коробку` reports it does not

@@ -40,14 +40,22 @@ const (
 	ansiReset  = "\x1b[0m"
 )
 
+// version is the release version, stamped at build time by the release scripts
+//
+//	go build -ldflags "-X main.version=<ver>"
+//
+// and shown appended to the first line of the usage text (on -h or a missing
+// required argument). It is "dev" for ad-hoc builds not made by those scripts.
+var version = "dev"
+
 func main() {
 	verbose := flag.Bool("v", false, "print debug() output to stdout")
 	transcript := flag.String("scribe", "", "write a plain-text transcript of this session to the file")
-	flag.Usage = usage
+	flag.Usage = defaultUsage
 	flag.Parse()
 
 	if flag.NArg() != 1 {
-		usage()
+		flag.Usage()
 		os.Exit(2)
 	}
 
@@ -289,20 +297,13 @@ func firstWord(line string) string {
 	return f[0]
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `usage: congrife [-v] <game.grifegm>
-
-Loads a release grife game (a .grifegm file, as produced by grifec),
-validates it, and runs the interactive loop. The verb is the first word of each
-line; the remaining words are its arguments. A verb that calls the game's
-exit builtin (in the Russian stdlib: "выход") ends the session. Normal
-output, debug() lines (with -v), and command/runtime errors all go to stdout;
-errors are prefixed [ERROR] (dark red on a terminal) so they stand out in the
-flow. With -v, debug() output is printed to stdout prefixed [DEBUG] in
-brown/dark-yellow.
-On a terminal, the up/down arrow keys recall the last 100 commands typed during
-the session. With --scribe FILE the whole session is written to FILE as plain
-text (no colors); a line whose first non-space character is ">" is a reviewer
-comment: it is not sent to the executor and is written to FILE verbatim.
-`)
+// defaultUsage prints the help: a one-line description, then the standard
+// "Usage of <prog>:" header and the registered flags via flag.PrintDefaults().
+// Delegating the flag list to the flag package keeps it in sync with the actual
+// flag definitions instead of a hand-written block.
+func defaultUsage() {
+	fmt.Fprintf(os.Stderr, "Interactive fiction player for .grifegm files. Version %s\n", version)
+	fmt.Fprintf(os.Stderr, "Usage:\n%s [flags] game.grifegm\n", os.Args[0])
+	fmt.Fprintln(os.Stderr, "Flags:")
+	flag.PrintDefaults()
 }
