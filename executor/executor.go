@@ -200,12 +200,19 @@ func Step(st *model.State, line string) *Result {
 	// Visibility gate (architecture-stdlib.md §8.10): once a game has populated
 	// its `game.visibles`, every resolved role argument must be present there,
 	// or the game's `not_visible` hook answers the command in place of running
-	// the verb. A verb opts out with `.handle_not_visible: true`. The gate is
-	// inert until `game.visibles` is non-empty (before the first
-	// `build_visibles`), so games that do not use the mechanism are unaffected.
+	// the verb. On top of that, once `game.reachables` is populated, an argument
+	// that is visible but not physically reachable is answered by the game's
+	// `not_reachable` hook — unless its role declares `.omnireach: true` (e.g.
+	// `look`'s `role_what_omnireach`, since one may look at the distant sky). A
+	// verb opts out of both with `.handle_not_visible: true`. Both gates are
+	// inert until the corresponding list is non-empty (before the first
+	// build_visibles/build_reachables), so games that use neither are unaffected.
 	if !verbHandlesNotVisible(st, verb) {
 		if hidden := notVisibleArg(st, args); hidden != nil {
 			return notVisibleResult(st, hidden)
+		}
+		if unreach := notReachableArg(st, verb, args); unreach != nil {
+			return notReachableResult(st, unreach)
 		}
 	}
 
@@ -279,6 +286,22 @@ func notVisibleResult(st *model.State, what *model.Value) *Result {
 	}
 	if text == "" {
 		return &Result{Debug: dbg, Err: fmt.Errorf("not visible: %s", what.Ref)}
+	}
+	return normalizeResult(text, dbg)
+}
+
+// notReachableResult answers a command whose role argument is visible but outside
+// the game's `.reachables`: it runs the `*game.not_reachable` hook with a
+// reference to the object so the game phrases the message (e.g. "До X не
+// дотянуться."). A missing hook or empty text falls back to an executor-level
+// error.
+func notReachableResult(st *model.State, what *model.Value) *Result {
+	text, dbg, err := runHook(st, "not_reachable", what)
+	if err != nil {
+		return &Result{Debug: dbg, Err: err}
+	}
+	if text == "" {
+		return &Result{Debug: dbg, Err: fmt.Errorf("not reachable: %s", what.Ref)}
 	}
 	return normalizeResult(text, dbg)
 }

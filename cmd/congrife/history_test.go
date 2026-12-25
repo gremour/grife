@@ -121,6 +121,62 @@ func TestEditorBackspaceRune(t *testing.T) {
 	}
 }
 
+func TestEditorCursorMovement(t *testing.T) {
+	ed := newLineEditor(newHistory(100))
+	for _, r := range "тест" {
+		ed.handle(editEvent{kind: evRune, r: r})
+	}
+	if got := ed.cursorCol(); got != 4 {
+		t.Fatalf("cursor = %d, want 4", got)
+	}
+
+	// Left twice, type, end up with the rune inserted in the middle.
+	ed.handle(editEvent{kind: evLeft})
+	ed.handle(editEvent{kind: evLeft})
+	ed.handle(editEvent{kind: evRune, r: rune('ь')})
+	if got := ed.text(); got != "теьст" {
+		t.Fatalf("middle insert = %q, want теьст", got)
+	}
+
+	// Home puts the cursor at the start; typing there prepends.
+	ed.handle(editEvent{kind: evHome})
+	ed.handle(editEvent{kind: evRune, r: rune('а')})
+	if got := ed.text(); got != "атеьст" {
+		t.Fatalf("prepend = %q, want атеьст", got)
+	}
+
+	// End moves to the end; backspace deletes the last rune.
+	ed.handle(editEvent{kind: evEnd})
+	ed.handle(editEvent{kind: evBackspace})
+	if got := ed.text(); got != "атеьс" {
+		t.Fatalf("backspace at end = %q, want атеьс", got)
+	}
+}
+
+func TestEditorBackspaceInMiddle(t *testing.T) {
+	ed := newLineEditor(newHistory(100))
+	for _, r := range "абвг" {
+		ed.handle(editEvent{kind: evRune, r: r})
+	}
+	// Cursor is at the end (after 'г'). Move one rune left so the cursor sits
+	// before 'г', then delete: the rune before the cursor ('в') goes.
+	ed.handle(editEvent{kind: evLeft})
+	if got := ed.cursorCol(); got != 3 {
+		t.Fatalf("cursor = %d, want 3", got)
+	}
+	ed.handle(editEvent{kind: evBackspace})
+	if got := ed.text(); got != "абг" {
+		t.Fatalf("delete middle rune = %q, want абг", got)
+	}
+
+	// Now the cursor is before 'г' in "абг"; backspace removes the rune before
+	// it, leaving "аг".
+	ed.handle(editEvent{kind: evBackspace})
+	if got := ed.text(); got != "аг" {
+		t.Fatalf("delete second = %q, want аг", got)
+	}
+}
+
 func TestEditorSubmit(t *testing.T) {
 	ed := newLineEditor(newHistory(100))
 	for _, r := range "идти восток" {

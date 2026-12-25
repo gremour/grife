@@ -588,6 +588,60 @@ func verbHandlesNotVisible(st *model.State, verb *model.Object) bool {
 	return ok && v.Kind == model.KindBool && v.Bool
 }
 
+// notReachableArg returns the first resolved role argument that is visible but
+// absent from the game's `.reachables` set — i.e. something in the room that is
+// seen but cannot be physically reached (the distant sky, an abstract topic) —
+// or nil when every argument is reachable. Roles that declare `.omnireach: true`
+// (or a leaf role that does) are exempt: such a verb (e.g. `look`) may address
+// an object the player cannot reach. The gate is active only when the game has
+// populated a non-empty `.reachables` (built alongside `visibles` by
+// `*game.build_reachables`); an empty or absent list disables it. See
+// architecture-stdlib.md §8.10.
+func notReachableArg(st *model.State, verb *model.Object, args []*model.Value) *model.Value {
+	game := GameObject(st)
+	if game == nil {
+		return nil
+	}
+	v, ok := st.Lookup(game, "reachables")
+	if !ok {
+		return nil
+	}
+	reach, populated := visibleSet(v)
+	if !populated {
+		return nil
+	}
+	roles := listRefs(st, verb, "template")
+	for i, arg := range args {
+		if arg == nil || arg.Kind != model.KindRef {
+			continue
+		}
+		if reach[arg.Ref] {
+			continue
+		}
+		// An omnireach role may address a not-reachable object.
+		if i < len(roles) && roleOmnireach(st, roles[i]) {
+			continue
+		}
+		return arg
+	}
+	return nil
+}
+
+// roleOmnireach reports whether a role (or any of its leaf roles) declares
+// `.omnireach: true`, exempting that role's argument from the reachability gate.
+func roleOmnireach(st *model.State, roleID string) bool {
+	for _, leaf := range expandLeafRoles(st, roleID) {
+		role := st.Get(leaf)
+		if role == nil {
+			continue
+		}
+		if v, ok := st.Lookup(role, "omnireach"); ok && v.Kind == model.KindBool && v.Bool {
+			return true
+		}
+	}
+	return false
+}
+
 // asStrings maps a value to a list of strings.
 func asStrings(v *model.Value) []string {
 	switch v.Kind {

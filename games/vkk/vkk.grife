@@ -35,7 +35,7 @@ player: *player
 .inv_limit: 1
 .parts: @finger
 
-west_side: room
+west_side: outdoors
 .title: На краю поля
 .desc: m"Пшеничное поле простирается во все стороны, кроме восточной:
 здесь его обрезает быстрая река, обдающая освежающими брызгами воды.
@@ -45,7 +45,7 @@ west_side: room
 .e: "Ты уверен, что не переберёшься через реку вплавь. Надо плыть на лодке."
 .inv: @wolf @goat @cabbage @boat @wheat
 
-east_side: room
+east_side: outdoors
 .title: На окраине леса
 .desc: m"На этой стороне развернулся плотный дремучий лес.
 На западе журчит всё та же быстрая река.
@@ -54,7 +54,7 @@ east_side: room
 .noexit: "Пораздумав, ты решил не идти в лес. Там могут быть разбойники!"
 .w: "Ты уверен, что не переберёшься через реку вплавь. Надо плыть на лодке."
 
-boat: surface furniture
+boat: surface predescribed
 .name: лодка
 .desc: Старенькая деревянная лодка. Тесная, для одного человека.
 .inv_limit: 0
@@ -116,7 +116,7 @@ cabbage: portable
 .name: капуста
 .desc: Выращенная тобой с любовью капуста.
 
-river: distant
+river: omnipresent distant
 .name: река
 .name_format: @fast .
 .syn: @water
@@ -128,7 +128,7 @@ fast:
 water: distant
 .name: вода
 
-field: distant
+field: omnipresent
 .name: поле
 .name_format: @wheatly .
 .desc: "Широко раскинулось пшеничное поле, нет ему конца и края."
@@ -136,7 +136,7 @@ field: distant
 wheatly:
 .name: пшеничное
 
-forest: distant
+forest: omnipresent
 .name: лес
 .name_format: @dense .
 .desc: "Дремучий лес хранит в себе темноту и кто знает какие опасности."
@@ -154,7 +154,7 @@ impenetrable:
 dangerous:
 .name: опасный
 
-wheat: predescribed furniture
+wheat: predescribed
 .name: пшеница 
 .name_format: @ripe .
 .desc: "Спелая пшеница растёт на поле"
@@ -170,21 +170,28 @@ rip_off: verb
     "Барин велел не трогать пшеницу. Не надо."
 }
 
-sky: distant
-.name: небо
-.desc: Голубое безоблачное небо.
+!sky.desc: Голубое безоблачное небо.
+
+!put.do: what, onto => {
+    if not what { return "Что ты хочешь положить?" }
+    if onto != maw {
+        super()
+        return
+    }
+    if what == finger {
+        if .eaten {
+            return "Остальные пальцы ещё пригодятся."
+        }
+        .eaten = true
+        return m"Волк отгрыз палец и начал с удовольствием жевать. Это больно!
+        Прожевав, волк проглотил и посмотрел с надеждой на добавку."
+    }
+    super()
+}
 
 finger: part
 .name: палец
 .desc: '{.eaten? "От пальца остался обрубок. Точнее обкусок." : "Годы работы в поле огрубили и укрепили кожу."}'
-.on_put: where => {
-    if .eaten {
-        return "Остальные пальцы ещё пригодятся."
-    }
-    .eaten = true
-    m"Волк отгрыз палец и начал с удовольствием жевать. Это больно!
-    Прожевав, волк проглотил и посмотрел с надеждой на добавку."
-}
 .eaten: false
 
 maw: part container

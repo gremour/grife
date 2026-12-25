@@ -1,0 +1,34 @@
+sky: distant omnipresent
+.name: небо
+.describe: => {
+    if player.location.ceil_desc {
+        return player.location.ceil_desc
+    }
+    if .desc {
+        return .desc
+    }
+    "Ничего особенного."
+}
+.outdoors: true
+
+earth: omnipresent
+.name: земля
+.describe: => {
+    if player.location.floor_desc {
+        return player.location.floor_desc
+    }
+    if .desc {
+        return .desc
+    }
+    "Ничего особенного."
+}
+
+ceiling: distant omnipresent
+.name: потолок
+.describe: => { sky.describe() }
+.indoors: true
+
+floor: omnipresent
+.name: пол
+.describe: => { earth.describe() }
+.indoors: true

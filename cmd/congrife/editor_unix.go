@@ -16,10 +16,10 @@ const esc = '\x1b'
 
 // readLineTerm reads one command line from an interactive terminal f, printing
 // a prompt and supporting command-history navigation with the up/down arrow
-// keys. cursorLeft and cursorRight are accepted and ignored (only the end of
-// the line is editable for now). The returned line contains no trailing
-// newline. io.EOF is returned when reading is aborted — Ctrl-C, Ctrl-D on an
-// empty line, or input exhaustion — and the player treats that as "quit".
+// keys, plus left/right cursor movement and Home/End to edit the line anywhere,
+// not only at its end. The returned line contains no trailing newline. io.EOF
+// is returned when reading is aborted — Ctrl-C, Ctrl-D on an empty line, or
+// input exhaustion — and the player treats that as "quit".
 func readLineTerm(f *os.File, out io.Writer, hist *history, prompt string) (string, error) {
 	restore, err := makeRaw(f)
 	if err != nil {
@@ -30,6 +30,11 @@ func readLineTerm(f *os.File, out io.Writer, hist *history, prompt string) (stri
 	ed := newLineEditor(hist)
 	render := func() {
 		fmt.Fprintf(out, "\r\x1b[K%s%s", prompt, ed.text())
+		// Move the terminal cursor back to its position inside the line so the
+		// typed text can be edited anywhere, not only at the end.
+		if after := utf8.RuneCountInString(ed.text()) - ed.cursorCol(); after > 0 {
+			fmt.Fprintf(out, "\x1b[%dD", after)
+		}
 	}
 	render()
 
@@ -56,8 +61,20 @@ func readLineTerm(f *os.File, out io.Writer, hist *history, prompt string) (stri
 			case "down":
 				ev = editEvent{kind: evDown}
 				handled = true
+			case "left":
+				ev = editEvent{kind: evLeft}
+				handled = true
+			case "right":
+				ev = editEvent{kind: evRight}
+				handled = true
+			case "home":
+				ev = editEvent{kind: evHome}
+				handled = true
+			case "end":
+				ev = editEvent{kind: evEnd}
+				handled = true
 			default:
-				// Left/right and other escapes: not handled yet.
+				// A bare ESC or an unrecognised escape: ignored.
 			}
 		case b == 0x03 || b == 0x04: // Ctrl-C / Ctrl-D: quit
 			ev = editEvent{kind: evBreak}
@@ -100,21 +117,45 @@ func readLineTerm(f *os.File, out io.Writer, hist *history, prompt string) (stri
 	}
 }
 
-// readArrow consumes the bytes following an ESC and returns "up"/"down" for the
-// corresponding arrow key, or "" for anything else (left/right, or a stub).
+// readArrow consumes the bytes following an ESC and returns "up"/"down"/
+// "left"/"right"/"home"/"end" for the corresponding key, or "" for anything else
+// (a bare ESC, a non-navigation escape, or an incomplete sequence). It accepts
+// the common xterm/ANSI forms: `ESC [ A/B/C/D/H/F` and the rxvt-style `ESC [ 1~/4~`
+// for Home/End.
 func readArrow(f *os.File) string {
-	var rest [2]byte
-	if _, err := io.ReadFull(f, rest[:]); err != nil {
+	var one [1]byte
+	if _, err := io.ReadFull(f, one[:]); err != nil {
 		return ""
 	}
-	if rest[0] != '[' {
+	if one[0] != '[' {
 		return ""
 	}
-	switch rest[1] {
+	if _, err := io.ReadFull(f, one[:]); err != nil {
+		return ""
+	}
+	switch one[0] {
 	case 'A':
 		return "up"
 	case 'B':
 		return "down"
+	case 'C':
+		return "right"
+	case 'D':
+		return "left"
+	case 'H':
+		return "home"
+	case 'F':
+		return "end"
+	case '1', '4':
+		// rxvt-style Home (`ESC [ 1 ~`) and End (`ESC [ 4 ~`).
+		idx := one[0]
+		if _, err := io.ReadFull(f, one[:]); err != nil || one[0] != '~' {
+			return ""
+		}
+		if idx == '1' {
+			return "home"
+		}
+		return "end"
 	}
 	return ""
 }

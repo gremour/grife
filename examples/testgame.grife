@@ -18,7 +18,7 @@ kitchen: room
 oaken:
 .name: дубовый
 
-table: surface, furniture
+table: surface, predescribed
 .name: стол
 .name_format: @oaken, @table
 .desc: Видавший древние времена дубовый стол. В царапинах и пятнах, но прочный.

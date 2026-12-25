@@ -578,7 +578,7 @@ func (p *Parser) parseField(pos Pos, line string) error {
 // parseParentList splits an object's parent list into parent object IDs.
 // Parents are single identifiers, so the list may be separated by commas and/or
 // whitespace: `a, b` and `a b` are equivalent (this lets an inheritance list be
-// written without commas, as `furniture: predescribed named`). A leading '@' in
+// written without commas, as `thing: predescribed named`). A leading '@' in
 // a parent is accepted and ignored; a leading '*' names a singleton base and is
 // kept as part of the parent id.
 func (p *Parser) parseParentList(pos Pos, id, parentPart string) ([]string, error) {

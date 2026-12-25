@@ -2,6 +2,7 @@
 # Предметы
 ######################################################################
 
+# Сущность, имеющая имя. Хелпер .rn для вывода имени в различных падежах.
 named:
 .rn: case => {
     words = arr(.name_format)
@@ -23,22 +24,35 @@ named:
     res.join(" ")
 }
 
+# Предмет можно взять и положить (в том числе в контейнер).
 portable: named
 
 # Описание предмета есть в описании комнаты.
-predescribed:
-.predescribed: true
+predescribed: named
 
-furniture: predescribed named
+# Принципиально недоступный предмет (горы вдали).
+distant: predescribed
 
-distant: predescribed named
+# Предмет, находящийся везде.
+omnipresent: predescribed
 
-part: predescribed named
+# Часть другого предмета (например, ручка двери).
+part: predescribed
+
+# Закрытое пространство с потолком и полом.
+indoors: room
+
+# Локация снаружи (видно небо).
+outdoors: room
+
+# Абстрактное понятие (топики для размышлений, разговоров и т.п.).
+abstract: predescribed
+.desc: "Здесь этого нет."
 
 describe_inv: inv => {
     describable = [] 
     for item in arr(inv) {
-        if not item.predescribed {
+        if not item.inherits(predescribed) {
             describable.append(item)
         }
     }

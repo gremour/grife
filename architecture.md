@@ -103,7 +103,7 @@ dictate Go style: Go functions, methods, and variables (`rt.deepEquals`,
     `@`/`.` on every token disambiguates the kind, so a plain multi-word value
     like `.title: Hello world` still stays a string, and a single `@x` stays a
     single reference (never a one-element array). An **inheritance list** gets the
-    same convenience: `furniture: predescribed named` is `furniture:
+    same convenience: `thing: predescribed named` is `thing:
     predescribed, named` (parent names are single identifiers, split on commas
     and whitespace alike).
 - **`none`** is a special value assignable to any variable of any type. The
@@ -1355,13 +1355,13 @@ lookAround:          # helper object, NOT a verb
   function performs the computation: picking all things in the room, things inside
   transparent containers, the user's inventory, other characters' inventories,
   "omnipresent" things (the sky, etc.) — whatever the game's standard-library model
-  dictates. *(Incremental start: the stdlib's handling verbs currently probe
-  reachability per action via `find_holder(item, loc)` (see
-  architecture-stdlib.md §8.9) instead of maintaining the `visible`/`reachable`
-  service arrays; those arrays remain the fuller goal. The executor's subject
-  resolution (`resolveObject`) deliberately does **not** filter by location — it
-  finds an object by `name_*` anywhere, and grife decides whether it is in fact
-  here to act on.)*
+  dictates. *(The stdlib maintains the two service arrays `game.visibles` /
+  `game.reachables` each turn — `build_visibles` / `build_reachables`, see
+  architecture-stdlib.md §8.10 — and its handling verbs additionally probe
+  per-action reachability via `find_holder(item, loc)` (see architecture-stdlib.md
+  §8.9). The executor's subject resolution (`resolveObject`) deliberately does
+  **not** filter by location — it finds an object by `name_*` anywhere, and grife
+  decides whether it is in fact here to act on.)*
 - **Lifecycle hooks live on the game's `*game` inheritor.** The engine recognizes
   three optional hooks, each evaluated like a verb's `do` (a `=>` function
   (or a plain string) rendered to text) by the executor:
