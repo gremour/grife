@@ -11,7 +11,9 @@ separate executables that use the library. Each executable has its `main` under
 
 > The engine's own architecture (language, parser, interpreter, executor,
 > serializer) is recorded in `architecture.md`; the standard library design
-> (base game objects, verbs/roles/clauses, cases) in `architecture-stdlib.md`.
+> (base game objects, verbs/roles/clauses, cases) in `architecture-stdlib.md`;
+> the hosting layer (web server + native desktop client) in
+> `architecture-web.md`.
 
 > **Terminology: `executor` vs `player`.** The **executor** is the library
 > component that analyses a **single** user command and returns its result (see
@@ -31,6 +33,10 @@ cmd/
     main.go          # the grife compiler: .grife sources -> validated .grifegm game
   congrife/
     main.go          # the console player: loads a release .grifegm game and plays it
+  server/
+    main.go          # (planned) the web player: serves a game library over HTTP/WebSocket
+  grife/
+    main.go          # (planned) the native desktop player: a Wails build of the web player
 model/
   ...                # structures for the in-memory state + methods/functions
 parser/
@@ -53,8 +59,10 @@ Executables only. Every `cmd/<name>/main.go` is the entry point of one binary.
 **`cmd/grifec`** is the grife compiler: it validates and packs `.grife` sources
 into a release `.grifegm` game (a GOB-serialized state).
 **`cmd/congrife`** is the console player: it loads a `.grifegm` file, validates it,
-and runs the interactive game loop (executor per command). A future web player
-would be another `cmd/<name>`.
+and runs the interactive game loop (executor per command). **`cmd/server`** and
+**`cmd/grife`** are planned front-ends sharing a session host: the web player
+(browser over HTTP/WebSocket) and a Wails native build respectively — see
+`architecture-web.md`.
 
 ### `model`
 

@@ -1,0 +1,287 @@
+# Web player and native desktop client
+
+Status: **decision record / draft** — the overall approach and feasibility
+assessment for two new front-ends over the existing engine. No implementing code
+yet; semantics and architecture only, per repo convention.
+
+This file complements `architecture.md` (engine semantics) and
+`architecture-stdlib.md` (standard-library semantics on top of the engine). It
+records the **hosting** layer: how a finished `.grifegm` game is served to a
+player through a browser and through a native OS window.
+
+## 1. Scope and goals
+
+Two front-ends over the same runtime, both giving the player the same
+command-line experience `congrife` provides today, but through a GUI:
+
+1. **Web server** (`./cmd/server`) — a game *library* served over HTTP,
+   playable from a browser. Players browse the library, pick a game, and play it
+   in a web terminal that mirrors `congrife`'s prompt / output / debug / error
+   split.
+2. **Native client** (`./cmd/grife`) — a desktop build on
+   [Wails](https://github.com/wailsapp/wails) that runs the exact same game and
+   the same front-end locally, without a browser.
+
+Deliberately shared:
+- a **session host** package that owns one player's game session (state,
+  per-turn execution, output routing) — one implementation, two transports;
+- a **front-end** (HTML/CSS/JS) that renders a game session and speaks to the
+  host over a thin transport — HTTP POST in the server, the Wails runtime in the
+  desktop build.
+
+Non-goals for v1 (listed so they are not silently assumed):
+- no shared/multiplayer sessions or world state;
+- no autosave/reload across a server restart or a closed browser tab (session
+  lives while open);
+- no authoring/editing tools — the library is a read-only store of released
+  games;
+- no game distribution/upload from the UI (games are pre-placed in the library
+  folder by an operator).
+
+## 2. What already exists to build on
+
+The engine already exposes a clean, stateless per-turn boundary that `congrife`
+uses, which the web/desktop hosts can reuse verbatim:
+
+- `serializer.Unmarshal` / `Marshal` — the `.grifegm` is a GOB-encoded
+  `model.State`; a state can be (re)built from the same bytes and snapshotted
+  (gob) for undo and (later) persistence.
+- `executor.Validate`, `executor.OnCompile` — startup contract + derived data.
+- `executor.Start` — runs `*game.on_start`, returns the welcome screen.
+- `executor.ResolveVerb`, `executor.SnapshotTurn`, `executor.BeforeTurn`,
+  `executor.Step`, `executor.AfterTurn` — the turn sequence.
+- `executor.Result{Text, Debug, Err, Exit}` — the per-turn outcome; exactly the
+  three streams the web player wants to split into frames.
+- Metadata **inside the game itself**: `*game` carries `.title`, `.author`,
+  `.tags` (see `stdlib/stdru/base.grife`), readable post-Unmarshal without a
+  separate manifest.
+- Output markup is already web-shaped: `cmd/congrife/markup.go` renders `<b>…</b>`
+  and `<i>…</i>` tags; the web player can render the same tags as real HTML
+  emphasis instead of ANSI colors.
+
+The console player's loop (`cmd/congrife/main.go`, `play`) is a faithful spec
+for the shared turn sequence: startup text, then per command
+`BeforeTurn → Step → AfterTurn`, with debug/error routing, blank-line and
+comment handling, and `Exit` terminating the session.
+
+## 3. Shared foundation: the session host
+
+Extract `congrife.play`'s engine-driving skeleton into a reusable package
+(e.g. `sessions` or `gamehost`) that both `cmd/server` and the Wails backend
+link. It owns:
+
+- **One session = one `model.State`.** `Step` mutates the state, so every player
+  gets an independent state. A new session rehydrates by re-`Unmarshal`ing the
+  game's original `.grifegm` bytes (fresh and cheap) — the compiled bytes are
+  the immutable seed.
+- **The turn sequence** — the exact `Before/Snapshot/Step/After` + `Result`
+  routing from `congrife.play`.
+- **Per-session serialization of turns.** A session is touched from one place at
+  a time (one HTTP handler, or one Wails call). Guard each session with a
+  `sync.Mutex`; there is **no cross-session shared state**, so sessions are
+  fully independent and the engine stays single-threaded per session (no
+  goroutine-sharing of `State`).
+- **Transport-neutral presentation**: the host yields, per turn, a small message
+  bundle (submitted command, result text lines, debug lines, error line, exited
+  flag, e.g. the resulting markup/state ids). The transport layer only moves
+  these bundles; markup stays `<b>/<i>` tags and is rendered by the front-end.
+
+History/undo already round-trips with the state (`model.State.History`); the host
+keeps it per session for free.
+
+- **Save/load is a host primitive, not an account feature.** The host exposes
+  gob save/load of a per-session `State` (via `serializer.Marshal` /
+  `serializer.Unmarshal`) as a plain capability. Nothing about accounts,
+  cookies, or authentication lives here — see §8.
+
+## 4. Web server (`./cmd/server`)
+
+### 4.1 Layout and library discovery
+
+- A library root is passed at startup (`--lib`, default
+  `/var/lib/grife/game`). It is a read-only directory of released games.
+- Each game is `<name>.grifegm`; optional sibling metadata `<name>.json`
+  (a **manifest**) may carry extra info not in the game itself: tags, a short
+  description, release/author webpage, cover, etc.
+- At startup (and on a lightweight rescan or per-request) the server builds the
+  library index. For each game the effective metadata = manifest fields **merged
+  over a baseline read from the state** (`*game.title` / `.author` / `.tags`), so
+  a manifest is optional.
+- The index endpoint serves the rows for the library table (see §4.3).
+
+### 4.2 Transport
+
+The turn is a **synchronous, atomic bundle**, so plain HTTP request/response is
+enough — no WebSocket push is needed:
+
+- **Why request/response suffices.** `executor.Step` runs a whole turn and returns
+  its complete `Result{Text, Debug, Err, Exit}` together. Grife code is
+  synchronous and `debug()` output is collected and returned in `Result.Debug` at
+  turn end, not streamed live mid-turn. There is nothing for the server to push
+  while a turn is in flight, so a per-turn `POST` is a faithful, simpler transport
+  and adds no dependency beyond `net/http`. WebSocket would only earn its keep for
+  server-initiated notifications *outside* a turn, which v1 has none of.
+- Pages and JSON are served by the built-in `net/http` (Go ≥ 1.25) with
+  `html/template` for the shell and `embed`ed static assets for the front-end.
+- **Session lifecycle over stateless HTTP.**
+  - `POST /api/games/<name>/session` — resolve the game, `serializer.Unmarshal`
+    its `.grifegm`, run `executor.Start`, register the session, and return a
+    session id plus the welcome bundle.
+  - `POST /api/sessions/<id>/turn` — body carries the command; the server runs one
+    turn under the session's mutex and returns the output bundle as JSON.
+  - Sessions are keyed by id (a hardened opaque token) and kept in memory; a
+    missing/invalid id is a clear error. The front-end stores the id for the open
+    game.
+- Each handler binds the id → the game's original bytes → one per-session
+  `model.State`. A turn is serialized per session with a `sync.Mutex`.
+
+### 4.3 Library table (index page)
+
+- Rows carry: game name, author, tags, extra manifest info, and a Play button.
+- **Sorting and filtering** are done client-side in JS over the index JSON (the
+  table is small; no server-side pagination needed). Columns sortable; a text or
+  per-column filter for every non-button column.
+- The `<b>/<i>` markup and any untrusted text authored by game authors or
+  manifest fields must be **rendered as text with the two known tags honored**,
+  not arbitrary HTML, to avoid injection from game content (§5).
+
+### 4.4 Frames in the player page
+
+Mirror `congrife`'s own stream split so the full picture the console shows is
+recoverable:
+- **Main output frame** — result text (markup rendered), one message per turn,
+  auto-scroll, a `> ` input at the bottom with history recall (up/down).
+- **Debug frame** — `Result.Debug` lines, collapsible/optional (like `-v`).
+- **Error frame** — `Result.Err` rendered side by side or below output.
+Sessions are single-turn-at-a-time; a client may mark a turn as "in flight" and
+ignore further input until its bundle returns.
+
+## 5. Output safety
+
+Result text is authored grife (operator-controlled), not end-user input, but it
+is still arbitrary text from `.grifegm`/manifest content. **Whitelist rule**: only
+the two standard emphasis tags are honored — `<b>…</b>` and `<i>…</i>` (rendered
+in the browser as real `<strong>`/`<em>`). Everything else is escaped as plain
+text. In particular **`<script>` and any other tag are forbidden**: unrecognized
+tags are escaped (so they show literally) rather than executed. This is enforced
+in the single shared renderer used by both the web player and the Wails webview,
+so game output can never inject markup the author did not intend. Implementation
+detail we must commit to: never build output via raw string concatenation that a
+game could reach — sanitize once at the render boundary, both for server and
+desktop.
+
+## 6. Native client (`./cmd/grife`, Wails)
+
+- Wails embeds a Go backend into a native window using the OS webview
+  (WebKit on Linux/macOS, WebView2 on Windows) and bundles a front-end.
+- Reuse the session host unchanged: the backend exposes the same turn API over
+  Wails *bindings* (a JS-visible method taking a command, returning the output
+  bundle). The host's turn bundle is one atomic value per turn, so bindings (and
+  the same `Result{Text, Debug, Err, Exit}` split) map directly; streaming push
+  via Wails *events* is possible later if server-initiated output is ever wanted,
+  but v1 returns each turn's bundle from a single call.
+- Reuse the same front-end assets (the player page) as the server; the only
+  difference is the transport adapter (HTTP `fetch` ↔ Wails binding call).
+- This is why the transport must be a thin adapter: it is the *only* server-only
+  piece.
+
+## 7. Feasibility assessment
+
+The project is **feasible with the current codebase and low architectural risk**;
+the engine's turn boundary is already serializable and transport-agnostic. The
+bulk of the work is plumbing and UI, not engine change. What is needed:
+
+### 7.1 Required new pieces
+
+| Need | Where | Notes |
+|------|-------|-------|
+| Session host package | new Go pkg | extract from `congrife.play`; shared by server + wails |
+| Session registry + turn endpoint | server | stateless HTTP: create session, then per-turn `POST`; built-in `net/http` |
+| Front-end (table + player) | embed | shared HTML/CSS/JS; abstract transport |
+| Manifest merge + library index | server | JSON schema for `<name>.json` |
+| Wails scaffolding | `cmd/grife` | requires `wails` CLI + a JS toolchain for the frontend |
+
+### 7.2 Environment/tooling needs
+
+- **Go 1.25** (already in `go.mod`); nothing engine-side blocks this.
+- **No third-party transport dependency**: plain `net/http` suffices (see §4.2);
+  the only non-stdlib deps are for Wails.
+- For Wails: `wails` CLI and `wails doctor`-checked native deps —
+  `webkit2gtk` on Linux, `mingw`/WebView2 on Windows, Xcode on macOS. Wails v2
+  is the stable choice; v3 is in beta and should be vetted before adopting.
+- Wails **cross-compilation is limited**: a desktop build must generally be
+  produced on (or for) its own OS, so CI needs per-OS runners.
+
+### 7.3 Difficulties / risks (ranked)
+
+1. **Concurrency discipline around shared sessions.** Low engine risk because
+   each session has its own `State`; the danger is only accidental global state.
+   Enforce a per-session mutex and never let the interpreter run concurrently on
+   one state.
+2. **Session identity over stateless HTTP.** A session must be tracked across
+   turns (an opaque id in the response, echoed on each command `POST`). Keep ids
+   hardened/unforgeable and the session map bounded. Turn output is one atomic
+   bundle, so a mid-turn split on the wire is impossible.
+3. **Dependency surface.** Session/transport adds nothing to deps; the only new
+   ones are Wails-specific. Watch Wails v2/v3 churn and native-toolchain coupling.
+4. **Markup safety.** Whitelist `<b>/<i>` only; escape everything else and forbid
+   `<script>`/unrecognized tags (§5). Single shared renderer, applied at the
+   boundary for both server and desktop.
+5. **Session persistence deferred.** Save/load is explicitly out of v1 (§8); a
+   player who closes the tab loses the session. This is an *accepted* deferral with
+   a pre-shaped seam (host gob save/load), not a gap to decide on the fly.
+6. **Front-end duplication drift.** The server and desktop share one front-end;
+   keeping the transport interface narrow is what prevents them diverging.
+   Resisted by making the session host the single source of turn semantics.
+
+### 7.4 Effort shape
+
+Largest items are the shared session host + the player front-end (the library
+table and Wails wrapper are comparatively small once the host exists). Reusing
+`sessions` for both halves is what keeps total cost near that of a single
+front-end.
+
+## 8. Future: accounts and session resume
+
+Later the server grows **optional accounts** and **guest sessions that resume via
+a cookie, without requiring registration**. The defining constraint: none of it
+may couple to — or block — the standalone native client.
+
+- **Accounts are optional.** A visitor with no account plays as an anonymous
+  guest whose open games are keyed by a cookie; resuming the same cookie restores
+  them. Registration is never required to play.
+- **Resume = server-side persistence (deferred, but pre-shaped).** Save/load is a
+  later step; it is not implemented now, yet it must fit the existing seam — the
+  host already exposes gob save/load (§3). When it lands, a playable session's
+  gob bytes (`serializer.Marshal`) are persisted server-side in **separate
+  folders per user / long-lived session** (e.g. a per-account or per-session save
+  directory), so a returning player — same cookie/account — is handed that stored
+  state and open games and undo history resume across a tab close, a browser
+  restart, even a server restart. Whether a *save file name* is introduced (so one
+  user can keep several save points) is **undecided and deferred** — a single
+  implicit "continue" slot per user/session is fine for now, and naming can be
+  added later without disturbing the shape.
+- **The cookie carries only a server-side reference** (a token that indexes the
+  stored session), never the game state itself. State live in server memory /
+  storage, not on the client.
+- **Invariant — auth stays in the HTTP layer.** Accounts, authentication, cookies
+  and session persistence live *exclusively* in `cmd/server`'s HTTP layer. The
+  shared `sessions` host remains account-free and transport-agnostic: it owns
+  "one game, one `State`, per-turn execution" and exposes gob save/load (§3), and
+  nothing more. The Wails desktop client drives the host with a single implicit
+  local session and zero authentication, so adding accounts/cookies on the server
+  can never change or disturb the native client.
+
+## 9. Open questions
+
+- **Save/reload**: explicitly deferred — not implemented now. When it lands it
+  reuses the host's gob save/load (§3) with server-side folders per user /
+  long-lived session (§8). Open sub-question: introduce a *save file name* for
+  several save points per user, or keep a single implicit "continue" slot?
+- **Library growth**: do we need hot-reload of the library (rescan on a signal /
+  on file mtime) or is startup-load enough?
+- **Wails version**: v2 (stable) vs v3 (beta) for `cmd/grife`.
+- **Session identity**: opaque in-memory token vs a short-lived signed cookie, and
+  a session idle/eviction policy.
+- **Markup scope**: keep `<b>/<i>` only, or extend the markup set shared by the
+  console and web renderers.

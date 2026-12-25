@@ -1,0 +1,158 @@
+/* grife web player — library page styles.
+   A single shared stylesheet so the look is adjustable from here. */
+
+:root {
+  --bg: #101318;
+  --panel: #171c24;
+  --panel-2: #1d2330;
+  --border: #2a3140;
+  --text: #dde3ee;
+  --muted: #8b94a7;
+  --accent: #6ea8ff;
+  --accent-strong: #3f7fe0;
+  --tag-bg: #243044;
+  --tag-text: #a7c4f0;
+  --danger: #ff7a7a;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+        "Noto Sans", sans-serif;
+}
+
+a { color: var(--accent); }
+
+/* Banner */
+
+.banner {
+  padding: 28px 32px 20px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+}
+
+.banner h1 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: .3px;
+}
+
+.banner h1 .accent { color: var(--accent); }
+
+.banner .muted { margin: 4px 0 0; }
+
+/* Shell */
+
+.shell {
+  max-width: 980px;
+  margin: 32px auto;
+  padding: 0 24px;
+}
+
+/* Table */
+
+table.games {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+table.games th,
+table.games td {
+  padding: 11px 16px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+table.games thead th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .8px;
+  color: var(--muted);
+  background: var(--panel-2);
+}
+
+table.games tbody tr:nth-child(even) { background: var(--panel-2); }
+
+table.games tbody tr:hover { background: #222a3a; }
+
+table.games tbody tr:last-child td { border-bottom: none; }
+
+td.title { font-weight: 600; }
+
+td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Extra / description cells — keep them from blowing up the row width. */
+td.extra { color: var(--muted); }
+td.desc { max-width: 340px; }
+
+td.empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 32px 16px;
+}
+
+th.play-col, td.play-col { width: 72px; text-align: right; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Tags */
+
+ul.tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+
+ul.tags li {
+  background: var(--tag-bg);
+  color: var(--tag-text);
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Buttons */
+
+.btn {
+  display: inline-block;
+  background: var(--accent-strong);
+  color: #fff;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 7px;
+  transition: background .15s ease;
+}
+
+.btn:hover { background: var(--accent); }
+
+/* Misc */
+
+.muted { color: var(--muted); }
+code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+
+.foot {
+  max-width: 980px;
+  margin: 24px auto 40px;
+  padding: 0 24px;
+  font-size: 13px;
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grife — game library</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="banner">
+  <h1>Grife <span class="accent">/</span> game library</h1>
+  <p class="muted">{{.Count}} game{{if ne .Count 1}}s{{end}}</p>
+</header>
+
+<main class="shell">
+  <table class="games">
+    <thead>
+      <tr>
+        <th scope="col">Title</th>
+        <th scope="col">Author</th>
+        <th scope="col">Extra</th>
+        <th scope="col">Description</th>
+        <th scope="col">Tags</th>
+        <th scope="col" class="num">Size</th>
+        <th scope="col" class="play-col"><span class="visually-hidden">Play</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Games}}
+      <tr>
+        <td class="title">{{.Title}}</td>
+        <td>{{.Author}}</td>
+        <td class="extra">{{if .Extra}}{{.Extra}}{{else}}<span class="muted">—</span>{{end}}</td>
+        <td class="desc">{{if .Desc}}{{.Desc}}{{else}}<span class="muted">—</span>{{end}}</td>
+        <td>
+          {{if .Tags}}
+            <ul class="tags">
+              {{range .Tags}}<li>{{.}}</li>{{end}}
+            </ul>
+          {{else}}<span class="muted">—</span>{{end}}
+        </td>
+        <td class="num">{{.SizeHuman}}</td>
+        <td class="play-col"><a class="btn" href="/play/{{.Name}}">Play</a></td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="7" class="empty">
+          No games in the library. Point the server at a folder with
+          <code>.grifegm</code> files (<code>-games</code>).
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</main>
+
+<footer class="foot">
+  <span class="muted">library served by the grife web player</span>
+</footer>
+</body>
+</html>
