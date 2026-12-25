@@ -9,7 +9,7 @@ verb:
 
 # Части света.
 
-world_dir:
+world_dir: abstract
 .desc: "Обычный {.name}"
 
 north: verb world_dir
@@ -98,7 +98,7 @@ help: verb
 look: verb
 .name: осмотреть
 .syn: осм, о
-.template: @role_what
+.template: @role_what_omnireach
 .do: what => { 
     if not what { look_around.do(); return }
     if what.describe { what.describe(); return }
@@ -110,7 +110,7 @@ look: verb
 look_at: verb
 .name: смотреть
 .syn: смотри, см, глядеть, гляди, зри, зреть, возри, возреть
-.template: @role_at_what
+.template: @role_what_omnireach
 .do: what => { look.do(what) }
 
 # Осмотреться: отображает описание локации
@@ -156,23 +156,18 @@ take: verb
 .do: what, from => {
     if not what { return "Что ты хочешь взять?" }
 
-    holder = none
-    if from {
+    if not from {
+        from = find_holder(what, player.location)
+        if not from {
+            return "Здесь этого нет."
+        }
+    } else {
         if what not in from.inv and what not in arr(from.parts) {
             return "Здесь этого нет."
         }
-        holder = from
-        if what in arr(holder.parts) {
-            return "{what.rn(VIN)} не оторвать."
-        }
-    } else {
-        holder = find_holder(what, player.location)
-        if not holder {
-            return "Здесь этого нет."
-        }
-        if what in arr(holder.parts) {
-            return "{what.rn(VIN)} не оторвать."
-        }
+    }
+    if what in arr(from.parts) {
+        return "{what.rn(VIN)} не оторвать."
     }
 
     if not what.inherits(portable) { return "{what.rn(VIN)} не унести." }
@@ -181,8 +176,7 @@ take: verb
         return "У тебя слишком много предметов"
     }
 
-    source = from? from: holder
-    source.inv.remove(what)
+    from.inv.remove(what)
     player.inv.append(what)
     "Ты взял {what.rn(VIN)}."
 }
@@ -217,10 +211,6 @@ put: verb
 .template: @role_what @role_onto
 .do: what, onto => {
     if not what { return "Что ты хочешь положить?" }
-    if what.on_put {
-        what.on_put()
-        return
-    }
     if what not in player.inv {
         return "Чтобы что-нибудь положить, надо сначала это взять."
     }

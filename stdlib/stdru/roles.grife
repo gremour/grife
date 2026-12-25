@@ -12,6 +12,10 @@
 role_what:
 .case: vin
 
+role_what_omnireach:
+.case: vin
+.omnireach: true
+
 role_at_what:
 .case: vin
 .names: на
@@ -20,6 +24,7 @@ role_go_where:
 .case: vin
 .names: на
 .of: world_dir
+.omnireach: true
 
 role_from_container:
 .case: rod

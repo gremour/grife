@@ -301,20 +301,20 @@ wild:
 	assert.Equal(t, "wild", single.Ref)
 }
 
-// An inheritance list may omit commas: `furniture: predescribed named` is the
-// same as `furniture: predescribed, named`. Singleton bases (`*player`) and
+// An inheritance list may omit commas: `thing: predescribed named` is the
+// same as `thing: predescribed, named`. Singleton bases (`*player`) and
 // `@`-prefixed names still work.
 func TestCommaLessParents(t *testing.T) {
 	s := mustParse(t, `
 named:
 predescribed:
 *player:
-furniture: predescribed named
+thing: predescribed named
 player: *player
 alias: @named
 `)
-	furniture := s.Get("furniture")
-	require.Equal(t, []string{"predescribed", "named"}, furniture.Parents)
+	thing := s.Get("thing")
+	require.Equal(t, []string{"predescribed", "named"}, thing.Parents)
 	assert.Equal(t, []string{"*player"}, s.Get("player").Parents)
 	assert.Equal(t, []string{"named"}, s.Get("alias").Parents)
 }

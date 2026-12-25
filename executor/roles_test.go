@@ -157,9 +157,9 @@ func TestMissingRequiredRoleCallsDoWithNone(t *testing.T) {
 // a bare direction verb) via loadGame for a few end-to-end commands.
 func TestStdlibRoleScenarios(t *testing.T) {
 	// "осмотреться" is a bare verb with no template; it describes the current
-	// room. The player starts in the kitchen. The table is `furniture`, which
-	// inherits `predescribed`, so it is not listed in "Здесь есть..." (its
-	// description lives in the room's own desc).
+	// room. The player starts in the kitchen. The table is `predescribed`, so it
+	// is not listed in "Здесь есть..." (its description lives in the room's own
+	// desc).
 	res := Step(loadGame(t), "осмотреться")
 	if res.Err != nil {
 		t.Fatalf("unexpected error: %v", res.Err)
@@ -199,7 +199,7 @@ func TestStdlibRoleScenarios(t *testing.T) {
 
 // describeInvaGame builds a `*game`-less scene with the stdlib room `.describe`
 // so we can exercise the "Здесь есть ..." line: a room whose `.inv` holds only
-// predescribed furniture must NOT emit the line at all (it would otherwise read
+// predescribed items must NOT emit the line at all (it would otherwise read
 // "Здесь есть пусто", and it would lack its own trailing period).
 func describeInvaGame(t *testing.T, roomInv string) *model.State {
 	t.Helper()
@@ -211,7 +211,7 @@ troom: room
 .desc: Тут спокойно.
 .inv: ` + roomInv + `
 
-stol: surface furniture
+stol: surface predescribed
 .name: стол
 
 kab: portable
@@ -455,7 +455,7 @@ player: *player
 .location: @kitchen
 .parts: @finger
 
-stol: furniture
+stol: predescribed
 .name: стол
 
 box: container
@@ -529,8 +529,91 @@ osmotr_always: verb
 	}
 }
 
+// TestReachabilityGate verifies the reachability convention layered on top of
+// visibility: once a game has populated `game.reachables`, a role argument that
+// is *visible* but not physically *reachable* (e.g. the distant sky, an abstract
+// topic) is answered by the game's `not_reachable` hook rather than by running
+// the verb. A role declaring `.omnireach: true` (such as `role_what_omnireach`)
+// exempts its argument from the gate, so a verb like `look` can still describe
+// the distant sky. See architecture-stdlib.md §8.10.
+func TestReachabilityGate(t *testing.T) {
+	p := parser.New()
+	grifetest.AddFiles(t, p, "../stdlib/stdru")
+	src := `
+game: *game
+.visibles: [@stol, @box, @moon]
+.reachables: [@stol, @box]
+
+player: *player
+.location: @yard
+
+yard: room
+.title: Двор
+.desc: Двор.
+.inv: [@stol, @box]
+
+stol: predescribed
+.name: стол
+
+box: container
+.name: коробка
+.desc: Коробка.
+
+moon: distant
+.name: луна
+.desc: Голубое небо.
+
+potrogat: verb
+.name: потрогать
+.template: @role_what
+.do: what => { if what.desc { what.desc() } else { "x" } }
+
+zrit: verb
+.name: зрить
+.template: @role_what_omnireach
+.do: what => { if what.desc { what.desc() } else { "x" } }
+`
+	if err := p.AddFile("g", []byte(src)); err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	if _, _, err := OnCompile(st); err != nil {
+		t.Fatalf("OnCompile: %v", err)
+	}
+
+	// A reachable argument (present in `game.reachables`) is addressed normally.
+	if res := Step(st, "потрогать коробку"); res.Err != nil {
+		t.Fatalf("потрогать коробку: %v", res.Err)
+	} else if strings.Contains(res.Text, "дотянуться") {
+		t.Fatalf("reachable box gated out: %q", res.Text)
+	}
+
+	// The moon is visible but not reachable: a non-omnireach verb is not run, and
+	// the game's `not_reachable` hook answers instead.
+	res := Step(st, "потрогать луну")
+	if res.Err != nil {
+		t.Fatalf("expected the not_reachable hook to answer, got %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "дотянуться") {
+		t.Fatalf("not_reachable hook not fired for distant moon: %q", res.Text)
+	}
+
+	// An `.omnireach: true` role (role_what_omnireach) exempts its argument, so
+	// `look`-like verbs can still describe the distant moon.
+	res = Step(st, "зрить луну")
+	if res.Err != nil {
+		t.Fatalf("зрить луну: %v", res.Err)
+	}
+	if !strings.Contains(res.Text, "Голубое небо") {
+		t.Fatalf("omnireach verb must bypass the reachability gate, got %q", res.Text)
+	}
+}
+
 // TestBadNounRole checks that a command whose noun names a known object that
-// fits no role's class (e.g. "положить палец в небо", where `небо` is a
+// fits no role's class (e.g. "положить палец в солнце", where `солнце` is a
 // `distant`, not a surface/container) is answered by the game's `bad_noun_role`
 // hook rather than `unknown_noun` — the object exists, it just fits no slot.
 func TestBadNounRole(t *testing.T) {
@@ -538,7 +621,7 @@ func TestBadNounRole(t *testing.T) {
 	grifetest.AddFiles(t, p, "../stdlib/stdru")
 	src := `
 game: *game
-.visibles: [@finger, @sky]
+.visibles: [@finger, @sun]
 
 player: *player
 .location: @yard
@@ -547,14 +630,14 @@ player: *player
 yard: room
 .title: Двор
 .desc: Двор.
-.inv: [@sky]
+.inv: [@sun]
 
 finger: part
 .name: палец
 
-sky: distant
-.name: небо
-.desc: Небо.
+sun: distant
+.name: солнце
+.desc: Солнце.
 
 put_verb: verb
 .name: положить
@@ -581,13 +664,13 @@ put_verb: verb
 		t.Fatalf("unknown noun should use the unknown_noun hook, got %q", res.Text)
 	}
 
-	// `небо` exists but is a `distant`, not a surface/container: the
+	// `солнце` exists but is a `distant`, not a surface/container: the
 	// `bad_noun_role` hook answers instead of `unknown_noun`.
-	res = Step(st, "положить палец в небо")
+	res = Step(st, "положить палец в солнце")
 	if res.Err != nil {
-		t.Fatalf("положить палец в небо: %v", res.Err)
+		t.Fatalf("положить палец в солнце: %v", res.Err)
 	}
-	if !strings.Contains(strings.ToLower(res.Text), "небо") {
+	if !strings.Contains(strings.ToLower(res.Text), "солнце") {
 		t.Fatalf("bad_noun_role reply should name the noun, got %q", res.Text)
 	}
 	if strings.Contains(res.Text, "Не знаю предмета") {

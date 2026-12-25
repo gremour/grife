@@ -50,6 +50,10 @@ const (
 	evDown                           // down arrow: newer command / clear the line
 	evSubmit                         // enter: submit the line
 	evBreak                          // Ctrl-C / Ctrl-D / EOF: abort reading (quit)
+	evLeft                           // left arrow: cursor one rune left
+	evRight                          // right arrow: cursor one rune right
+	evHome                           // Home: cursor to start of line
+	evEnd                            // End: cursor to end of line
 )
 
 // editEvent is one key press described for the editor.
@@ -61,12 +65,15 @@ type editEvent struct {
 // lineEditor edits a single command line against a shared history. pos is -1
 // while the player edits a fresh line, and is the index of the currently shown
 // history entry while browsing. draft preserves typed text so that pressing
-// down past the newest history entry restores it.
+// down past the newest history entry restores it. cur is the cursor position
+// expressed as a rune index into buf (0 = before the first rune), so typed text
+// can be corrected anywhere in the line rather than only at its end.
 type lineEditor struct {
 	hist  *history
 	buf   []byte
 	pos   int
 	draft string
+	cur   int
 }
 
 func newLineEditor(h *history) *lineEditor {
@@ -75,6 +82,28 @@ func newLineEditor(h *history) *lineEditor {
 
 // text returns the current buffer as a string.
 func (e *lineEditor) text() string { return string(e.buf) }
+
+// cursorCol returns how many runes sit before the cursor in the current buffer
+// (the display column of the cursor relative to just after the prompt).
+func (e *lineEditor) cursorCol() int { return e.cur }
+
+// setBuf replaces the buffer from a history entry or draft and parks the cursor
+// at the end of the line.
+func (e *lineEditor) setBuf(b []byte) {
+	e.buf = b
+	e.cur = utf8.RuneCount(b)
+}
+
+// runes returns the buffer decoded to runes.
+func (e *lineEditor) runes() []rune { return []rune(string(e.buf)) }
+
+// storeBuf re-encodes a rune slice back into buf, keeping cur in range.
+func (e *lineEditor) storeBuf(rs []rune) {
+	e.buf = []byte(string(rs))
+	if e.cur > len(rs) {
+		e.cur = len(rs)
+	}
+}
 
 // handle processes one key. It returns submit=true when the line is done and
 // should be returned to the caller, and eof=true when reading should abort.
@@ -85,9 +114,11 @@ func (e *lineEditor) handle(ev editEvent) (submit, eof bool) {
 	case evBreak:
 		return false, true
 	case evBackspace:
-		if len(e.buf) > 0 {
-			_, size := utf8.DecodeLastRune(e.buf)
-			e.buf = e.buf[:len(e.buf)-size]
+		if e.cur > 0 {
+			rs := e.runes()
+			rs = append(rs[:e.cur-1], rs[e.cur:]...)
+			e.cur--
+			e.storeBuf(rs)
 			e.fresh()
 		}
 		return false, false
@@ -95,11 +126,11 @@ func (e *lineEditor) handle(ev editEvent) (submit, eof bool) {
 		if e.hist.len() > 0 {
 			if e.pos == -1 {
 				e.draft = string(e.buf)
-				e.buf = []byte(e.hist.get(0))
+				e.setBuf([]byte(e.hist.get(0)))
 				e.pos = 0
 			} else if e.pos < e.hist.len()-1 {
 				e.pos++
-				e.buf = []byte(e.hist.get(e.pos))
+				e.setBuf([]byte(e.hist.get(e.pos)))
 			}
 		}
 		return false, false
@@ -107,14 +138,35 @@ func (e *lineEditor) handle(ev editEvent) (submit, eof bool) {
 		if e.pos != -1 {
 			e.pos--
 			if e.pos == -1 {
-				e.buf = []byte(e.draft)
+				e.setBuf([]byte(e.draft))
 			} else {
-				e.buf = []byte(e.hist.get(e.pos))
+				e.setBuf([]byte(e.hist.get(e.pos)))
 			}
 		}
 		return false, false
+	case evLeft:
+		if e.cur > 0 {
+			e.cur--
+		}
+		return false, false
+	case evRight:
+		if e.cur < utf8.RuneCount(e.buf) {
+			e.cur++
+		}
+		return false, false
+	case evHome:
+		e.cur = 0
+		return false, false
+	case evEnd:
+		e.cur = utf8.RuneCount(e.buf)
+		return false, false
 	case evRune:
-		e.buf = utf8.AppendRune(e.buf, ev.r)
+		rs := e.runes()
+		rs = append(rs, 0)
+		copy(rs[e.cur+1:], rs[e.cur:])
+		rs[e.cur] = ev.r
+		e.cur++
+		e.storeBuf(rs)
 		e.fresh()
 		return false, false
 	}

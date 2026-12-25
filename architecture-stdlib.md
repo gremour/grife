@@ -895,8 +895,9 @@ put: verb               # .name: положить — place onto a surface or in
   ("на"→surface; "в"→container **or** surface via `role_in_surface`). A `put`
   **without a target** moves the item into the room's own `.inv`
   (`player.location.inv`), where it remains reachable for a later bare `take`.
-- To be reachable, static furniture must be listed in the room's `.inv` (e.g.
-  `kitchen.inv: [@table]`); loose items go in the room `.inv`, and container/surface
+- To be reachable, static (non-`portable`) room items must be listed in the
+  room's `.inv` (e.g. `kitchen.inv: [@table]`); loose items go in the room
+  `.inv`, and container/surface
   contents in their own `.inv`. This is the straightforward "what is in the room"
   convention that `find_holder` walks.
 
@@ -919,21 +920,41 @@ engine stays ignorant of rooms/inventories, §Visibility):
   meant to be taken out of a holder belongs in `.inv`, not `.parts`.
 - **`take` refuses parts** — a noun found in a holder's `.parts` can never be
   taken («не оторвать»): a body part or a joined handle stays where it is.
-- **`manipulable` parts are usable in place.** A part defaults to inert, but an
-  item carrying `.manipulable: true` is treated by *hand-verbs* as if it were in
-  the player's hand even though it is not in `player.inv`. The canonical example
-  is putting one's own finger into a wolf's maw: `take` still refuses it as a
-  part, yet `put` (and any verb that consults the shared `player_holds(what)`
-  helper) may handle it directly — an author opt-in scoped to a single item, so
-  only such parts become usable and the rule scales to any verb that reads
-  `player_holds`.
+- **Parts are addressed explicitly, never usable in place.** There is no generic
+  "in the hand" machinery (no `.manipulable` field, no `player_holds` helper): the
+  author signals a part's use through the command itself. A part that is not in
+  `player.inv` simply fails hand-verbs' own inventory check (`put` answers
+  «надо сначала это взять»), so to act on one the player must name the part and
+  its holding context in full — the canonical left-over example, putting own
+  finger into a wolf's maw, is the complete command `положить палец в пасть
+  волка`, which resolves `what=finger` and `onto=maw` (via `maw`'s `name_format`
+  and the `in`-marker's `container` filter). A game that wants a short cut may
+  special-case a single part in a verb's own `do` (the vkk sample does in its
+  overridden `!put.do`, gating on `onto == maw`), but that is per-game, author
+  logic — the stdlib/engine provide no general rule.
+  *(An earlier design recorded a `.manipulable` opt-in plus a shared
+  `player_holds(what)` helper; it was deliberately not adopted and removed.)*
 - **Visible through `game.visibles`.** Each turn the game recomputes
-  `game.visibles`, the set of objects the player can currently see and touch. The
-  stdlib's `*game.build_visibles` fills it from: everything inheriting `distant`,
-  items carried in `player.inv`, the player's own `.parts`, the current room's
-  `.inv`, and, recursively, the `.inv` and `.parts` inside all of those. Anything
-  else that must always be addressable (the `world_dir` directions, the player
-  itself) the author adds to `game.visibles`.
+  `game.visibles`, the set of objects the player can currently see and — as a
+  first line — act on. `*game.build_visibles` builds it as a **transitive
+  closure**, seeded in order with:
+  1. **Location-filtered omnipresent items** — everything inheriting
+     `omnipresent` (`find_by_ancestor(omnipresent)`). An omnipresent item is
+     admitted only when it matches the current room: a `player.location` that
+     inherits `indoors` admits an item carrying `.indoors: true`, one that
+     inherits `outdoors` admits an item carrying `.outdoors: true`, and an item
+     carrying neither flag is always admitted. This is what shows `sky`
+     (`.outdoors: true`) outdoors but `ceiling` (`.indoors: true`) only indoors.
+  2. **Everything inheriting `abstract`** — conceptual items, always addressable.
+     The stdlib's direction verbs (`north`/`west`/…, inheriting `world_dir: abstract`)
+     qualify here, so directions stay visible without any special case in
+     `build_visibles`.
+  3. **The player itself** and **`player.location.inv`**.
+  The seeds' `.inv` and `.parts` are then added repeatedly (a breadth-first
+  closure) until no new internals appear; `get_visibles` (used throughout) drops
+  `.hidden` items along the way. Anything else an author wants always addressable
+  is simply added to `game.visibles`. The canonical omnipresent objects — `sky`,
+  `earth`, `ceiling`, `floor` — ship in `stdlib/stdru/stdobjs.grife`.
 
 **Executor role gate.** Once `game.visibles` is non-empty, the executor treats it
 as the *addressability whitelist* for role arguments: parsing a command resolves
@@ -949,12 +970,37 @@ Mechanics:
 - A role argument not present in `game.visibles` is answered by `not_visible`, so
   the player cannot act on an object that is not currently in the room, carried, or
   otherwise visible.
-- A verb that intentionally addresses not-yet-seen objects declares
-  `.handle_not_visible: true` to skip the gate (none in the stdlib yet; the
-  mechanism is reserved).
+- A verb that intentionally addresses not-yet-seen or not-yet-reachable objects
+  declares `.handle_not_visible: true` to skip both gates (none in the stdlib
+  yet; the mechanism is reserved).
 - The gate is **inert while `game.visibles` is empty** (the default and the
   pre-`build_visibles` state): games that do not populate the list are unaffected,
   and the very first turn before any `build_visibles` does not reject everything.
+
+**Reachable subset (`game.reachables`).** Alongside `visibles`,
+`*game.build_reachables` maintains `game.reachables` = `visibles` minus anything
+inheriting `distant` (mountains on the horizon — seen, not touched) or `abstract`
+(topics for thought, and — since `world_dir: abstract` — the direction verbs too —
+addressed, not handled). It is the stdlib's statement of what the player can
+*physically* interact with this turn, recomputed alongside `visibles` at
+`on_start` and after every `after_turn`.
+
+**Reachability gate.** Once `game.reachables` is non-empty, the executor layers a
+second gate on top of the visibility one: a role argument that *is* visible but
+absent from `game.reachables` (e.g. the distant sky, an abstract topic) is
+answered by the game's `*game.not_reachable` hook instead of running the verb.
+
+```grife
+.not_reachable: what => { "До {what.rn(ROD)} не дотянуться." }
+```
+
+A role that declares `.omnireach: true` exempts its argument from this gate, so a
+verb may still address a physically unreachable object. The stdlib uses this for
+`look` (`role_what_omnireach`) — one *looks at* the distant sky even though one
+cannot *take* it — and for `go` (`role_go_where`, a `world_dir` homing role), since
+moving toward a shown direction is not reaching for an object. `reachables`
+remains a game-layer signal too (e.g. the pool behind autocompletion suggestions
+or an interaction menu).
 
 Declaring a part:
 
