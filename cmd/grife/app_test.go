@@ -171,6 +171,25 @@ func TestAppFolderPicker(t *testing.T) {
 	}
 }
 
+// TestAppI18nCatalog checks the desktop front-end's language catalog binding:
+// both languages are available, defaulting to English, and strings resolve.
+func TestAppI18nCatalog(t *testing.T) {
+	app := NewApp(t.TempDir())
+	c := app.I18nCatalog()
+	if c.Default != "en" {
+		t.Fatalf("default = %q, want en", c.Default)
+	}
+	if len(c.Languages) != 2 {
+		t.Fatalf("languages = %d, want 2", len(c.Languages))
+	}
+	if got := c.Dicts["en"]["lib.view.title"]; got != "game library" {
+		t.Fatalf("en lib.view.title = %v", got)
+	}
+	if got := c.Dicts["ru"]["lib.view.title"]; got != "библиотека игр" {
+		t.Fatalf("ru lib.view.title = %v", got)
+	}
+}
+
 func containsDir(l DirListing, name string) bool {
 	for _, d := range l.Dirs {
 		if d.Name == name {

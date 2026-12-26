@@ -38,12 +38,15 @@ cmd/
     web.go           # HTTP transport adapter over internal/web (routes, JSON/HTML rendering)
   grife/
     main.go          # the native desktop player: a Wails build of the web player (cmd/grife)
+i18n/
+  i18n.go            # embeds + serves the front-end translation catalog; adds a language = adds a .json
+  en.json, ru.json   # translation dictionaries (English is the baseline)
 internal/
   web/
     session.go       # shared game-session host: one game, per-turn execution (transport-agnostic)
     library.go       # shared library index over a folder of .grifegm games + manifest merge
     assets.go        # embedded static assets (library + player pages) exposed to all transports
-    assets/          # index.tmpl, player.tmpl, player.js, style.css
+    assets/          # index.tmpl, player.tmpl, player.js, style.css, i18n.js & theme.js (shared helpers)
 model/
   ...                # structures for the in-memory state + methods/functions
 parser/
@@ -81,6 +84,21 @@ over a folder of released `.grifegm` games with manifest merge (`library.go`),
 and the embedded static assets exposed to all transports (`assets.go` /
 `assets/`). Neither the HTTP handlers nor the Wails bindings reimplement game
 logic — they are thin adapters over this package (architecture-web.md §3, §6).
+
+### `i18n`
+
+The embedded translation catalog for the graphical front-ends. The message
+dictionaries live as JSON files in this same directory (`en.json`, `ru.json`,
+...); `i18n.go` parses and embeds them and exposes `All() Catalog` (languages,
+default, and per-language dictionaries). The front-ends translate **client-side**
+from a shared helper (`internal/web/assets/i18n.js`); the Go side just ships the
+catalog — over `/api/i18n.json` (server) or the `App.I18nCatalog` binding
+(desktop). **Adding a language = dropping a new `.json` into this folder**: no Go
+changes. The English file is the baseline; other languages only override the
+keys they translate, and missing keys fall back to English. Messages may be a
+string or a CLDR plural map (`one`/`few`/`many`/`other`) keyed by count; plural
+selection happens in the front-end via `Intl.PluralRules`. See
+`architecture-web.md §10`.
 
 ### `model`
 

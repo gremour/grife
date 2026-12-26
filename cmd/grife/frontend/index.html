@@ -25,7 +25,11 @@
 <body>
 <header class="banner">
   <h1>Grife <span class="accent">/</span> <span class="player-title" id="view-title">game library</span></h1>
-  <nav class="back" id="backnav" hidden><button class="btn ghost" id="backbtn" type="button">← Library</button></nav>
+  <nav class="back" id="backnav" hidden><button class="btn ghost" id="backbtn" type="button"><span data-i18n="lib.back">← Library</span></button></nav>
+  <div class="banner-actions">
+    <select id="theme" class="ctl-select" data-i18n-attr="aria-label:theme.label"></select>
+    <select id="lang" class="ctl-select" data-i18n-attr="aria-label:lib.label"></select>
+  </div>
 </header>
 
 <main class="shell">
@@ -33,18 +37,18 @@
     <p class="muted" id="library-count"></p>
     <div class="library-dir">
       <span class="muted" id="library-dir-path"></span>
-      <button class="btn ghost" id="pickbtn" type="button">Change folder…</button>
+      <button class="btn ghost" id="pickbtn" type="button" data-i18n="lib.changeFolder">Change folder…</button>
     </div>
     <table class="games">
       <thead>
         <tr>
-          <th scope="col">Title</th>
-          <th scope="col">Author</th>
-          <th scope="col">Version</th>
-          <th scope="col">Extra</th>
-          <th scope="col">Description</th>
-          <th scope="col">Tags</th>
-          <th scope="col" class="play-col"><span class="visually-hidden">Play</span></th>
+          <th scope="col" data-i18n="lib.head.title">Title</th>
+          <th scope="col" data-i18n="lib.head.author">Author</th>
+          <th scope="col" data-i18n="lib.head.version">Version</th>
+          <th scope="col" data-i18n="lib.head.extra">Extra</th>
+          <th scope="col" data-i18n="lib.head.desc">Description</th>
+          <th scope="col" data-i18n="lib.head.tags">Tags</th>
+          <th scope="col" class="play-col"><span class="visually-hidden" data-i18n="lib.head.play">Play</span></th>
         </tr>
       </thead>
       <tbody id="gamelist"></tbody>
@@ -55,10 +59,10 @@
     <div id="output" class="output" role="log" aria-live="polite"></div>
     <form id="cmdform" class="prompt-row" autocomplete="off">
       <span class="prompt" aria-hidden="true">&gt;</span>
-      <input id="cmd" class="cmd" type="text" autocomplete="off" autocapitalize="off"
-             spellcheck="false" placeholder="Type a command…" aria-label="game command" disabled>
+      <input id="cmd" class="cmd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+             data-i18n-attr="placeholder:player.command.placeholder;aria-label:player.command.placeholder" disabled>
     </form>
-    <p class="muted hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
+    <p class="muted hint" data-i18n="player.command.hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
   </section>
 
   <!-- In-app folder browser: pick the games-library folder without a native
@@ -66,20 +70,22 @@
        LibraryDir bindings — architecture-web.md §6). -->
   <section id="picker" hidden>
     <div class="prompt-row picker-head">
-      <button class="btn ghost" id="picker-cancel" type="button">Cancel</button>
+      <button class="btn ghost" id="picker-cancel" type="button" data-i18n="picker.cancel">Cancel</button>
       <span class="muted" id="picker-status"></span>
     </div>
     <div class="prompt-row">
-      <button class="btn ghost" id="picker-up" type="button" title="parent folder">↑ Up</button>
+      <button class="btn ghost" id="picker-up" type="button" data-i18n="picker.up" data-i18n-attr="title:picker.up.title">↑ Up</button>
       <input id="picker-path" class="cmd" type="text" autocomplete="off" spellcheck="false"
-             aria-label="folder path" placeholder="/path/to/folder">
-      <button class="btn" id="picker-select" type="button">Select this folder</button>
+             data-i18n-attr="placeholder:picker.path.placeholder;aria-label:picker.path.label">
+      <button class="btn" id="picker-select" type="button" data-i18n="picker.select">Select this folder</button>
     </div>
     <ul id="picker-dirs" class="picker-dirs"></ul>
-    <p class="muted hint">Enter on the path field jumps to it · click a folder to enter · Select confirms the folder shown.</p>
+    <p class="muted hint" data-i18n="picker.hint">Enter on the path field jumps to it · click a folder to enter · Select confirms the folder shown.</p>
   </section>
 </main>
 
+<script src="/assets/theme.js"></script>
+<script src="/assets/i18n.js"></script>
 <script src="/player.js"></script>
 </body>
 </html>

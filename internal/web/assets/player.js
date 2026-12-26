@@ -71,12 +71,12 @@
 
   function addDebug(lines) {
     lines.forEach(function (l) {
-      addElement('debug', '[DEBUG] ' + l);
+      addElement('debug', I18n.t('player.debug.prefix') + l);
     });
   }
 
   function addError(line) {
-    addElement('error', '[ERROR] ' + line);
+    addElement('error', I18n.t('player.error.prefix') + line);
   }
 
   function scrollBottom() {
@@ -176,7 +176,7 @@
     }).catch(function (err) {
       busy = false;
       cmd.disabled = false;
-      addError('server error: ' + err.message);
+      addError(I18n.t('player.error.server', { msg: err.message }));
       cmd.focus();
     });
   }
@@ -185,7 +185,7 @@
   function disableInput() {
     busy = true;
     cmd.disabled = true;
-    addElement('text', '— the game has ended —');
+    addElement('text', I18n.t('player.ended'));
   }
 
   // ---- startup --------------------------------------------------------------
@@ -211,6 +211,6 @@
       cmd.focus();
     })
     .catch(function (err) {
-      addError('failed to start game: ' + err.message);
+      addError(I18n.t('player.error.start', { msg: err.message }));
     });
 })();
