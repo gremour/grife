@@ -71,7 +71,8 @@ into a release `.grifegm` game (a GOB-serialized state).
 **`cmd/congrife`** is the console player: it loads a `.grifegm` file, validates it,
 and runs the interactive game loop (executor per command). **`cmd/server`** is the
 web player: a thin HTTP transport over the shared `internal/web` core (library
-page + per-game sessions). **`cmd/grife`** is the native desktop player — a Wails
+page + per-game sessions, plus game upload over `POST /api/upload`).
+**`cmd/grife`** is the native desktop player — a Wails
 build that drives the same `internal/web` core over Wails bindings instead of
 HTTP. The two share their session host and static assets via `internal/web`; see
 `architecture-web.md`.

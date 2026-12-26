@@ -3,6 +3,12 @@
 
   "lib.view.title": "библиотека игр",
   "lib.label": "Язык",
+  "lib.upload": "Закачать игру",
+  "lib.dropHint": "…или перетащите файл .grifegm в любое место этой страницы",
+  "lib.uploading": "Загрузка…",
+  "lib.uploaded": "Игра «{name}» загружена",
+  "lib.uploadError": "не удалось загрузить: {msg}",
+  "lib.badExt": "можно загружать только файлы .grifegm",
   "lib.head.title": "Название",
   "lib.head.author": "Автор",
   "lib.head.version": "Версия",

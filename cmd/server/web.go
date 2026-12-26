@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gremour/grife/i18n"
@@ -40,44 +42,82 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// newApp loads the library, wires the routes and returns the mux plus the
-// library index. A missing games folder is common on dev machines (the default
-// path won't exist locally), so it is logged as a warning and the library
-// served empty rather than refusing to start.
-func newApp(dir string) (*http.ServeMux, []web.Game) {
+// library is the server's mutable collection of games. It owns the games folder
+// and guards both the in-memory index and (via the mutex) concurrent uploads, so
+// the library can grow at runtime without a server restart.
+type library struct {
+	dir   string
+	mu    sync.Mutex
+	games []web.Game
+}
+
+// loadLibrary scans dir into a library. A missing folder is common on dev
+// machines (the default path won't exist locally), so it is logged as a warning
+// and served empty rather than refusing to start.
+func loadLibrary(dir string) *library {
 	games, err := web.LoadLibrary(dir)
 	if err != nil {
 		logf("warning: games folder: %v (serving an empty library)", err)
 		games = nil
 	}
+	return &library{dir: dir, games: games}
+}
+
+// list returns a snapshot of the current index (safe to read concurrently).
+func (l *library) list() []web.Game {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.games
+}
+
+// upload validates and persists a game file into the library folder and, on
+// success, refreshes the in-memory index. It returns the new library entry.
+func (l *library) upload(filename string, data []byte) (web.Game, error) {
+	game, err := web.SaveGame(l.dir, filename, data)
+	if err != nil {
+		return web.Game{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.games, _ = web.LoadLibrary(l.dir)
+	return game, nil
+}
+
+// newApp loads the library, wires the routes and returns the mux plus the
+// initial library index.
+func newApp(dir string) (*http.ServeMux, []web.Game) {
+	lib := loadLibrary(dir)
 	store := web.NewSessionStore()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", indexHandler(games))
-	mux.HandleFunc("/api/games", gamesJSONHandler(games))
+	mux.HandleFunc("/", indexHandler(lib))
+	mux.HandleFunc("/api/games", gamesJSONHandler(lib))
 	mux.HandleFunc("/api/i18n.json", i18nJSONHandler)
 	mux.HandleFunc("/style.css", cssHandler)
 	mux.HandleFunc("/player.js", playerJSHandler)
 	mux.HandleFunc("/i18n.js", i18nJSHandler)
 	mux.HandleFunc("/theme.js", themeJSHandler)
+	mux.HandleFunc("/api/upload", uploadHandler(lib))
 	mux.Handle("/play/", playHandler(dir))
 	mux.HandleFunc("/api/games/{name}/session", sessionHandler(dir, store))
 	mux.HandleFunc("/api/sessions/{id}/turn", turnHandler(store))
 	mux.HandleFunc("/api/sessions/{id}", deleteSessionHandler(store))
-	return mux, games
+	return mux, lib.games
 }
 
 // indexHandler renders the library page: a styled table of games.
-func indexHandler(games []web.Game) http.HandlerFunc {
+func indexHandler(lib *library) http.HandlerFunc {
 	page := struct {
 		Games []web.Game
 		Count int
-	}{games, len(games)}
+	}{}
 	tmpl := web.IndexTemplate()
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
+		games := lib.list()
+		page.Games, page.Count = games, len(games)
 		if err := tmpl.Execute(w, page); err != nil {
 			logf("index render: %v", err)
 		}
@@ -85,9 +125,56 @@ func indexHandler(games []web.Game) http.HandlerFunc {
 }
 
 // gamesJSONHandler serves the library as JSON for client-side sorting/filtering.
-func gamesJSONHandler(games []web.Game) http.HandlerFunc {
+func gamesJSONHandler(lib *library) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		setJSON(w, http.StatusOK, games)
+		setJSON(w, http.StatusOK, lib.list())
+	}
+}
+
+// uploadHandler accepts a multipart POST carrying a `.grifegm` game (field
+// "game"), validates and persists it, and returns the new library entry. Only
+// POST is allowed; the request body is capped so a malicious client cannot run
+// the server out of memory. The library is refreshed so the new game appears
+// immediately.
+func uploadHandler(lib *library) http.HandlerFunc {
+	const maxUpload = 64 << 20 // 64 MiB
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+		if err := r.ParseMultipartForm(maxUpload); err != nil {
+			http.Error(w, "bad upload: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		file, header, err := r.FormFile("game")
+		if err != nil {
+			http.Error(w, "no game file: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		data, err := io.ReadAll(io.LimitReader(file, maxUpload+1))
+		if err != nil {
+			http.Error(w, "read upload: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if int64(len(data)) > maxUpload {
+			http.Error(w, "upload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		game, err := lib.upload(header.Filename, data)
+		if err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "already exists") {
+				status = http.StatusConflict
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		logf("uploaded game %s", game.Name)
+		setJSON(w, http.StatusOK, game)
 	}
 }
 

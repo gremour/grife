@@ -101,34 +101,46 @@ func LoadLibrary(dir string) ([]Game, error) {
 			log.Printf("skip %s: read: %v", e.Name(), err)
 			continue
 		}
+		name := strings.TrimSuffix(e.Name(), ".grifegm")
 		st, err := serializer.Unmarshal(data)
 		if err != nil {
 			log.Printf("skip %s: decode: %v", e.Name(), err)
 			continue
 		}
-		gameObj := executor.GameObject(st)
-		name := strings.TrimSuffix(e.Name(), ".grifegm")
-		game := Game{
-			Name:     name,
-			File:     e.Name(),
-			Title:    fieldString(st, gameObj, "title"),
-			Author:   fieldString(st, gameObj, "author"),
-			Extra:    fieldString(st, gameObj, "extra"),
-			Desc:     fieldString(st, gameObj, "desc"),
-			Lang:     fieldString(st, gameObj, "lang"),
-			Tags:     fieldTags(st, gameObj, "tags"),
-			Version:  fieldString(st, gameObj, "version"),
-			Compiled: fieldString(st, gameObj, "compiled"),
-			Size:     int64(len(data)),
-		}
+		game := buildGame(name, data, st)
 		applyManifest(&game, dir, name)
 		games = append(games, game)
 	}
-	// A stable, human-friendly default order until the client-side sorting lands.
+	sortGames(games)
+	return games, nil
+}
+
+// sortGames orders the library by title (case-insensitive), the default order
+// until client-side sorting lands.
+func sortGames(games []Game) {
 	sort.Slice(games, func(i, j int) bool {
 		return strings.ToLower(games[i].Title) < strings.ToLower(games[j].Title)
 	})
-	return games, nil
+}
+
+// buildGame assembles the library entry for a decoded state with the given file
+// stem. File is always `<name>.grifegm`; manifest overrides (if any) are applied
+// separately. The JSON directory used by the CGI index is read from state.
+func buildGame(name string, data []byte, st *model.State) Game {
+	gameObj := executor.GameObject(st)
+	return Game{
+		Name:     name,
+		File:     name + ".grifegm",
+		Title:    fieldString(st, gameObj, "title"),
+		Author:   fieldString(st, gameObj, "author"),
+		Extra:    fieldString(st, gameObj, "extra"),
+		Desc:     fieldString(st, gameObj, "desc"),
+		Lang:     fieldString(st, gameObj, "lang"),
+		Tags:     fieldTags(st, gameObj, "tags"),
+		Version:  fieldString(st, gameObj, "version"),
+		Compiled: fieldString(st, gameObj, "compiled"),
+		Size:     int64(len(data)),
+	}
 }
 
 // applyManifest overlays a game's sibling `<name>.json` manifest (written by
@@ -187,6 +199,90 @@ func LoadGame(path string) (*model.State, error) {
 		return nil, err
 	}
 	return st, nil
+}
+
+// ParseGame validates raw `.grifegm` bytes as a game (decodes and runs the full
+// validator) and returns its library entry. It is the upload path's gate: a file
+// that parses and validates may be persisted; anything else is rejected before
+// it ever touches the games folder.
+func ParseGame(name string, data []byte) (Game, error) {
+	if !GameStemValid(name) {
+		return Game{}, fmt.Errorf("invalid game name %q", name)
+	}
+	st, err := serializer.Unmarshal(data)
+	if err != nil {
+		return Game{}, fmt.Errorf("not a valid game file: %w", err)
+	}
+	if err := executor.Validate(st); err != nil {
+		return Game{}, fmt.Errorf("game failed validation: %w", err)
+	}
+	return buildGame(name, data, st), nil
+}
+
+// SaveGame validates raw upload bytes as a game and — only if valid — atomically
+// persists it into dir under a safe stem derived from filename (so a hostile name
+// can never escape the games folder). Refuses to overwrite an existing game.
+// It returns the library entry for the newly saved game.
+func SaveGame(dir, filename string, data []byte) (Game, error) {
+	if !strings.HasSuffix(strings.ToLower(filename), ".grifegm") {
+		return Game{}, fmt.Errorf("file name must end in .grifegm")
+	}
+	stem := strings.TrimSuffix(filepath.Base(filename), ".grifegm")
+	if stem == "" {
+		return Game{}, fmt.Errorf("empty game stem")
+	}
+	if len(data) == 0 {
+		return Game{}, fmt.Errorf("empty upload")
+	}
+	game, err := ParseGame(stem, data)
+	if err != nil {
+		return Game{}, err
+	}
+	dest := filepath.Join(dir, game.File) // "<stem>.grifegm", normalised by ParseGame
+	if _, err := os.Stat(dest); err == nil {
+		return Game{}, fmt.Errorf("game %q already exists", game.Name)
+	} else if !os.IsNotExist(err) {
+		return Game{}, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Game{}, err
+	}
+	tmp, err := os.CreateTemp(dir, ".grife-upload-")
+	if err != nil {
+		return Game{}, err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return Game{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return Game{}, err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return Game{}, err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return Game{}, err
+	}
+	return game, nil
+}
+
+// GameStemValid reports whether stem is acceptable as a game file stem: it must
+// be non-empty and consist only of the route-safe characters validName allows
+// (letters, digits, `-`, `_`, and non-ASCII). This blocks path traversal ("..",
+// "/", ".") and other hostile names from ever reaching the filesystem.
+func GameStemValid(stem string) bool {
+	if stem == "" {
+		return false
+	}
+	for _, r := range stem {
+		if !(r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r > 127) {
+			return false
+		}
+	}
+	return true
 }
 
 // fieldString reads a string field (quoted or unquoted declarative value) from
