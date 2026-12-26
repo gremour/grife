@@ -5,6 +5,7 @@ package main
 import (
 	"flag"
 	"log"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -29,10 +30,21 @@ var version = "dev"
 //
 // It is compiled only under the `wails` build tag; see main.go.
 func main() {
-	dir := flag.String("games", "/var/lib/grife/games", "folder containing the .grifegm games")
+	dir := flag.String("games", "", "folder containing the .grifegm games (default: the current directory)")
 	flag.Parse()
+	gamesDir := *dir
+	if gamesDir == "" {
+		// The GUI has an in-app folder picker, so the games folder is a
+		// convenience, not a requirement: default it to the current directory
+		// rather than a server-side path.
+		if cwd, err := os.Getwd(); err == nil {
+			gamesDir = cwd
+		} else {
+			log.Fatalf("determining the default games folder: %v", err)
+		}
+	}
 
-	app := NewApp(*dir)
+	app := NewApp(gamesDir)
 
 	err := wails.Run(&options.App{
 		Title:     "Grife " + version,

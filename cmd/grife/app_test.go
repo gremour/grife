@@ -109,3 +109,73 @@ func TestAppEmptyLibrary(t *testing.T) {
 		t.Fatalf("empty library should have 0 games, got %d", len(app.Library()))
 	}
 }
+
+// TestAppFolderPicker exercises the in-app folder picker bindings (ListDir /
+// SetLibrary / LibraryDir): the front-end browses subdirectories, then points
+// the player at a new folder and the library reloads from it.
+func TestAppFolderPicker(t *testing.T) {
+	root := t.TempDir()
+	// A nested folder holding one game, plus an empty sibling we start from.
+	empty := filepath.Join(root, "emptydir")
+	if err := os.MkdirAll(filepath.Join(root, "games", "sunday_theme"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "games", "exitgame.grifegm"), makeExitGame(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := NewApp(empty)
+	if app.LibraryDir() != empty {
+		t.Fatalf("LibraryDir = %q, want %q", app.LibraryDir(), empty)
+	}
+	if len(app.Library()) != 0 {
+		t.Fatalf("starting from an empty folder should list no games")
+	}
+
+	// Browse from the empty folder: parent must be the temp root, and the root
+	// must contain the `games` subdirectory.
+	up, err := app.ListDir(empty)
+	if err != nil {
+		t.Fatalf("ListDir(empty): %v", err)
+	}
+	if up.Parent == "" || up.Parent == up.Path {
+		t.Fatalf("ListDir(%q) parent = %q, want a real parent", empty, up.Parent)
+	}
+	rootListing, err := app.ListDir(up.Parent)
+	if err != nil {
+		t.Fatalf("ListDir(parent): %v", err)
+	}
+	if !containsDir(rootListing, "games") {
+		t.Fatalf("root listing %+v should contain the games folder", rootListing.Dirs)
+	}
+
+	// Point the player at the games folder: the library now has the game.
+	games := filepath.Join(root, "games")
+	if got := app.SetLibrary(games); len(got) != 1 || got[0].Name != "exitgame" {
+		t.Fatalf("SetLibrary(%q) = %+v, want one exitgame", games, got)
+	}
+	if app.LibraryDir() != games {
+		t.Fatalf("LibraryDir after SetLibrary = %q, want %q", app.LibraryDir(), games)
+	}
+	// Start resolves against the new folder.
+	if resp, err := app.Start("exitgame"); err != nil || resp.Session == "" {
+		t.Fatalf("Start after SetLibrary: resp=%+v err=%v", resp, err)
+	}
+
+	// Listing a bogus path errors rather than panics.
+	if _, err := app.ListDir(filepath.Join(root, "does-not-exist")); err == nil {
+		t.Fatal("ListDir of a missing path should error")
+	}
+}
+
+func containsDir(l DirListing, name string) bool {
+	for _, d := range l.Dirs {
+		if d.Name == name {
+			return true
+		}
+	}
+	return false
+}

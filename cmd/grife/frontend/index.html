@@ -10,6 +10,16 @@
      two sections, so make the `hidden` attribute authoritative here. */
   [hidden] { display: none !important; }
   .player .output { min-height: 46vh; }
+  .library-dir { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+  .picker-head { justify-content: space-between; margin-bottom: 8px; }
+  .picker-dirs { list-style: none; margin: 8px 0; padding: 0; max-height: 46vh; overflow-y: auto;
+                  border: 1px solid var(--border); border-radius: 6px; }
+  .picker-dirs li { border-bottom: 1px solid var(--border); }
+  .picker-dirs li:last-child { border-bottom: 0; }
+  .picker-dirs .dir { display: block; width: 100%; text-align: left; background: none; border: 0;
+                      padding: 8px 12px; cursor: pointer; font: inherit; color: var(--text); }
+  .picker-dirs .dir:hover { background: var(--panel-2); }
+  .picker-dirs .empty { padding: 10px 12px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -21,6 +31,10 @@
 <main class="shell">
   <section id="library">
     <p class="muted" id="library-count"></p>
+    <div class="library-dir">
+      <span class="muted" id="library-dir-path"></span>
+      <button class="btn ghost" id="pickbtn" type="button">Change folder…</button>
+    </div>
     <table class="games">
       <thead>
         <tr>
@@ -45,6 +59,24 @@
              spellcheck="false" placeholder="Type a command…" aria-label="game command" disabled>
     </form>
     <p class="muted hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
+  </section>
+
+  <!-- In-app folder browser: pick the games-library folder without a native
+       dialog (authoritable as HTML, backed by the ListDir/SetLibrary/
+       LibraryDir bindings — architecture-web.md §6). -->
+  <section id="picker" hidden>
+    <div class="prompt-row picker-head">
+      <button class="btn ghost" id="picker-cancel" type="button">Cancel</button>
+      <span class="muted" id="picker-status"></span>
+    </div>
+    <div class="prompt-row">
+      <button class="btn ghost" id="picker-up" type="button" title="parent folder">↑ Up</button>
+      <input id="picker-path" class="cmd" type="text" autocomplete="off" spellcheck="false"
+             aria-label="folder path" placeholder="/path/to/folder">
+      <button class="btn" id="picker-select" type="button">Select this folder</button>
+    </div>
+    <ul id="picker-dirs" class="picker-dirs"></ul>
+    <p class="muted hint">Enter on the path field jumps to it · click a folder to enter · Select confirms the folder shown.</p>
   </section>
 </main>
 

@@ -20,9 +20,18 @@
   var cmd = document.getElementById('cmd');
   var libraryPage = document.getElementById('library');
   var playerPage = document.getElementById('player');
+  var pickerPage = document.getElementById('picker');
   var backnav = document.getElementById('backnav');
   var viewTitle = document.getElementById('view-title');
   var gamelist = document.getElementById('gamelist');
+
+  // folder picker elements
+  var pickerPath = document.getElementById('picker-path');
+  var pickerDirs = document.getElementById('picker-dirs');
+  var pickerStatus = document.getElementById('picker-status');
+  var pickerUp = document.getElementById('picker-up');
+  var pickerSelect = document.getElementById('picker-select');
+  var pickerCancel = document.getElementById('picker-cancel');
 
   var sessionId = null;
   var gameEnded = false;
@@ -30,6 +39,11 @@
   var histIdx = -1;
   var draft = '';
   var busy = false;
+  var gameTitle = '';
+
+  // folder-picker state
+  var currentPath = '';
+  var currentParent = '';
 
   // ---- escaping / markup (mirrors the web player) ---------------------------
 
@@ -111,7 +125,7 @@
       var col = document.createElement('td');
       col.colSpan = 7;
       col.className = 'empty';
-      col.textContent = 'No games in the library. Point grife at a folder with .grifegm files (-games).';
+      col.textContent = 'No games in the library. Choose a folder with .grifegm files, or pass -games on the command line.';
       row.appendChild(col);
       gamelist.appendChild(row);
       return;
@@ -150,16 +164,26 @@
     });
   }
 
-  // ---- player lifecycle -----------------------------------------------------
+  // ---- views ----------------------------------------------------------------
+
+  // showView reveals exactly one of the library / player / picker sections and
+  // adjusts the header (back button + title) for it.
+  function showView(name) {
+    libraryPage.hidden = (name !== 'library');
+    playerPage.hidden = (name !== 'player');
+    pickerPage.hidden = (name !== 'picker');
+    backnav.hidden = (name === 'library');
+    if (name === 'library') viewTitle.textContent = 'game library';
+    else if (name === 'picker') viewTitle.textContent = 'choose game folder';
+    else viewTitle.textContent = gameTitle;
+  }
 
   function backToLibrary() {
     if (sessionId) bindings.End(sessionId);
     sessionId = null;
     gameEnded = false;
-    playerPage.hidden = true;
-    libraryPage.hidden = false;
-    backnav.hidden = true;
-    viewTitle.textContent = 'game library';
+    gameTitle = '';
+    showView('library');
   }
   document.getElementById('backbtn').addEventListener('click', backToLibrary);
 
@@ -168,10 +192,8 @@
     bindings.Start(name).then(function (resp) {
       busy = false;
       sessionId = resp.session;
-      viewTitle.textContent = name;
-      libraryPage.hidden = true;
-      playerPage.hidden = false;
-      backnav.hidden = false;
+      gameTitle = name;
+      showView('player');
       output.innerHTML = '';
       gameEnded = renderTurn(resp.turn);
       if (gameEnded) {
@@ -187,6 +209,80 @@
       addError('failed to start game: ' + err.message);
     });
   }
+
+  // ---- in-app folder picker -------------------------------------------------
+
+  function refreshLibraryDir() {
+    bindings.LibraryDir().then(function (d) {
+      document.getElementById('library-dir-path').textContent = d || '';
+    });
+  }
+
+  function showPicker(viewBtn) {
+    showView('picker');
+    // Start browsing from the current library folder.
+    bindings.LibraryDir().then(function (d) { listDir(d || ''); })
+      .catch(function (err) { setPickerStatus('error: ' + err.message); });
+  }
+
+  function setPickerStatus(s) { pickerStatus.textContent = s; }
+
+  function listDir(path) {
+    if (!path) { setPickerStatus('no folder'); return; }
+    setPickerStatus('loading…');
+    bindings.ListDir(path).then(renderDirListing)
+      .catch(function (err) { setPickerStatus('error: ' + err.message); });
+  }
+
+  function renderDirListing(listing) {
+    currentPath = listing.path;
+    currentParent = listing.parent;
+    pickerPath.value = currentPath;
+    pickerDirs.innerHTML = '';
+    if (listing.dirs.length) {
+      listing.dirs.forEach(function (d) {
+        var li = document.createElement('li');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dir';
+        btn.textContent = d.name + '/';
+        btn.addEventListener('click', function () { listDir(d.path); });
+        li.appendChild(btn);
+        pickerDirs.appendChild(li);
+      });
+    } else {
+      var li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = '(no subfolders)';
+      pickerDirs.appendChild(li);
+    }
+    pickerUp.disabled = !currentParent;
+    pickerSelect.disabled = false;
+    setPickerStatus(currentPath);
+  }
+
+  function confirmFolder() {
+    var target = (pickerPath.value && pickerPath.value.trim()) ? pickerPath.value.trim() : currentPath;
+    pickerSelect.disabled = true;
+    setPickerStatus('loading…');
+    bindings.SetLibrary(target).then(function (games) {
+      renderLibrary(games);
+      refreshLibraryDir();
+      showView('library');
+    }).catch(function (err) {
+      pickerSelect.disabled = false;
+      setPickerStatus('error: ' + err.message);
+    });
+  }
+
+  // Enter jumps straight to the typed path.
+  pickerPath.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); listDir(pickerPath.value.trim()); }
+  });
+  pickerUp.addEventListener('click', function () { if (currentParent) listDir(currentParent); });
+  pickerSelect.addEventListener('click', confirmFolder);
+  pickerCancel.addEventListener('click', function () { backToLibrary(); });
+  document.getElementById('pickbtn').addEventListener('click', showPicker);
 
   // ---- input handling (mirrors the web player / congrife) -------------------
 
@@ -265,4 +361,5 @@
   bindings.Library().then(renderLibrary).catch(function (err) {
     document.getElementById('library-count').textContent = 'failed to load the library: ' + err.message;
   });
+  refreshLibraryDir();
 })();
