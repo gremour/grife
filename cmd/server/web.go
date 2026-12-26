@@ -1,23 +1,21 @@
 package main
 
 import (
-	"embed"
 	"encoding/json"
-	"html/template"
 	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gremour/grife/internal/web"
 )
 
-//go:embed index.tmpl player.tmpl player.js style.css
-var assets embed.FS
-
-var (
-	indexTmpl  = template.Must(template.ParseFS(assets, "index.tmpl"))
-	playerTmpl = template.Must(template.ParseFS(assets, "player.tmpl"))
-)
+// This file is the HTTP transport adapter for the shared web core
+// (internal/web). All game/session/library logic lives in that package; here we
+// only bind it to net/http routes and JSON/HTML rendering (architecture-web.md
+// §4.2). The native desktop client (cmd/grife) drives the same core over Wails
+// bindings instead of HTTP.
 
 func logf(format string, args ...any) { log.Printf(format, args...) }
 
@@ -45,13 +43,13 @@ func (w *statusWriter) WriteHeader(code int) {
 // library index. A missing games folder is common on dev machines (the default
 // path won't exist locally), so it is logged as a warning and the library
 // served empty rather than refusing to start.
-func newApp(dir string) (*http.ServeMux, []Game) {
-	games, err := loadLibrary(dir)
+func newApp(dir string) (*http.ServeMux, []web.Game) {
+	games, err := web.LoadLibrary(dir)
 	if err != nil {
 		logf("warning: games folder: %v (serving an empty library)", err)
 		games = nil
 	}
-	store := newSessionStore()
+	store := web.NewSessionStore()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", indexHandler(games))
 	mux.HandleFunc("/api/games", gamesJSONHandler(games))
@@ -65,24 +63,25 @@ func newApp(dir string) (*http.ServeMux, []Game) {
 }
 
 // indexHandler renders the library page: a styled table of games.
-func indexHandler(games []Game) http.HandlerFunc {
+func indexHandler(games []web.Game) http.HandlerFunc {
 	page := struct {
-		Games []Game
+		Games []web.Game
 		Count int
 	}{games, len(games)}
+	tmpl := web.IndexTemplate()
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
-		if err := indexTmpl.Execute(w, page); err != nil {
+		if err := tmpl.Execute(w, page); err != nil {
 			logf("index render: %v", err)
 		}
 	}
 }
 
 // gamesJSONHandler serves the library as JSON for client-side sorting/filtering.
-func gamesJSONHandler(games []Game) http.HandlerFunc {
+func gamesJSONHandler(games []web.Game) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		setJSON(w, http.StatusOK, games)
 	}
@@ -90,21 +89,19 @@ func gamesJSONHandler(games []Game) http.HandlerFunc {
 
 // cssHandler serves the embedded stylesheet.
 func cssHandler(w http.ResponseWriter, r *http.Request) {
-	data, _ := assets.ReadFile("style.css")
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(data)
+	w.Write(web.Asset("assets/style.css"))
 }
 
 // playerJSHandler serves the embedded player script.
 func playerJSHandler(w http.ResponseWriter, r *http.Request) {
-	data, _ := assets.ReadFile("player.js")
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(data)
+	w.Write(web.Asset("assets/player.js"))
 }
 
 // playHandler serves the in-browser player page for a game. It only serves the
 // HTML shell; the game state lives in a server-side session created by
-// POST /api/games/<name>/session (see sessions.go).
+// POST /api/games/<name>/session (see internal/web).
 func playHandler(dir string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/play/")
@@ -113,12 +110,12 @@ func playHandler(dir string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if _, err := loadOne(filepath.Join(dir, name+".grifegm")); err != nil {
+		if _, err := web.LoadGame(filepath.Join(dir, name+".grifegm")); err != nil {
 			http.Error(w, "game not loadable: "+err.Error(), http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := playerTmpl.Execute(w, struct{ Name string }{name}); err != nil {
+		if err := web.PlayerTemplate().Execute(w, struct{ Name string }{name}); err != nil {
 			logf("player render: %v", err)
 		}
 	})
@@ -126,8 +123,8 @@ func playHandler(dir string) http.Handler {
 
 // sessionHandler creates a playable session: it loads and validates the game,
 // registers a fresh session keyed by an opaque id, and returns that id together
-// with the game's startup (welcome) bundle from executor.Start.
-func sessionHandler(dir string, store *sessionStore) http.HandlerFunc {
+// with the game's startup (welcome) bundle from Session.Start.
+func sessionHandler(dir string, store *web.SessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -139,28 +136,28 @@ func sessionHandler(dir string, store *sessionStore) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		st, err := loadOne(filepath.Join(dir, name+".grifegm"))
+		st, err := web.LoadGame(filepath.Join(dir, name+".grifegm"))
 		if err != nil {
 			http.Error(w, "game not loadable: "+err.Error(), http.StatusNotFound)
 			return
 		}
-		s := store.create(name, st)
+		s := store.Create(name, st)
 		setJSON(w, http.StatusOK, map[string]any{
-			"session": s.id,
-			"turn":    s.startTurn(),
+			"session": s.ID(),
+			"turn":    s.Start(),
 		})
 	}
 }
 
 // turnHandler runs one command against a session and returns its bundle.
-func turnHandler(store *sessionStore) http.HandlerFunc {
+func turnHandler(store *web.SessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		s := store.get(r.PathValue("id"))
+		s := store.Get(r.PathValue("id"))
 		if s == nil {
 			http.Error(w, "unknown session", http.StatusNotFound)
 			return
@@ -172,20 +169,20 @@ func turnHandler(store *sessionStore) http.HandlerFunc {
 			http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		setJSON(w, http.StatusOK, s.doTurn(req.Command))
+		setJSON(w, http.StatusOK, s.Turn(req.Command))
 	}
 }
 
 // deleteSessionHandler removes a session (best-effort cleanup when a player page
 // closes).
-func deleteSessionHandler(store *sessionStore) http.HandlerFunc {
+func deleteSessionHandler(store *web.SessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
 			w.Header().Set("Allow", http.MethodDelete)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		store.remove(r.PathValue("id"))
+		store.Remove(r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

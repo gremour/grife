@@ -67,6 +67,10 @@ The language is called **Grife** (after the `.grife` file extension).
   objects (`*game`, `verb`, `room`), the verb/command model (roles), and
   grammatical morphology (cases: `name`/`name_*`, `word`, `rn`,
   `decline_ru`). Complements `architecture.md`.
+- `architecture-web.md` — the recorded decisions for the **hosting layer**: the
+  shared session host + library index (`internal/web`) and the two front-ends
+  over it — the web player (`cmd/server`) and the native desktop Wails client
+  (`cmd/grife`).
 - `examples/basic.grife` — a basic example of the language syntax: declaring
   objects `room:` (root) and `kitchen: room`, dot-fields, auto-detection of types,
   a lazy snippet with the expression `{.knives + .forks}` inside a string.
@@ -76,7 +80,14 @@ The language is called **Grife** (after the `.grife` file extension).
 ## Directory layout
 
 - `cmd/` — executables (each with its own `main.go`): `cmd/grifec` (the grife
-  compiler) and `cmd/congrife` (the console player).
+  compiler), `cmd/congrife` (the console player), `cmd/server` (the HTTP web
+  player: thin transport over `internal/web`) and `cmd/grife` (the native
+  desktop player, a Wails build over `internal/web`, under the `wails` build
+  tag).
+- `internal/web/` — the shared, transport-agnostic core for the graphical
+  front-ends: the game-session host (`session.go`), the library index + manifest
+  merge (`library.go`) and the embedded front-end assets (`assets.go` /
+  `assets/`). Both `cmd/server` and `cmd/grife` adapt it to their transport.
 - `model/` — in-memory state structures and the methods/functions that work on them.
 - `parser/` — parses `.grife` files (`AddFile` / `Finalize`) into a `State`.
 - `executor/` — analyses a user's command and returns result + debug + error.

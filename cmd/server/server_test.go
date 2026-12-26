@@ -11,15 +11,15 @@ import (
 
 	"github.com/gremour/grife/executor"
 	"github.com/gremour/grife/internal/grifetest"
+	"github.com/gremour/grife/internal/web"
 	"github.com/gremour/grife/model"
 	"github.com/gremour/grife/parser"
 	"github.com/gremour/grife/serializer"
 )
 
-// makeGame builds the gob bytes of a minimal *valid* game: a `game` object
-// inheriting `*game` carrying the title/author/extra/desc/tags metadata, plus a
-// player at a starting room so it passes executor.Validate (which the play route
-// runs).
+// makeGame builds the gob bytes of a minimal *valid* game, for exercising the
+// HTTP transport layer. The library/session semantics themselves are tested in
+// internal/web; here we only verify routing and JSON payloads.
 func makeGame(t *testing.T, title, author string, tags []string) []byte {
 	t.Helper()
 	st := model.NewState()
@@ -39,7 +39,6 @@ func makeGame(t *testing.T, title, author string, tags []string) []byte {
 		game.Fields["tags"] = &model.Value{Kind: model.KindArray, Array: arr}
 	}
 	st.ObjectMap["game"] = game
-	// Player with `.location` at a starting room, to satisfy validator.
 	room := model.NewObject("room", nil)
 	st.ObjectMap["room"] = room
 	player := model.NewObject("player", nil)
@@ -57,43 +56,6 @@ func writeGame(t *testing.T, dir, name string, b []byte) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name+".grifegm"), b, 0o644); err != nil {
 		t.Fatalf("write %s: %v", name, err)
-	}
-}
-
-func TestLibraryIndex(t *testing.T) {
-	dir := t.TempDir()
-	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", []string{"puzzle", "short"}))
-	writeGame(t, dir, "beta", makeGame(t, "Beta Tale", "Bob", nil))
-	// A non-game file is ignored.
-	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("hi"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	games, err := loadLibrary(dir)
-	if err != nil {
-		t.Fatalf("loadLibrary: %v", err)
-	}
-	if len(games) != 2 {
-		t.Fatalf("len = %d, want 2", len(games))
-	}
-	// Sorted by title (case-insensitive): Alpha before Beta.
-	if games[0].Name != "alpha" || games[1].Name != "beta" {
-		t.Fatalf("order = [%s %s], want alpha beta", games[0].Name, games[1].Name)
-	}
-	if games[0].Title != "Alpha Quest" || games[0].Author != "Alice" {
-		t.Fatalf("alpha meta = %q / %q", games[0].Title, games[0].Author)
-	}
-	if games[0].Extra != "Alpha Quest extra" || games[0].Desc != "About Alpha Quest" {
-		t.Fatalf("alpha extra/desc = %q / %q", games[0].Extra, games[0].Desc)
-	}
-	if len(games[0].Tags) != 2 || games[0].Tags[1] != "short" {
-		t.Fatalf("alpha tags = %v", games[0].Tags)
-	}
-	if len(games[1].Tags) != 0 {
-		t.Fatalf("beta tags = %v, want empty", games[1].Tags)
-	}
-	if games[0].Version != "v1.0.0" || games[0].Compiled != "dev" {
-		t.Fatalf("alpha version/compiled = %q / %q", games[0].Version, games[0].Compiled)
 	}
 }
 
@@ -124,7 +86,7 @@ func TestServerRoutes(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		t.Fatalf("content-type = %q", ct)
 	}
-	var decoded []Game
+	var decoded []web.Game
 	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("decode JSON: %v", err)
 	}
@@ -166,78 +128,6 @@ func TestServerMissingFolderServesEmpty(t *testing.T) {
 	}
 }
 
-func TestHumanSize(t *testing.T) {
-	cases := []struct {
-		n    int64
-		want string
-	}{
-		{0, "0 B"},
-		{999, "999 B"},
-		{1000, "0.977 KiB"}, // >999 B: switches to KiB even below one full KiB
-		{1023, "0.999 KiB"},
-		{1024, "1 KiB"},
-		{55289, "53.993 KiB"},
-		{112375, "109.741 KiB"},
-		{1536, "1.5 KiB"},
-		{1048576, "1 MiB"},
-		{1887436, "1.8 MiB"},
-		{1073741824, "1 GiB"},
-	}
-	for _, c := range cases {
-		if got := humanSize(c.n); got != c.want {
-			t.Errorf("humanSize(%d) = %q, want %q", c.n, got, c.want)
-		}
-	}
-}
-
-// TestManifestOverlay checks that a sibling `<name>.json` manifest written by
-// grifec overlays (and can thus augment) the metadata read from the game state.
-func TestManifestOverlay(t *testing.T) {
-	dir := t.TempDir()
-	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", []string{"puzzle"}))
-	// Manifest overrides version/compiled/tags and adds lang.
-	m := `{
-  "title": "Alpha Quest",
-  "author": "Alice",
-  "extra": "Alpha Quest extra",
-  "desc": "About Alpha Quest",
-  "lang": "ru",
-  "tags": ["newtag"],
-  "version": "v2.0.0",
-  "compiled": "v1.9.0"
-}`
-	if err := os.WriteFile(filepath.Join(dir, "alpha.json"), []byte(m), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	games, err := loadLibrary(dir)
-	if err != nil {
-		t.Fatalf("loadLibrary: %v", err)
-	}
-	if len(games) != 1 {
-		t.Fatalf("len = %d, want 1", len(games))
-	}
-	g := games[0]
-	if g.Version != "v2.0.0" || g.Compiled != "v1.9.0" || g.Lang != "ru" {
-		t.Fatalf("overlay version/compiled/lang = %q/%q/%q", g.Version, g.Compiled, g.Lang)
-	}
-	if len(g.Tags) != 1 || g.Tags[0] != "newtag" {
-		t.Fatalf("overlay tags = %v, want [newtag]", g.Tags)
-	}
-
-	// A missing manifest leaves the state-derived values intact (no crash).
-	os.Remove(filepath.Join(dir, "alpha.json"))
-	games, err = loadLibrary(dir)
-	if err != nil {
-		t.Fatalf("loadLibrary after removing manifest: %v", err)
-	}
-	if len(games) != 1 {
-		t.Fatalf("len after removing manifest = %d, want 1", len(games))
-	}
-	if games[0].Version != "v1.0.0" || games[0].Tags[0] != "puzzle" {
-		t.Fatalf("state fallback version/tags = %q/%v", games[0].Version, games[0].Tags)
-	}
-}
-
 // doRequest is a tiny helper: it runs req through mux and returns the recorder.
 func doRequest(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -267,7 +157,7 @@ func TestSessionCreateAndTurn(t *testing.T) {
 	}
 	var start struct {
 		Session string
-		Turn    turnBundle
+		Turn    web.TurnBundle
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &start); err != nil {
 		t.Fatalf("decode session response: %v (%s)", err, rec.Body.String())
@@ -292,7 +182,7 @@ func TestSessionCreateAndTurn(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("POST turn = %d: %s", rec.Code, rec.Body.String())
 	}
-	var turn turnBundle
+	var turn web.TurnBundle
 	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
 		t.Fatalf("decode turn: %v", err)
 	}
@@ -309,70 +199,6 @@ func TestSessionCreateAndTurn(t *testing.T) {
 	}
 	if rec := doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"x"}`); rec.Code != 404 {
 		t.Fatalf("turn after delete = %d, want 404", rec.Code)
-	}
-}
-
-// TestTurnCommentAndBlank checks the edge turns: a reviewer comment ("> ...") is
-// never sent to the executor and yields an empty bundle; a blank line is a turn
-// with an empty result (no error), not a crash.
-func TestTurnCommentAndBlank(t *testing.T) {
-	dir := t.TempDir()
-	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", nil))
-	mux, _ := newApp(dir)
-
-	rec := doRequest(mux, "POST", "/api/games/alpha/session", "")
-	var start struct {
-		Session string
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &start)
-
-	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"> a reviewer note"}`)
-	var turn turnBundle
-	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
-		t.Fatalf("decode comment turn: %v", err)
-	}
-	if turn.Text != "" || turn.Err != "" {
-		t.Fatalf("comment turn should be empty, got %+v", turn)
-	}
-
-	// A blank command must not error (executor treats it as a no-op turn).
-	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"  "}`)
-	_ = json.Unmarshal(rec.Body.Bytes(), &turn)
-	if turn.Err != "" {
-		t.Fatalf("blank turn produced an error: %+v", turn)
-	}
-}
-
-// TestTurnExitIsTerminal checks that once a turn reports Exit (the `exit`
-// builtin), the session becomes terminal: a later turn is a no-op (empty bundle,
-// no text, no error), mirroring the console player's loop which returns at the
-// first Exit. It uses a game whose only verb calls `exit`.
-func TestTurnExitIsTerminal(t *testing.T) {
-	dir := t.TempDir()
-	writeGame(t, dir, "exitgame", makeExitGame(t))
-	mux, _ := newApp(dir)
-
-	rec := doRequest(mux, "POST", "/api/games/exitgame/session", "")
-	var start struct {
-		Session string
-		Turn    turnBundle
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &start)
-
-	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"выход"}`)
-	var turn turnBundle
-	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
-		t.Fatalf("decode exit turn: %v", err)
-	}
-	if !turn.Exit {
-		t.Fatalf("verb calling exit should set Exit=true, got %+v", turn)
-	}
-
-	// A subsequent turn must not execute anything further.
-	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"осмотреться"}`)
-	_ = json.Unmarshal(rec.Body.Bytes(), &turn)
-	if turn.Text != "" || turn.Err != "" || turn.Exit {
-		t.Fatalf("turn after exit should be an empty no-op, got %+v", turn)
 	}
 }
 
@@ -402,4 +228,65 @@ player: *player
 		t.Fatalf("marshal exit game: %v", err)
 	}
 	return b
+}
+
+// TestTurnExitIsTerminal checks over HTTP that once a turn reports Exit the
+// session becomes terminal: a later turn is an empty no-op.
+func TestTurnExitIsTerminal(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "exitgame", makeExitGame(t))
+	mux, _ := newApp(dir)
+
+	rec := doRequest(mux, "POST", "/api/games/exitgame/session", "")
+	var start struct {
+		Session string
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &start)
+
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"выход"}`)
+	var turn web.TurnBundle
+	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
+		t.Fatalf("decode exit turn: %v", err)
+	}
+	if !turn.Exit {
+		t.Fatalf("verb calling exit should set Exit=true, got %+v", turn)
+	}
+
+	// A subsequent turn must not execute anything further.
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"осмотреться"}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &turn)
+	if turn.Text != "" || turn.Err != "" || turn.Exit {
+		t.Fatalf("turn after exit should be an empty no-op, got %+v", turn)
+	}
+}
+
+// TestTurnCommentAndBlank checks over HTTP the edge turns: a reviewer comment
+// ("> ...") is never sent to the executor and yields an empty bundle; a blank
+// line is a turn with an empty result (no error), not a crash.
+func TestTurnCommentAndBlank(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", nil))
+	mux, _ := newApp(dir)
+
+	rec := doRequest(mux, "POST", "/api/games/alpha/session", "")
+	var start struct {
+		Session string
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &start)
+
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"> a reviewer note"}`)
+	var turn web.TurnBundle
+	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
+		t.Fatalf("decode comment turn: %v", err)
+	}
+	if turn.Text != "" || turn.Err != "" {
+		t.Fatalf("comment turn should be empty, got %+v", turn)
+	}
+
+	// A blank command must not error (executor treats it as a no-op turn).
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"  "}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &turn)
+	if turn.Err != "" {
+		t.Fatalf("blank turn produced an error: %+v", turn)
+	}
 }

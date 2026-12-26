@@ -141,13 +141,12 @@ enough — no WebSocket push is needed:
     game.
 - Each handler binds the id → the game's original bytes → one per-session
   `model.State`. A turn is serialized per session with a `sync.Mutex`.
-- **Current placement.** The session host now lives inside `cmd/server`
-  (`sessions.go`): one file that generalizes `congrife.play`'s loop — `on_start`,
-  reviewer-comment skip, per-turn `before_turn`/`Step`/`after_turn` aggregation,
-  and `Exit` — into a guarded `session` with a `sessionStore`. It is not yet
-  extracted into the shared `sessions` package of §3/§7.1; that extraction happens
-  as part of the Wails client (`cmd/grife`), which is the second consumer that
-  would justify a shared package. Until then the server owns the single copy.
+- **Current placement.** The session host lives in the shared package
+  `internal/web` (`session.go`): the generalisation of `congrife.play`'s loop —
+  `on_start`, reviewer-comment skip, per-turn `before_turn`/`Step`/`after_turn`
+  aggregation, and `Exit` — into a guarded `Session` with a `SessionStore`.
+  `cmd/server` is a thin HTTP adapter over it (see §3/§6 for why the host is
+  shared), and `cmd/grife` drives the same host over Wails bindings.
 
 ### 4.3 Library table (index page)
 
@@ -208,6 +207,23 @@ desktop.
   the same `Result{Text, Debug, Err, Exit}` split) map directly; streaming push
   via Wails *events* is possible later if server-initiated output is ever wanted,
   but v1 returns each turn's bundle from a single call.
+- **Implementation shape (`cmd/grife`).** The client is a thin binding wrapper
+  over the same `internal/web` core: `App` (bound as `window.go.main.App.*`)
+  exposes `Library / Start / Turn / End`, the shared player page is replaced by a
+  small desktop page (`cmd/grife/frontend/`) that reuses the exact same output
+  rendering and whitelist, and the shared stylesheet is served straight from
+  `internal/web` via the Wails asset-server handler — so the look is one source of
+  truth. No game/session logic lives in `cmd/grife`; it all lives in `internal/web`.
+- **Build-tag segregation.** Wails' native build needs a system webview
+  (`webkit2gtk` on Linux), which is not present on every dev/CI machine. The
+  desktop entry point (`main_wails.go`, `app.go`, `assets.go`) is guarded by the
+  `wails` build tag and a fallback `main` (`main.go`, `//go:build !wails`) is
+  provided instead, so the default `go build ./...` and `go test ./...` stay green
+  everywhere. The real GUI binary is produced on a machine with Wails' native
+  deps via `build_gui_linux.sh` / `build_gui_windows.sh`, which build with
+  `-tags "wails production"` — `wails` selects our entry point and `production`
+  is Wails' own tag that compiles the real window (without it Wails links a stub
+  that errors at runtime; `wails build` adds `production` automatically).
 - Reuse the same front-end assets (the player page) as the server; the only
   difference is the transport adapter (HTTP `fetch` ↔ Wails binding call).
 - This is why the transport must be a thin adapter: it is the *only* server-only
@@ -223,15 +239,16 @@ bulk of the work is plumbing and UI, not engine change. What is needed:
 
 | Need | Where | Notes |
 |------|-------|-------|
-| Session host package | `cmd/server/sessions.go` (now) | generalized from `congrife.play`; extracted to a shared pkg when wails lands |
-| Session registry + turn endpoint | server | stateless HTTP: create session, then per-turn `POST`; built-in `net/http` |
-| Front-end (table + player) | embed | shared HTML/CSS/JS; abstract transport |
-| Manifest merge + library index | server | JSON schema for `<name>.json` |
-| Wails scaffolding | `cmd/grife` | requires `wails` CLI + a JS toolchain for the frontend |
+| Session host package | `internal/web/session.go` | generalized from `congrife.play`; shared by the server and the Wails client via `internal/web` |
+| Session registry + turn endpoint | `cmd/server` (HTTP), `cmd/grife` (Wails) | stateless HTTP / binding call over the same host; built-in `net/http` + Wails |
+| Front-end (table + player) | `internal/web/assets` | shared HTML/CSS/JS; the Wails page is a thin desktop page over the same assets |
+| Manifest merge + library index | `internal/web/library.go` | JSON schema for `<name>.json` |
+| Wails scaffolding | `cmd/grife` | `wails` tag; requires `wails` CLI + native webview deps |
 
 ### 7.2 Environment/tooling needs
 
-- **Go 1.25** (already in `go.mod`); nothing engine-side blocks this.
+- **Go 1.26** (already in `go.mod`); nothing engine-side blocks this. The `go`
+  directive is `1.26.0` to match the current `wails/v2` requirement.
 - **No third-party transport dependency**: plain `net/http` suffices (see §4.2);
   the only non-stdlib deps are for Wails.
 - For Wails: `wails` CLI and `wails doctor`-checked native deps —
