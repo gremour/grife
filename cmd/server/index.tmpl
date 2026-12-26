@@ -18,9 +18,11 @@
       <tr>
         <th scope="col">Title</th>
         <th scope="col">Author</th>
+        <th scope="col">Version</th>
         <th scope="col">Extra</th>
         <th scope="col">Description</th>
         <th scope="col">Tags</th>
+        <th scope="col">Compiled</th>
         <th scope="col" class="num">Size</th>
         <th scope="col" class="play-col"><span class="visually-hidden">Play</span></th>
       </tr>
@@ -30,6 +32,7 @@
       <tr>
         <td class="title">{{.Title}}</td>
         <td>{{.Author}}</td>
+        <td class="ver">{{if .Version}}{{.Version}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="extra">{{if .Extra}}{{.Extra}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="desc">{{if .Desc}}{{.Desc}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td>
@@ -39,12 +42,13 @@
             </ul>
           {{else}}<span class="muted">—</span>{{end}}
         </td>
+        <td class="compiled">{{if .Compiled}}{{.Compiled}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num">{{.SizeHuman}}</td>
         <td class="play-col"><a class="btn" href="/play/{{.Name}}">Play</a></td>
       </tr>
       {{else}}
       <tr>
-        <td colspan="7" class="empty">
+        <td colspan="9" class="empty">
           No games in the library. Point the server at a folder with
           <code>.grifegm</code> files (<code>-games</code>).
         </td>

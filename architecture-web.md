@@ -98,15 +98,22 @@ keeps it per session for free.
 
 ### 4.1 Layout and library discovery
 
-- A library root is passed at startup (`--lib`, default
-  `/var/lib/grife/game`). It is a read-only directory of released games.
-- Each game is `<name>.grifegm`; optional sibling metadata `<name>.json`
-  (a **manifest**) may carry extra info not in the game itself: tags, a short
-  description, release/author webpage, cover, etc.
+- A library root is passed at startup (`-games`, default
+  `/var/lib/grife/games`). It is a read-only directory of released games.
+- Each game is `<name>.grifegm`; the compiler (`grifec`) writes a sibling
+  metadata manifest `<name>.json` next to it carrying the release metadata:
+  **title, author, extra, desc, lang, tags, version, compiled** — the 
+  author-set fields plus the compiler stamp. A game without a manifest (a bare
+  `.grifegm`) still lists, since those fields are also read from the state.
 - At startup (and on a lightweight rescan or per-request) the server builds the
   library index. For each game the effective metadata = manifest fields **merged
-  over a baseline read from the state** (`*game.title` / `.author` / `.tags`), so
-  a manifest is optional.
+  over a baseline read from the state** (`*game`), so the manifest may add or
+  override (a missing/invalid one is skipped, state values kept). The merge
+  overlays only non-empty manifest fields.
+- **Versioning.** `*game` carries an author-set `.version` (SemVer, validated at
+  compile time, e.g. `v2.15.0`) and a compiler-stamped `.compiled` (the `grifec`
+  version that built the release). Both are written to the manifest and shown in
+  the library table alongside the other columns.
 - The index endpoint serves the rows for the library table (see §4.3).
 
 ### 4.2 Transport

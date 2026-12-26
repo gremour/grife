@@ -284,3 +284,92 @@ player: *player
 		t.Fatalf("kitchen.name_rod = %+v, want the declension \"кухни\"", v)
 	}
 }
+
+// versionState parses a game whose `game.version` is set to ver, returning the
+// state and the parsed game object.
+func versionState(t *testing.T, ver string) (*model.State, *model.Object) {
+	t.Helper()
+	src := "*game:\n.version: v0.0.1\ngame: *game\n.version: " + ver + "\n*player:\nplayer: *player\n.location: @kitchen\nroom:\nkitchen: room"
+	st := checkSingletonsState(t, src)
+	return st, st.Get("game")
+}
+
+func TestValidateVersion(t *testing.T) {
+	valid := []string{"v0.0.1", "v2.15.0", "2.15.0", "v1.2.3-rc.1", "v1.2.3+build.5", "v1.2.3-alpha+meta"}
+	for _, ver := range valid {
+		st, _ := versionState(t, ver)
+		if err := validateVersion(st); err != nil {
+			t.Errorf("validateVersion(%q) errored: %v", ver, err)
+		}
+	}
+	invalid := []string{"banana", "v2", "v2.15", "2.15", "v2.15.0.1", "v a.b.c", "v1.2.3!!", "latest"}
+	for _, ver := range invalid {
+		st, _ := versionState(t, ver)
+		if err := validateVersion(st); err == nil {
+			t.Errorf("validateVersion(%q) accepted an invalid SemVer", ver)
+		}
+	}
+}
+
+func TestStampCompiled(t *testing.T) {
+	st, game := versionState(t, "v1.0.0")
+	stampCompiled(st, "dev")
+	v, ok := st.Lookup(game, "compiled")
+	if !ok || v.Kind != model.KindString || v.Str != "dev" {
+		t.Fatalf("game.compiled after stamp = %+v, want \"dev\"", v)
+	}
+	// Ensure it lands in the manifest as plain JSON.
+	m, err := readManifest(st)
+	if err != nil {
+		t.Fatalf("readManifest: %v", err)
+	}
+	if m.Compiled != "dev" {
+		t.Fatalf("manifest.compiled = %q, want \"dev\"", m.Compiled)
+	}
+}
+
+func TestReadManifestFields(t *testing.T) {
+	src := `
+*game:
+.title: "Базовое"
+.supra: "unsupported"
+game: *game
+.title: "Тестовая"
+.author: "Gremour"
+.desc: "Описание игры"
+.lang: ru
+.tags: [demo, puzzle]
+.version: v2.15.0
+.compiled: dev
+room:
+kitchen: room
+*player:
+player: *player
+.location: @kitchen
+`
+	st := checkSingletonsState(t, src)
+	m, err := readManifest(st)
+	if err != nil {
+		t.Fatalf("readManifest: %v", err)
+	}
+	cases := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"title", m.Title, "Тестовая"},
+		{"author", m.Author, "Gremour"},
+		{"desc", m.Desc, "Описание игры"},
+		{"lang", m.Lang, "ru"},
+		{"version", m.Version, "v2.15.0"},
+		{"compiled", m.Compiled, "dev"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("manifest.%s = %q, want %q", c.name, c.got, c.want)
+		}
+	}
+	if len(m.Tags) != 2 || m.Tags[0] != "demo" || m.Tags[1] != "puzzle" {
+		t.Fatalf("manifest.tags = %v, want [demo puzzle]", m.Tags)
+	}
+}

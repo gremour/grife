@@ -25,6 +25,8 @@ func makeGame(t *testing.T, title, author string, tags []string) []byte {
 	game.Fields["author"] = &model.Value{Kind: model.KindString, Str: author}
 	game.Fields["extra"] = &model.Value{Kind: model.KindString, Str: title + " extra"}
 	game.Fields["desc"] = &model.Value{Kind: model.KindString, Str: "About " + title}
+	game.Fields["version"] = &model.Value{Kind: model.KindString, Str: "v1.0.0"}
+	game.Fields["compiled"] = &model.Value{Kind: model.KindString, Str: "dev"}
 	var arr []*model.Value
 	for _, s := range tags {
 		arr = append(arr, &model.Value{Kind: model.KindString, Str: s})
@@ -85,6 +87,9 @@ func TestLibraryIndex(t *testing.T) {
 	}
 	if len(games[1].Tags) != 0 {
 		t.Fatalf("beta tags = %v, want empty", games[1].Tags)
+	}
+	if games[0].Version != "v1.0.0" || games[0].Compiled != "dev" {
+		t.Fatalf("alpha version/compiled = %q / %q", games[0].Version, games[0].Compiled)
 	}
 }
 
@@ -178,5 +183,53 @@ func TestHumanSize(t *testing.T) {
 		if got := humanSize(c.n); got != c.want {
 			t.Errorf("humanSize(%d) = %q, want %q", c.n, got, c.want)
 		}
+	}
+}
+
+// TestManifestOverlay checks that a sibling `<name>.json` manifest written by
+// grifec overlays (and can thus augment) the metadata read from the game state.
+func TestManifestOverlay(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", []string{"puzzle"}))
+	// Manifest overrides version/compiled/tags and adds lang.
+	m := `{
+  "title": "Alpha Quest",
+  "author": "Alice",
+  "extra": "Alpha Quest extra",
+  "desc": "About Alpha Quest",
+  "lang": "ru",
+  "tags": ["newtag"],
+  "version": "v2.0.0",
+  "compiled": "v1.9.0"
+}`
+	if err := os.WriteFile(filepath.Join(dir, "alpha.json"), []byte(m), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	games, err := loadLibrary(dir)
+	if err != nil {
+		t.Fatalf("loadLibrary: %v", err)
+	}
+	if len(games) != 1 {
+		t.Fatalf("len = %d, want 1", len(games))
+	}
+	g := games[0]
+	if g.Version != "v2.0.0" || g.Compiled != "v1.9.0" || g.Lang != "ru" {
+		t.Fatalf("overlay version/compiled/lang = %q/%q/%q", g.Version, g.Compiled, g.Lang)
+	}
+	if len(g.Tags) != 1 || g.Tags[0] != "newtag" {
+		t.Fatalf("overlay tags = %v, want [newtag]", g.Tags)
+	}
+
+	// A missing manifest leaves the state-derived values intact (no crash).
+	os.Remove(filepath.Join(dir, "alpha.json"))
+	games, err = loadLibrary(dir)
+	if err != nil {
+		t.Fatalf("loadLibrary after removing manifest: %v", err)
+	}
+	if len(games) != 1 {
+		t.Fatalf("len after removing manifest = %d, want 1", len(games))
+	}
+	if games[0].Version != "v1.0.0" || games[0].Tags[0] != "puzzle" {
+		t.Fatalf("state fallback version/tags = %q/%v", games[0].Version, games[0].Tags)
 	}
 }
