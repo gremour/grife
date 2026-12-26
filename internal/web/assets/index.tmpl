@@ -8,23 +8,27 @@
 </head>
 <body>
 <header class="banner">
-  <h1>Grife <span class="accent">/</span> game library</h1>
-  <p class="muted">{{.Count}} game{{if ne .Count 1}}s{{end}}</p>
+  <h1>Grife <span class="accent">/</span> <span data-i18n="lib.view.title">game library</span></h1>
+  <p class="muted" data-i18n="lib.count" data-count="{{.Count}}"></p>
+  <div class="banner-actions">
+    <select id="theme" class="ctl-select" data-i18n-attr="aria-label:theme.label"></select>
+    <select id="lang" class="ctl-select" data-i18n-attr="aria-label:lib.label"></select>
+  </div>
 </header>
 
 <main class="shell">
   <table class="games">
     <thead>
       <tr>
-        <th scope="col">Title</th>
-        <th scope="col">Author</th>
-        <th scope="col">Version</th>
-        <th scope="col">Extra</th>
-        <th scope="col">Description</th>
-        <th scope="col">Tags</th>
-        <th scope="col">Compiled</th>
-        <th scope="col" class="num">Size</th>
-        <th scope="col" class="play-col"><span class="visually-hidden">Play</span></th>
+        <th scope="col" data-i18n="lib.head.title">Title</th>
+        <th scope="col" data-i18n="lib.head.author">Author</th>
+        <th scope="col" data-i18n="lib.head.version">Version</th>
+        <th scope="col" data-i18n="lib.head.extra">Extra</th>
+        <th scope="col" data-i18n="lib.head.desc">Description</th>
+        <th scope="col" data-i18n="lib.head.tags">Tags</th>
+        <th scope="col" data-i18n="lib.head.compiled">Compiled</th>
+        <th scope="col" class="num" data-i18n="lib.head.size">Size</th>
+        <th scope="col" class="play-col"><span class="visually-hidden" data-i18n="lib.head.play">Play</span></th>
       </tr>
     </thead>
     <tbody>
@@ -44,12 +48,12 @@
         </td>
         <td class="compiled">{{if .Compiled}}{{.Compiled}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num">{{.SizeHuman}}</td>
-        <td class="play-col"><a class="btn" href="/play/{{.Name}}">Play</a></td>
+        <td class="play-col"><a class="btn" href="/play/{{.Name}}" data-i18n="lib.play">Play</a></td>
       </tr>
       {{else}}
       <tr>
-        <td colspan="9" class="empty">
-          No games in the library. Point the server at a folder with
+        <td colspan="9" class="empty" data-i18n="lib.empty">
+          No games in the library. Point it at a folder with
           <code>.grifegm</code> files (<code>-games</code>).
         </td>
       </tr>
@@ -59,7 +63,19 @@
 </main>
 
 <footer class="foot">
-  <span class="muted">library served by the grife web player</span>
+  <span class="muted" data-i18n="lib.foot">library served by the grife web player</span>
 </footer>
+
+<script src="/theme.js"></script>
+<script src="/i18n.js"></script>
+<script>
+  Theme.init();
+  fetch('/api/i18n.json').then(function (r) { return r.json(); }).then(function (c) {
+    I18n.init(c);
+    Theme.setupSelect(document.getElementById('theme'));
+    I18n.setupSelect(document.getElementById('lang'));
+    I18n.apply();
+  }).catch(function () {});
+</script>
 </body>
 </html>

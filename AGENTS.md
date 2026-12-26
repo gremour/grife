@@ -71,6 +71,9 @@ The language is called **Grife** (after the `.grife` file extension).
   shared session host + library index (`internal/web`) and the two front-ends
   over it — the web player (`cmd/server`) and the native desktop Wails client
   (`cmd/grife`).
+- `i18n/*.json` — the front-end translation dictionaries (`en.json` baseline,
+  `ru.json`, ...); hosted by the `i18n/` Go package. Add a language by adding a
+  `.json` here.
 - `examples/basic.grife` — a basic example of the language syntax: declaring
   objects `room:` (root) and `kitchen: room`, dot-fields, auto-detection of types,
   a lazy snippet with the expression `{.knives + .forks}` inside a string.
@@ -88,6 +91,9 @@ The language is called **Grife** (after the `.grife` file extension).
   front-ends: the game-session host (`session.go`), the library index + manifest
   merge (`library.go`) and the embedded front-end assets (`assets.go` /
   `assets/`). Both `cmd/server` and `cmd/grife` adapt it to their transport.
+- `i18n/` — the embedded front-end translation catalog: `i18n.go` parses/serves
+  the `*.json` dictionaries (`en.json` baseline, `ru.json`, ...). Add a language
+  by dropping a new `.json` here; no Go changes.
 - `model/` — in-memory state structures and the methods/functions that work on them.
 - `parser/` — parses `.grife` files (`AddFile` / `Finalize`) into a `State`.
 - `executor/` — analyses a user's command and returns result + debug + error.

@@ -339,3 +339,56 @@ may couple to — or block — the standalone native client.
   a session idle/eviction policy.
 - **Markup scope**: keep `<b>/<i>` only, or extend the markup set shared by the
   console and web renderers.
+
+## 10. Front-end language (i18n)
+
+The two graphical front-ends (web player and desktop client) are localizable. The
+system is deliberately extensible: **adding a language is adding one JSON file,
+with no Go changes**.
+
+- **Catalog lives in `i18n/`** at the repo root. It is itself a Go package that
+  embeds its own `*.json` files and exposes `All() Catalog` — the available
+  languages (code + native name), the default, and a dictionary per language.
+  `en.json` is the **baseline**; every other language only overrides the keys it
+  translates, and missing keys fall back to English (so a partially translated
+  language still renders, and newly added English strings appear everywhere).
+  Nested plural maps merge per-category.
+- **Translation is client-side.** The Go side just ships the catalog; the
+  browser/WebView performs the actual translation from a shared helper
+  (`internal/web/assets/i18n.js`) that all front-ends load. Elements are tagged
+  with `data-i18n="key"` (text) / `data-i18n-attr="placeholder:key;..."` /
+  `data-count=n` (for plurals); dynamic strings call `I18n.t("key", {msg: …})`.
+  Plural selection uses the browser's `Intl.PluralRules`, so a language's plural
+  categories (`one`/`few`/`many`/`other`) need no Go-side rules.
+- **Language state** is kept in `localStorage` (key `grife.lang`), defaulting to
+  the catalog default; the chosen language is applied to `<html lang>` and the
+  visible text, and switching is instant (no reload) via a `<select>` in the
+  header.
+- **Transports** contract: the web server serves the catalog at
+  `/api/i18n.json` and the helper at `/i18n.js`; the desktop client gets the same
+  catalog from the `App.I18nCatalog` binding and loads `/assets/i18n.js` through
+  its asset server. Both store the selection in the same localStorage key, so the
+  look and language are consistent across a window and a browser.
+- **Scope**: library page labels and empty/error text, the player page's command
+  placeholder/hint and per-turn status strings, and the desktop folder picker.
+
+## 11. Theme switching (dark / light)
+
+The two front-ends support switching the whole look between a **dark** (default)
+and a **light** theme, with a `<select>` next to the language one.
+
+- **Themes are pure CSS variables.** `style.css` declares the full set of
+  variables on `:root` (dark) and re-declares the same variables under
+  `:root[data-theme="light"]`. Every rule uses the variables, so no per-theme
+  rules are needed; the theme is toggled by setting `data-theme` on `<html>`.
+  Hard-coded colours that can't be expressed variably (row hover, selector arrow
+  and focus ring) are also tokenised as variables for both themes.
+- **Client-side switch.** A shared helper `internal/web/assets/theme.js` keeps the
+  choice in `localStorage` (key `grife.theme`: `"dark"` | `"light"`), applies it
+  to `<html>` before paint, and wires the `<select>`. Switching is instant (no
+  reload) and the label options are translated via `I18n.t` (`theme.dark` /
+  `theme.light`). Default is dark; light is adopted only on explicit choice.
+- **Transports** contract mirrors i18n: the server serves the helper at
+  `/theme.js`; the desktop client loads `/assets/theme.js` through its asset
+  server. Both read/write the same localStorage key, so the chosen theme matches
+  across a window and a browser.

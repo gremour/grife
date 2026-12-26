@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/gremour/grife/i18n"
 	"github.com/gremour/grife/internal/web"
 )
 
@@ -48,6 +49,11 @@ func NewApp(dir string) *App {
 
 // Library returns the games available to play, for the desktop picker UI.
 func (a *App) Library() []web.Game { return a.games }
+
+// I18nCatalog returns the full translation catalog (all languages) so the
+// desktop front-end can switch language client-side, mirroring the web
+// player's /api/i18n.json endpoint.
+func (a *App) I18nCatalog() *i18n.Catalog { return i18n.All() }
 
 // DirEntry describes one subdirectory offered by the in-app folder picker.
 type DirEntry struct {

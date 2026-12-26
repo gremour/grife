@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gremour/grife/i18n"
 	"github.com/gremour/grife/internal/web"
 )
 
@@ -53,8 +54,11 @@ func newApp(dir string) (*http.ServeMux, []web.Game) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", indexHandler(games))
 	mux.HandleFunc("/api/games", gamesJSONHandler(games))
+	mux.HandleFunc("/api/i18n.json", i18nJSONHandler)
 	mux.HandleFunc("/style.css", cssHandler)
 	mux.HandleFunc("/player.js", playerJSHandler)
+	mux.HandleFunc("/i18n.js", i18nJSHandler)
+	mux.HandleFunc("/theme.js", themeJSHandler)
 	mux.Handle("/play/", playHandler(dir))
 	mux.HandleFunc("/api/games/{name}/session", sessionHandler(dir, store))
 	mux.HandleFunc("/api/sessions/{id}/turn", turnHandler(store))
@@ -97,6 +101,24 @@ func cssHandler(w http.ResponseWriter, r *http.Request) {
 func playerJSHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Write(web.Asset("assets/player.js"))
+}
+
+// i18nJSHandler serves the shared front-end i18n helper.
+func i18nJSHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(web.Asset("assets/i18n.js"))
+}
+
+// themeJSHandler serves the shared front-end theme helper.
+func themeJSHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(web.Asset("assets/theme.js"))
+}
+
+// i18nJSONHandler serves the full translation catalog (all languages) so the
+// front-ends can switch language client-side without further round-trips.
+func i18nJSONHandler(w http.ResponseWriter, r *http.Request) {
+	setJSON(w, http.StatusOK, i18n.All())
 }
 
 // playHandler serves the in-browser player page for a game. It only serves the

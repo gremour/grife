@@ -86,12 +86,12 @@
 
   function addDebug(lines) {
     lines.forEach(function (l) {
-      addElement('debug', '[DEBUG] ' + l);
+      addElement('debug', I18n.t('player.debug.prefix') + l);
     });
   }
 
   function addError(line) {
-    addElement('error', '[ERROR] ' + line);
+    addElement('error', I18n.t('player.error.prefix') + line);
   }
 
   function scrollBottom() {
@@ -118,14 +118,14 @@
 
   function renderLibrary(games) {
     document.getElementById('library-count').textContent =
-      games.length + ' game' + (games.length === 1 ? '' : 's');
+      I18n.t('lib.count', { n: games.length });
     gamelist.innerHTML = '';
     if (!games.length) {
       var row = document.createElement('tr');
       var col = document.createElement('td');
       col.colSpan = 7;
       col.className = 'empty';
-      col.textContent = 'No games in the library. Choose a folder with .grifegm files, or pass -games on the command line.';
+      col.textContent = I18n.t('lib.empty');
       row.appendChild(col);
       gamelist.appendChild(row);
       return;
@@ -156,7 +156,7 @@
       var btn = document.createElement('button');
       btn.className = 'btn';
       btn.type = 'button';
-      btn.textContent = 'Play';
+      btn.textContent = I18n.t('lib.play');
       btn.addEventListener('click', function () { playGame(g.name); });
       play.appendChild(btn);
       tr.appendChild(play);
@@ -173,8 +173,8 @@
     playerPage.hidden = (name !== 'player');
     pickerPage.hidden = (name !== 'picker');
     backnav.hidden = (name === 'library');
-    if (name === 'library') viewTitle.textContent = 'game library';
-    else if (name === 'picker') viewTitle.textContent = 'choose game folder';
+    if (name === 'library') viewTitle.textContent = I18n.t('lib.view.title');
+    else if (name === 'picker') viewTitle.textContent = I18n.t('picker.view.title');
     else viewTitle.textContent = gameTitle;
   }
 
@@ -206,7 +206,7 @@
       }
     }).catch(function (err) {
       busy = false;
-      addError('failed to start game: ' + err.message);
+      addError(I18n.t('player.error.start', { msg: err.message }));
     });
   }
 
@@ -222,16 +222,16 @@
     showView('picker');
     // Start browsing from the current library folder.
     bindings.LibraryDir().then(function (d) { listDir(d || ''); })
-      .catch(function (err) { setPickerStatus('error: ' + err.message); });
+      .catch(function (err) { setPickerStatus(I18n.t('picker.error', { msg: err.message })); });
   }
 
   function setPickerStatus(s) { pickerStatus.textContent = s; }
 
   function listDir(path) {
-    if (!path) { setPickerStatus('no folder'); return; }
-    setPickerStatus('loading…');
+    if (!path) { setPickerStatus(I18n.t('picker.status.noFolder')); return; }
+    setPickerStatus(I18n.t('picker.status.loading'));
     bindings.ListDir(path).then(renderDirListing)
-      .catch(function (err) { setPickerStatus('error: ' + err.message); });
+      .catch(function (err) { setPickerStatus(I18n.t('picker.error', { msg: err.message })); });
   }
 
   function renderDirListing(listing) {
@@ -253,7 +253,7 @@
     } else {
       var li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = '(no subfolders)';
+      li.textContent = I18n.t('picker.dirs.empty');
       pickerDirs.appendChild(li);
     }
     pickerUp.disabled = !currentParent;
@@ -264,14 +264,14 @@
   function confirmFolder() {
     var target = (pickerPath.value && pickerPath.value.trim()) ? pickerPath.value.trim() : currentPath;
     pickerSelect.disabled = true;
-    setPickerStatus('loading…');
+    setPickerStatus(I18n.t('picker.status.loading'));
     bindings.SetLibrary(target).then(function (games) {
       renderLibrary(games);
       refreshLibraryDir();
       showView('library');
     }).catch(function (err) {
       pickerSelect.disabled = false;
-      setPickerStatus('error: ' + err.message);
+      setPickerStatus(I18n.t('picker.error', { msg: err.message }));
     });
   }
 
@@ -345,7 +345,7 @@
     }).catch(function (err) {
       busy = false;
       cmd.disabled = false;
-      addError('server error: ' + err.message);
+      addError(I18n.t('player.error.server', { msg: err.message }));
       cmd.focus();
     });
   }
@@ -353,13 +353,30 @@
   function disableInput() {
     busy = true;
     cmd.disabled = true;
-    addElement('text', '— the game has ended —');
+    addElement('text', I18n.t('player.ended'));
   }
 
   // ---- startup --------------------------------------------------------------
+  // Apply the saved theme immediately (before paint), then load the language
+  // catalog so rendering (counts, labels) is already in the chosen language,
+  // then fetch the library.
 
-  bindings.Library().then(renderLibrary).catch(function (err) {
-    document.getElementById('library-count').textContent = 'failed to load the library: ' + err.message;
+  Theme.init();
+
+  function setupLanguage() {
+    return bindings.I18nCatalog().then(function (c) {
+      I18n.init(c);
+      Theme.setupSelect(document.getElementById('theme'));
+      I18n.setupSelect(document.getElementById('lang'));
+      I18n.apply();
+    });
+  }
+
+  setupLanguage().then(function () {
+    return bindings.Library();
+  }).then(renderLibrary).catch(function (err) {
+    document.getElementById('library-count').textContent =
+      I18n.t('lib.loadError', { msg: err.message });
   });
   refreshLibraryDir();
 })();

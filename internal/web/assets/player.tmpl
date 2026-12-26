@@ -9,7 +9,11 @@
 <body data-game="{{.Name}}" class="player-page">
 <header class="banner">
   <h1>Grife <span class="accent">/</span> <span class="player-title">{{.Name}}</span></h1>
-  <nav class="back"><a class="btn ghost" href="/">← Library</a></nav>
+  <nav class="back"><a class="btn ghost" href="/"><span data-i18n="lib.back">← Library</span></a></nav>
+  <div class="banner-actions">
+    <select id="theme" class="ctl-select" data-i18n-attr="aria-label:theme.label"></select>
+    <select id="lang" class="ctl-select" data-i18n-attr="aria-label:lib.label"></select>
+  </div>
 </header>
 
 <main class="shell player">
@@ -17,12 +21,23 @@
 
   <form id="cmdform" class="prompt-row" autocomplete="off">
     <span class="prompt" aria-hidden="true">&gt;</span>
-    <input id="cmd" class="cmd" type="text" autocomplete="off" autocapitalize="off"
-           spellcheck="false" placeholder="Type a command…" aria-label="game command">
+    <input id="cmd" class="cmd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+           data-i18n-attr="placeholder:player.command.placeholder;aria-label:player.command.placeholder">
   </form>
-  <p class="muted hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
+  <p class="muted hint" data-i18n="player.command.hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
 </main>
 
+<script src="/theme.js"></script>
+<script src="/i18n.js"></script>
+<script>
+  Theme.init();
+  fetch('/api/i18n.json').then(function (r) { return r.json(); }).then(function (c) {
+    I18n.init(c);
+    Theme.setupSelect(document.getElementById('theme'));
+    I18n.setupSelect(document.getElementById('lang'));
+    I18n.apply();
+  }).catch(function () {});
+</script>
 <script src="/player.js"></script>
 </body>
 </html>
