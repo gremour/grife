@@ -15,6 +15,7 @@
 .desc: Описание игры
 .lang: unknown
 .tags: []
+.version: v0.0.1
 .on_compile: => {
     all = get_all_objects()
     for obj in all {
@@ -29,6 +30,7 @@
 .on_start: => { .build_visibles(); .build_reachables(); .intro; look.do() }
 .intro: {
     "<b>{.title}</b>"
+    "{.version}"
     "Автор: {.author}"
     "{.extra? .extra: ""}"
     "{.desc}"
@@ -43,7 +45,7 @@
 .not_visible: what => { "Ты не видишь здесь {what.rn(VIN)}." }
 .not_reachable: what => { "До {what.rn(ROD)} не дотянуться." }
 .ended: false
-.end: success => { .ended = true; "{success ? 'Вы выиграли!' : 'Вы проиграли...'}" }
+.end: success => { .ended = true; "{success ? 'Ты выиграл!' : 'Ты проиграл...'}" }
 .end_error: "Игра уже окончена."
 .build_visibles: => {
     .visibles = []

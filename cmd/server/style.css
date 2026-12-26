@@ -98,6 +98,14 @@ td.num {
 td.extra { color: var(--muted); }
 td.desc { max-width: 340px; }
 
+/* Version / compiler stamps — monospaced, muted, not-wrapped. */
+td.ver, td.compiled {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 td.empty {
   text-align: center;
   color: var(--muted);

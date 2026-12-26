@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/gremour/grife/executor"
@@ -68,6 +69,12 @@ func main() {
 	if err := checkSingletons(st); err != nil {
 		fail("invalid game: %v", err)
 	}
+	if err := validateVersion(st); err != nil {
+		fail("invalid game: %v", err)
+	}
+	// Stamp the compiler's own version into `game.compiled` so every release
+	// binary (and its manifest) records which compiler built it.
+	stampCompiled(st, version)
 
 	// Compile-time hook: fill in derived data (case forms, etc.) before the
 	// state is frozen into the release binary.
@@ -129,11 +136,19 @@ func collectSources(args []string) ([]string, error) {
 }
 
 // manifest is the on-disk JSON shape: the game metadata fields as plain
-// strings (field names with the leading dot dropped).
+// strings (field names with the leading dot dropped). It carries what a game
+// library needs without loading the whole state: the author-set fields
+// (title/author/extra/desc/lang/tags/version) plus the compiler stamp so the
+// web interface can display and sort on them.
 type manifest struct {
-	Title  string `json:"title"`
-	Author string `json:"author"`
-	Extra  string `json:"extra"`
+	Title    string   `json:"title"`
+	Author   string   `json:"author"`
+	Extra    string   `json:"extra"`
+	Desc     string   `json:"desc"`
+	Lang     string   `json:"lang"`
+	Tags     []string `json:"tags"`
+	Version  string   `json:"version"`
+	Compiled string   `json:"compiled"`
 }
 
 // writeManifest derives the manifest path from the game's own path — the same
@@ -159,10 +174,10 @@ func writeManifest(gamePath string, st *model.State) error {
 	return os.WriteFile(jsonPath, data, 0o644)
 }
 
-// readManifest extracts the game metadata (title/author/extra) from the state
-// as plain strings, taken from the author's `*game` inheritor (see
+// readManifest extracts the game metadata from the state as plain strings and
+// an array of tags, taken from the author's `*game` inheritor (see
 // executor.GameObject), so the overrides land in the manifest rather than the
-// stdlib defaults. Each field is optional: a missing game object or a
+// stdlib defaults. Each string field is optional: a missing game object or a
 // missing/none field yields "". A field whose value is not a string yields an
 // error, since the manifest cannot represent it faithfully.
 func readManifest(st *model.State) (*manifest, error) {
@@ -178,6 +193,10 @@ func readManifest(st *model.State) (*manifest, error) {
 		{"title", &m.Title},
 		{"author", &m.Author},
 		{"extra", &m.Extra},
+		{"desc", &m.Desc},
+		{"lang", &m.Lang},
+		{"version", &m.Version},
+		{"compiled", &m.Compiled},
 	} {
 		v, ok := st.Lookup(g, f.field)
 		if !ok || v == nil || v.Kind == model.KindNone {
@@ -188,7 +207,70 @@ func readManifest(st *model.State) (*manifest, error) {
 		}
 		*f.dst = v.Str
 	}
+	m.Tags = fieldTags(st, g)
 	return m, nil
+}
+
+// fieldTags reads `tags` from the game object: an array of strings, or a single
+// naked value (`tags: demo`), or nil when absent.
+func fieldTags(st *model.State, g *model.Object) []string {
+	if g == nil {
+		return nil
+	}
+	v, ok := st.Lookup(g, "tags")
+	if !ok || v == nil {
+		return nil
+	}
+	switch v.Kind {
+	case model.KindString:
+		if v.Str != "" {
+			return []string{v.Str}
+		}
+		return nil
+	case model.KindArray:
+		var out []string
+		for _, e := range v.Array {
+			if e != nil && e.Kind == model.KindString && e.Str != "" {
+				out = append(out, e.Str)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// semverRE matches a Semantic Version with an optional leading "v" (so both
+// `2.15.0` and `v2.15.0` are accepted): MAJOR.MINOR.PATCH, with optional
+// `-prerelease` and `+build` suffixes per SemVer 2.0.0.
+var semverRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+
+// validateVersion checks that `game.version` (from the author's `*game`
+// inheritor) is a valid Semantic Version if non-empty. A missing or `none`
+// version is accepted (nothing to check); an invalid one rejects the build.
+func validateVersion(st *model.State) error {
+	g := executor.GameObject(st)
+	if g == nil {
+		return nil
+	}
+	v, ok := st.Lookup(g, "version")
+	if !ok || v == nil || v.Kind == model.KindNone {
+		return nil
+	}
+	if v.Kind != model.KindString {
+		return fmt.Errorf("game.version must be a string (SemVer like %q), got %s", "v2.15.0", v.Kind)
+	}
+	if v.Str != "" && !semverRE.MatchString(v.Str) {
+		return fmt.Errorf("game.version %q is not a valid Semantic Version (want e.g. %q)", v.Str, "v2.15.0")
+	}
+	return nil
+}
+
+// stampCompiled records the compiler version in `game.compiled` on the game
+// object, so it is frozen into the release binary and written to the manifest.
+func stampCompiled(st *model.State, compiled string) {
+	if g := executor.GameObject(st); g != nil {
+		g.Fields["compiled"] = &model.Value{Kind: model.KindString, Str: compiled}
+	}
 }
 
 func fail(format string, args ...any) {

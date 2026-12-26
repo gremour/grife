@@ -201,6 +201,37 @@ An absent `*game`/`.ended`, or a non-`true` `.ended`, disables the guard
 entirely. A verb with neither `game_end` nor `past_end` (or with the fields set
 to falsy values) is blocked once the game has ended.
 
+### 4.2 Release metadata and versioning on `*game`
+
+The `*game` inheritor carries the release metadata that the compiler stamps into
+the shipped game and its manifest (`grifec`), and that a game library shows in
+its index (see `architecture-web.md` §4.1). These are ordinary plain fields,
+resolved against the inheritor like the hooks above:
+
+```grife
+.title: Неизвестная игра
+.author: Неизвестный автор
+.desc: Описание игры
+.lang: unknown
+.tags: []
+.version: v0.0.1
+```
+
+- `.version` — the **author-set** release version, a Semantic Version
+  (`MAJOR.MINOR.PATCH`, with optional `v` prefix and `-prerelease`/`+build`
+  suffixes; e.g. `v2.15.0`). **`grifec` validates the resolved `.version` at
+  compile time and rejects an invalid value**, so a badly-versioned game never
+  ships.
+- `.compiled` — the **compiler stamp**: `grifec` sets `.compiled` to its own
+  build version (`main.version`, "dev" for ad-hoc builds) on the inheritor before
+  serialization. It is not author-set; it records which compiler produced the
+  release. It stays plain data, so it reads back from the state and the manifest
+  like any other field.
+- The engine does not interpret `.version`/`.compiled`; they are data consumed by
+  the compiler (validation/stamping) and by library/UI layers. `.title`/
+  `.author`/`.extra`/`.desc`/`.lang`/`.tags` likewise carry no engine behavior
+  beyond being strings/arrays readable via `state.Lookup`.
+
 ---
 
 ## 5. Data-authoring conventions
