@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grife — game player</title>
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+  /* The shared stylesheet styles `.hidden`-free pages; the desktop view toggles
+     two sections, so make the `hidden` attribute authoritative here. */
+  [hidden] { display: none !important; }
+  .player .output { min-height: 46vh; }
+</style>
+</head>
+<body>
+<header class="banner">
+  <h1>Grife <span class="accent">/</span> <span class="player-title" id="view-title">game library</span></h1>
+  <nav class="back" id="backnav" hidden><button class="btn ghost" id="backbtn" type="button">← Library</button></nav>
+</header>
+
+<main class="shell">
+  <section id="library">
+    <p class="muted" id="library-count"></p>
+    <table class="games">
+      <thead>
+        <tr>
+          <th scope="col">Title</th>
+          <th scope="col">Author</th>
+          <th scope="col">Version</th>
+          <th scope="col">Extra</th>
+          <th scope="col">Description</th>
+          <th scope="col">Tags</th>
+          <th scope="col" class="play-col"><span class="visually-hidden">Play</span></th>
+        </tr>
+      </thead>
+      <tbody id="gamelist"></tbody>
+    </table>
+  </section>
+
+  <section id="player" class="player" hidden>
+    <div id="output" class="output" role="log" aria-live="polite"></div>
+    <form id="cmdform" class="prompt-row" autocomplete="off">
+      <span class="prompt" aria-hidden="true">&gt;</span>
+      <input id="cmd" class="cmd" type="text" autocomplete="off" autocapitalize="off"
+             spellcheck="false" placeholder="Type a command…" aria-label="game command" disabled>
+    </form>
+    <p class="muted hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
+  </section>
+</main>
+
+<script src="/player.js"></script>
+</body>
+</html>

@@ -1,8 +1,9 @@
-package main
+package web
 
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -81,10 +82,10 @@ func trimTrailing(value float64, maxDec int) string {
 	return s
 }
 
-// loadLibrary scans dir for `*.grifegm` files and builds the library index by
+// LoadLibrary scans dir for `*.grifegm` files and builds the library index by
 // unmarshalling each game and reading its metadata. A file that cannot be
 // loaded is skipped, not fatal, so one broken game does not sink the library.
-func loadLibrary(dir string) ([]Game, error) {
+func LoadLibrary(dir string) ([]Game, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -97,12 +98,12 @@ func loadLibrary(dir string) ([]Game, error) {
 		path := filepath.Join(dir, e.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			logf("skip %s: read: %v", e.Name(), err)
+			log.Printf("skip %s: read: %v", e.Name(), err)
 			continue
 		}
 		st, err := serializer.Unmarshal(data)
 		if err != nil {
-			logf("skip %s: decode: %v", e.Name(), err)
+			log.Printf("skip %s: decode: %v", e.Name(), err)
 			continue
 		}
 		gameObj := executor.GameObject(st)
@@ -141,7 +142,7 @@ func applyManifest(g *Game, dir, name string) {
 	}
 	var m gameManifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		logf("game %s: bad manifest: %v", name, err)
+		log.Printf("game %s: bad manifest: %v", name, err)
 		return
 	}
 	if m.Title != "" {
@@ -170,9 +171,10 @@ func applyManifest(g *Game, dir, name string) {
 	}
 }
 
-// loadOne reads, decodes and validates a single `.grifegm` file. It is used by
-// the play route to confirm a game is loadable before starting a session.
-func loadOne(path string) (*model.State, error) {
+// LoadGame reads, decodes and validates a single `.grifegm` file into a fresh
+// model.State ready to drive a session. It is used by the HTTP and desktop
+// entry points to confirm a game is valid before starting a session.
+func LoadGame(path string) (*model.State, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

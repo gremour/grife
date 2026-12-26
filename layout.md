@@ -34,9 +34,16 @@ cmd/
   congrife/
     main.go          # the console player: loads a release .grifegm game and plays it
   server/
-    main.go          # (planned) the web player: serves a game library over HTTP/WebSocket
+    main.go          # the web player host: serves the game library + per-game sessions over HTTP
+    web.go           # HTTP transport adapter over internal/web (routes, JSON/HTML rendering)
   grife/
-    main.go          # (planned) the native desktop player: a Wails build of the web player
+    main.go          # the native desktop player: a Wails build of the web player (cmd/grife)
+internal/
+  web/
+    session.go       # shared game-session host: one game, per-turn execution (transport-agnostic)
+    library.go       # shared library index over a folder of .grifegm games + manifest merge
+    assets.go        # embedded static assets (library + player pages) exposed to all transports
+    assets/          # index.tmpl, player.tmpl, player.js, style.css
 model/
   ...                # structures for the in-memory state + methods/functions
 parser/
@@ -59,10 +66,21 @@ Executables only. Every `cmd/<name>/main.go` is the entry point of one binary.
 **`cmd/grifec`** is the grife compiler: it validates and packs `.grife` sources
 into a release `.grifegm` game (a GOB-serialized state).
 **`cmd/congrife`** is the console player: it loads a `.grifegm` file, validates it,
-and runs the interactive game loop (executor per command). **`cmd/server`** and
-**`cmd/grife`** are planned front-ends sharing a session host: the web player
-(browser over HTTP/WebSocket) and a Wails native build respectively — see
+and runs the interactive game loop (executor per command). **`cmd/server`** is the
+web player: a thin HTTP transport over the shared `internal/web` core (library
+page + per-game sessions). **`cmd/grife`** is the native desktop player — a Wails
+build that drives the same `internal/web` core over Wails bindings instead of
+HTTP. The two share their session host and static assets via `internal/web`; see
 `architecture-web.md`.
+
+### `internal/web`
+
+The transport-agnostic core shared by the graphical front-ends (`cmd/server` and
+`cmd/grife`). It holds the game-session host (`session.go`), the library index
+over a folder of released `.grifegm` games with manifest merge (`library.go`),
+and the embedded static assets exposed to all transports (`assets.go` /
+`assets/`). Neither the HTTP handlers nor the Wails bindings reimplement game
+logic — they are thin adapters over this package (architecture-web.md §3, §6).
 
 ### `model`
 
