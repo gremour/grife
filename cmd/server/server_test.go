@@ -202,6 +202,108 @@ func TestSessionCreateAndTurn(t *testing.T) {
 	}
 }
 
+// TestUploadAddsGame checks the upload route end to end: a valid .grifegm is
+// persisted to the games folder and appears in the library immediately, and
+// hostile inputs (bad name, re-upload, non-game bytes) are rejected without
+// touching the folder.
+func TestUploadAddsGame(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", nil))
+	mux, _ := newApp(dir)
+
+	// Upload a valid game as multipart form field "game".
+	body := newUploadBody(t, "beta.grifegm", makeGame(t, "Beta Runner", "Bob", []string{"fast"}))
+	req := httptest.NewRequest("POST", "/api/upload", body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+uploadBoundary)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("POST /api/upload = %d: %s", rec.Code, rec.Body.String())
+	}
+	var g web.Game
+	if err := json.Unmarshal(rec.Body.Bytes(), &g); err != nil {
+		t.Fatalf("decode upload response: %v", err)
+	}
+	if g.Name != "beta" || g.Title != "Beta Runner" {
+		t.Fatalf("uploaded game = %+v", g)
+	}
+	// File really landed in the folder.
+	if _, err := os.Stat(filepath.Join(dir, "beta.grifegm")); err != nil {
+		t.Fatalf("uploaded file missing: %v", err)
+	}
+	// And now the library serves it.
+	if rec := doRequest(mux, "GET", "/api/games", ""); !strings.Contains(rec.Body.String(), "Beta Runner") {
+		t.Fatalf("library does not list the uploaded game: %s", rec.Body.String())
+	}
+
+	// Re-uploading the same game -> 409 conflict, not a silent overwrite.
+	req = httptest.NewRequest("POST", "/api/upload", newUploadBody(t, "beta.grifegm", makeGame(t, "Beta Runner", "Bob", nil)))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+uploadBoundary)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate upload = %d, want 409", rec.Code)
+	}
+
+	// Hostile name (path traversal): it must be neutralised to its base name and
+	// written safely *inside* the games folder, never outside it. The client
+	// file name is reduced via filepath.Base before persisting.
+	req = httptest.NewRequest("POST", "/api/upload", newUploadBody(t, "../../evil.grifegm", makeGame(t, "Evil", "X", nil)))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+uploadBoundary)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("traversal name with a safe base should be accepted, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "evil.grifegm")); err != nil {
+		t.Fatalf("traversal upload did not land as its base name in the folder: %v", err)
+	}
+
+	// Non-.grifegm extension -> rejected.
+	req = httptest.NewRequest("POST", "/api/upload", newUploadBody(t, "evil.txt", []byte("nope")))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+uploadBoundary)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Fatal("non-grifegm upload must be rejected")
+	}
+
+	// Valid name but not a real game -> rejected.
+	req = httptest.NewRequest("POST", "/api/upload", newUploadBody(t, "garbage.grifegm", []byte("not a game")))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+uploadBoundary)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Fatal("garbage .grifegm upload must be rejected")
+	}
+
+	// Only real games landed: alpha, beta, and the neutralised evil.
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 3 {
+		t.Fatalf("folder contents = %v, want alpha, beta and evil", names)
+	}
+}
+
+// uploadBoundary is the multipart boundary used by newUploadBody.
+const uploadBoundary = "grifetestboundary"
+
+// newUploadBody builds multipart form bytes with the given file name + content
+// under field "game", matching the server's expected schema.
+func newUploadBody(t *testing.T, filename string, content []byte) *strings.Reader {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("--" + uploadBoundary + "\r\n")
+	b.WriteString("Content-Disposition: form-data; name=\"game\"; filename=\"" + filename + "\"\r\n")
+	b.WriteString("Content-Type: application/octet-stream\r\n\r\n")
+	b.Write(content)
+	b.WriteString("\r\n--" + uploadBoundary + "--\r\n")
+	return strings.NewReader(b.String())
+}
+
 // makeExitGame builds a playable game with the real stdlib. Its player starts at
 // a room, so the stdlib's own `exit` verb ("выход") is available and terminates
 // the session when invoked — mirroring the console player's behaviour.

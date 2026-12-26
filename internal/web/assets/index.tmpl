@@ -8,13 +8,24 @@
 </head>
 <body>
 <header class="banner">
-  <h1>Grife <span class="accent">/</span> <span data-i18n="lib.view.title">game library</span></h1>
-  <p class="muted" data-i18n="lib.count" data-count="{{.Count}}"></p>
+  <div class="banner-head">
+    <h1>Grife <span class="accent">/</span> <span data-i18n="lib.view.title">game library</span></h1>
+    <p class="muted" data-i18n="lib.count" data-count="{{.Count}}"></p>
+  </div>
   <div class="banner-actions">
+    <button class="btn ghost" id="uploadbtn" type="button" data-i18n="lib.upload">Upload game</button>
+    <input id="uploadfile" type="file" accept=".grifegm" hidden>
     <select id="theme" class="ctl-select" data-i18n-attr="aria-label:theme.label"></select>
     <select id="lang" class="ctl-select" data-i18n-attr="aria-label:lib.label"></select>
   </div>
 </header>
+
+<div id="upload-status" class="upload-status" hidden></div>
+
+<!-- Drag-and-drop overlay: shown while a file is dragged over the library page. -->
+<div id="dropzone" class="dropzone" hidden>
+  <div class="dropzone-inner"><span data-i18n="lib.dropHint">…or drop a .grifegm file anywhere on this page</span></div>
+</div>
 
 <main class="shell">
   <table class="games">
@@ -76,6 +87,90 @@
     I18n.setupSelect(document.getElementById('lang'));
     I18n.apply();
   }).catch(function () {});
+
+  // ---- game upload (library page only) --------------------------------------
+
+  (function () {
+    var btn = document.getElementById('uploadbtn');
+    var file = document.getElementById('uploadfile');
+    var statusEl = document.getElementById('upload-status');
+    var drop = document.getElementById('dropzone');
+    if (!btn || !file) return;
+
+    var dragDepth = 0;
+
+    function showStatus(text, isError) {
+      statusEl.textContent = text;
+      statusEl.hidden = false;
+      statusEl.classList.toggle('error', !!isError);
+    }
+
+    function clearStatusSoon() {
+      setTimeout(function () { statusEl.hidden = true; }, 6000);
+    }
+
+    // Upload the chosen .grifegm to /api/upload (multipart field "game").
+    function upload(name, blob) {
+      if (!/\.grifegm$/i.test(name || '')) {
+        showStatus(I18n.t('lib.uploadError', { msg: I18n.t('lib.badExt') }), true);
+        return;
+      }
+      showStatus(I18n.t('lib.uploading'));
+      var fd = new FormData();
+      fd.append('game', blob, name);
+      fetch('/api/upload', { method: 'POST', body: fd }).then(function (r) {
+        if (!r.ok) {
+          return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
+        }
+        return r.json();
+      }).then(function (game) {
+        showStatus(I18n.t('lib.uploaded', { name: game.title || game.name }));
+        clearStatusSoon();
+        // Full reload so the freshly uploaded game is rendered in the table.
+        setTimeout(function () { location.reload(); }, 800);
+      }).catch(function (err) {
+        showStatus(I18n.t('lib.uploadError', { msg: err.message }), true);
+        clearStatusSoon();
+      });
+    }
+
+    btn.addEventListener('click', function () { file.click(); });
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      if (f) upload(f.name, f);
+      file.value = ''; // allow re-uploading the same file later
+    });
+
+    // Drag-and-drop: only surface the overlay while a drag is actually over the
+    // window (nesting-safe via a depth counter), and only upload .grifegm.
+    function showDrop() { drop.classList.add('open'); }
+    function hideDrop() { drop.classList.remove('open'); }
+    document.addEventListener('dragenter', function (e) {
+      e.preventDefault();
+      if (!hasFiles(e)) return;
+      dragDepth++;
+      showDrop();
+    });
+    document.addEventListener('dragover', function (e) { e.preventDefault(); });
+    document.addEventListener('dragleave', function (e) {
+      e.preventDefault();
+      if (!hasFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) hideDrop();
+    });
+    document.addEventListener('drop', function (e) {
+      e.preventDefault();
+      dragDepth = 0;
+      hideDrop();
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) upload(f.name, f);
+    });
+
+    function hasFiles(e) {
+      var types = e.dataTransfer && e.dataTransfer.types;
+      return types && types.indexOf && types.indexOf('Files') !== -1;
+    }
+  })();
 </script>
 </body>
 </html>

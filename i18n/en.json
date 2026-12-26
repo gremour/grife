@@ -3,6 +3,12 @@
 
   "lib.view.title": "game library",
   "lib.label": "Language",
+  "lib.upload": "Upload game",
+  "lib.dropHint": "…or drop a .grifegm file anywhere on this page",
+  "lib.uploading": "Uploading…",
+  "lib.uploaded": "Game “{name}” uploaded",
+  "lib.uploadError": "upload failed: {msg}",
+  "lib.badExt": "only .grifegm files can be uploaded",
   "lib.head.title": "Title",
   "lib.head.author": "Author",
   "lib.head.version": "Version",

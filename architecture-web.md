@@ -34,9 +34,8 @@ Non-goals for v1 (listed so they are not silently assumed):
 - no autosave/reload across a server restart or a closed browser tab (session
   lives while open);
 - no authoring/editing tools — the library is a read-only store of released
-  games;
-- no game distribution/upload from the UI (games are pre-placed in the library
-  folder by an operator).
+  games; upload of a finished `.grifegm` is supported (§4.5) but games are not
+  edited here.
 
 ## 2. What already exists to build on
 
@@ -182,6 +181,34 @@ player.js front-end:
 
 Sessions are single-turn-at-a-time; a client may mark a turn as "in flight" and
 ignore further input until its bundle returns.
+
+### 4.5 Game upload
+
+The web player can accept a finished `.grifegm` from the library page over
+`POST /api/upload` (multipart field `game`), so an operator does not need shell
+access to the games folder. Upload is deliberately **library-page only**: both
+handed through a button and drag-and-drop; there is no upload surface on the
+player page.
+
+- **Validation before persistence.** `internal/web.ParseGame` decodes and runs the
+  full validator on the raw upload bytes *before* anything is written. A file
+  that is not a valid game is rejected and never touches the games folder.
+- **Safe name handling.** The client file name is reduced through
+  `filepath.Base`, then the stem is checked against `GameStemValid` (the same
+  route-safe alphabet as `validName`: letters/digits/`-_`/non-ASCII, so `/`, `.`,
+  `..` are impossible). A traversal-shaped name is neutralised to its base and
+  written inside the games folder — it can never escape it.
+- **Atomic, refusal to overwrite.** The bytes are written to a temp file in the
+  games folder and `rename`d into place (no partially-written `.grifegm` on
+  crash), and a re-upload of an existing game name returns `409 Conflict` rather
+  than silently replacing a released game.
+- **Bounds and transport limits.** The request body is capped with
+  `http.MaxBytesReader` (64 MiB) so a hostile client cannot exhaust memory.
+- **Live library.** The server keeps the index in a mutex-guarded `*library`; a
+  successful upload refreshes it, so the new game appears in the table and
+  `/api/games` without a restart. The GUI desktop client does **not** expose
+  upload (it has a filesystem folder picker instead, §6) — this surface exists
+  only where the games folder is remote.
 
 ## 5. Output safety
 
