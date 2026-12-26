@@ -209,11 +209,20 @@ desktop.
   but v1 returns each turn's bundle from a single call.
 - **Implementation shape (`cmd/grife`).** The client is a thin binding wrapper
   over the same `internal/web` core: `App` (bound as `window.go.main.App.*`)
-  exposes `Library / Start / Turn / End`, the shared player page is replaced by a
+  exposes `Library / LibraryDir / ListDir / SetLibrary / Start / Turn / End`,
+  the shared player page is replaced by a
   small desktop page (`cmd/grife/frontend/`) that reuses the exact same output
   rendering and whitelist, and the shared stylesheet is served straight from
   `internal/web` via the Wails asset-server handler — so the look is one source of
   truth. No game/session logic lives in `cmd/grife`; it all lives in `internal/web`.
+- **Choosing the games folder.** Wails v2 ships **no native folder dialog**, and
+  we deliberately avoid a native-dialog dependency (GTK/etc.), so the library
+  folder is picked with an **in-app HTML folder browser** (`ListDir(dir)` →
+  subdirectories, `parent`, `SetLibrary(dir)` to switch + reload) rendered as a
+  page in the desktop front-end. The folder is a player-side convenience, not a
+  server setting: the CLI `-games` flag is optional and (when omitted) defaults
+  the player to the **current directory**, unlike the server whose default is the
+  server-side `/var/lib/grife/games`.
 - **Build-tag segregation.** Wails' native build needs a system webview
   (`webkit2gtk` on Linux), which is not present on every dev/CI machine. The
   desktop entry point (`main_wails.go`, `app.go`, `assets.go`) is guarded by the
