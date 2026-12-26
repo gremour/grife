@@ -141,6 +141,13 @@ enough — no WebSocket push is needed:
     game.
 - Each handler binds the id → the game's original bytes → one per-session
   `model.State`. A turn is serialized per session with a `sync.Mutex`.
+- **Current placement.** The session host now lives inside `cmd/server`
+  (`sessions.go`): one file that generalizes `congrife.play`'s loop — `on_start`,
+  reviewer-comment skip, per-turn `before_turn`/`Step`/`after_turn` aggregation,
+  and `Exit` — into a guarded `session` with a `sessionStore`. It is not yet
+  extracted into the shared `sessions` package of §3/§7.1; that extraction happens
+  as part of the Wails client (`cmd/grife`), which is the second consumer that
+  would justify a shared package. Until then the server owns the single copy.
 
 ### 4.3 Library table (index page)
 
@@ -158,8 +165,22 @@ Mirror `congrife`'s own stream split so the full picture the console shows is
 recoverable:
 - **Main output frame** — result text (markup rendered), one message per turn,
   auto-scroll, a `> ` input at the bottom with history recall (up/down).
-- **Debug frame** — `Result.Debug` lines, collapsible/optional (like `-v`).
-- **Error frame** — `Result.Err` rendered side by side or below output.
+- **Debug frame** — `Result.Debug` lines printed as they arrive (not collapsible
+  in v1; a toggle can come later).
+- **Error frame** — `Result.Err` rendered below output, prefixed `[ERROR]`,
+  left-ruled so it stands out in the flow.
+
+Command history and line editing mirror the console player and live purely in the
+player.js front-end:
+- Up/down recall the session's past commands; the most recent is kept at the
+  bottom of the stack and a short draft buffer preserves the line being typed
+  before the first Up so Down returns to it. Newest entered first on Up.
+- Left/right/Home/End move the caret within the line (native `input` behaviour).
+- Sending a command disables the input while the `POST /turn` is in flight, so
+  turns are strictly one-at-a-time; output is appended on return.
+- A reviewer comment (line whose first non-space char is `>`) is shown in the
+  log and never sent to the executor — the same rule as `congrife`.
+
 Sessions are single-turn-at-a-time; a client may mark a turn as "in flight" and
 ignore further input until its bundle returns.
 
@@ -202,7 +223,7 @@ bulk of the work is plumbing and UI, not engine change. What is needed:
 
 | Need | Where | Notes |
 |------|-------|-------|
-| Session host package | new Go pkg | extract from `congrife.play`; shared by server + wails |
+| Session host package | `cmd/server/sessions.go` (now) | generalized from `congrife.play`; extracted to a shared pkg when wails lands |
 | Session registry + turn endpoint | server | stateless HTTP: create session, then per-turn `POST`; built-in `net/http` |
 | Front-end (table + player) | embed | shared HTML/CSS/JS; abstract transport |
 | Manifest merge + library index | server | JSON schema for `<name>.json` |

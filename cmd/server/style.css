@@ -13,6 +13,7 @@
   --tag-bg: #243044;
   --tag-text: #a7c4f0;
   --danger: #ff7a7a;
+  --debug: #d9b45b;
 }
 
 * { box-sizing: border-box; }
@@ -164,3 +165,78 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
   padding: 0 24px;
   font-size: 13px;
 }
+
+/* ---- Web player ---- */
+
+.btn.ghost {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--border);
+}
+.btn.ghost:hover { background: var(--panel-2); }
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.banner .player-title { color: var(--text); }
+.banner nav.back { margin: 0; }
+.banner nav.back .btn { padding: 5px 12px; }
+
+.player .output {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+  min-height: 300px;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin-bottom: 16px;
+}
+
+.output .msg {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  line-height: 1.55;
+}
+.output .msg + .msg { margin-top: 6px; }
+
+.output .msg.text strong { color: var(--accent); font-weight: 700; }
+.output .msg.text em { color: var(--text); }
+
+.output .msg.cmd { color: var(--muted); }
+.output .msg.debug { color: var(--debug, #d9b45b); }
+.output .msg.error {
+  color: var(--danger, #ff7a7a);
+  border-left: 3px solid var(--danger, #ff7a7a);
+  padding-left: 8px;
+}
+
+/* Prompt + command input */
+.prompt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 12px;
+}
+.prompt-row .prompt {
+  color: var(--muted);
+  font-weight: 700;
+  user-select: none;
+}
+.prompt-row .cmd {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 8px 0;
+}
+.prompt-row .cmd:disabled { color: var(--muted); }
+.player .hint { margin: 8px 4px 0; }

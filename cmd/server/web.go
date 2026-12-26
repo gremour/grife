@@ -3,18 +3,21 @@ package main
 import (
 	"embed"
 	"encoding/json"
-	"fmt"
 	"html/template"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
-//go:embed index.tmpl style.css
+//go:embed index.tmpl player.tmpl player.js style.css
 var assets embed.FS
 
-var indexTmpl = template.Must(template.ParseFS(assets, "index.tmpl"))
+var (
+	indexTmpl  = template.Must(template.ParseFS(assets, "index.tmpl"))
+	playerTmpl = template.Must(template.ParseFS(assets, "player.tmpl"))
+)
 
 func logf(format string, args ...any) { log.Printf(format, args...) }
 
@@ -38,21 +41,26 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// newApp loads the library and wires the routes. A missing games folder is
-// common on dev machines (the default path won't exist locally), so it is
-// logged as a warning and the library served empty rather than refusing to
-// start. The returned games slice lets the caller report the library size.
+// newApp loads the library, wires the routes and returns the mux plus the
+// library index. A missing games folder is common on dev machines (the default
+// path won't exist locally), so it is logged as a warning and the library
+// served empty rather than refusing to start.
 func newApp(dir string) (*http.ServeMux, []Game) {
 	games, err := loadLibrary(dir)
 	if err != nil {
 		logf("warning: games folder: %v (serving an empty library)", err)
 		games = nil
 	}
+	store := newSessionStore()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", indexHandler(games))
 	mux.HandleFunc("/api/games", gamesJSONHandler(games))
 	mux.HandleFunc("/style.css", cssHandler)
-	mux.HandleFunc("/play/", playHandler(dir))
+	mux.HandleFunc("/player.js", playerJSHandler)
+	mux.Handle("/play/", playHandler(dir))
+	mux.HandleFunc("/api/games/{name}/session", sessionHandler(dir, store))
+	mux.HandleFunc("/api/sessions/{id}/turn", turnHandler(store))
+	mux.HandleFunc("/api/sessions/{id}", deleteSessionHandler(store))
 	return mux, games
 }
 
@@ -76,8 +84,7 @@ func indexHandler(games []Game) http.HandlerFunc {
 // gamesJSONHandler serves the library as JSON for client-side sorting/filtering.
 func gamesJSONHandler(games []Game) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(w).Encode(games)
+		setJSON(w, http.StatusOK, games)
 	}
 }
 
@@ -88,28 +95,102 @@ func cssHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// playHandler is the stub for the per-game player (a later milestone): it
-// confirms the requested game exists in the library. The real in-browser player
-// will live here.
-func playHandler(dir string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// playerJSHandler serves the embedded player script.
+func playerJSHandler(w http.ResponseWriter, r *http.Request) {
+	data, _ := assets.ReadFile("player.js")
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(data)
+}
+
+// playHandler serves the in-browser player page for a game. It only serves the
+// HTML shell; the game state lives in a server-side session created by
+// POST /api/games/<name>/session (see sessions.go).
+func playHandler(dir string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/play/")
 		name = strings.TrimSuffix(name, "/")
 		if name == "" || !validName(name) {
 			http.NotFound(w, r)
 			return
 		}
-		path := dir + "/" + name + ".grifegm"
-		if _, err := loadOne(path); err != nil {
+		if _, err := loadOne(filepath.Join(dir, name+".grifegm")); err != nil {
 			http.Error(w, "game not loadable: "+err.Error(), http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, playerStub, name, name)
+		if err := playerTmpl.Execute(w, struct{ Name string }{name}); err != nil {
+			logf("player render: %v", err)
+		}
+	})
+}
+
+// sessionHandler creates a playable session: it loads and validates the game,
+// registers a fresh session keyed by an opaque id, and returns that id together
+// with the game's startup (welcome) bundle from executor.Start.
+func sessionHandler(dir string, store *sessionStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		name := r.PathValue("name")
+		if !validName(name) {
+			http.NotFound(w, r)
+			return
+		}
+		st, err := loadOne(filepath.Join(dir, name+".grifegm"))
+		if err != nil {
+			http.Error(w, "game not loadable: "+err.Error(), http.StatusNotFound)
+			return
+		}
+		s := store.create(name, st)
+		setJSON(w, http.StatusOK, map[string]any{
+			"session": s.id,
+			"turn":    s.startTurn(),
+		})
 	}
 }
 
-// validName guards the route id so it can only address a plain file stem.
+// turnHandler runs one command against a session and returns its bundle.
+func turnHandler(store *sessionStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s := store.get(r.PathValue("id"))
+		if s == nil {
+			http.Error(w, "unknown session", http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Command string `json:"command"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		setJSON(w, http.StatusOK, s.doTurn(req.Command))
+	}
+}
+
+// deleteSessionHandler removes a session (best-effort cleanup when a player page
+// closes).
+func deleteSessionHandler(store *sessionStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			w.Header().Set("Allow", http.MethodDelete)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		store.remove(r.PathValue("id"))
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// validName guards a route id so it can only address a plain file stem.
 func validName(name string) bool {
 	if name == "" {
 		return false
@@ -122,20 +203,11 @@ func validName(name string) bool {
 	return true
 }
 
-const playerStub = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Play %s</title>
-<link rel="stylesheet" href="/style.css">
-</head>
-<body>
-<main class="shell">
-<h1>%s</h1>
-<p class="muted">The in-browser player is not built yet. This route confirms the game
-loads from the library.</p>
-<p><a class="btn" href="/">Back to library</a></p>
-</main>
-</body>
-</html>`
+// setJSON writes v as a JSON response with the given status.
+func setJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		logf("json write: %v", err)
+	}
+}

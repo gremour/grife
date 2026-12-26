@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play {{.Name}}</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-game="{{.Name}}" class="player-page">
+<header class="banner">
+  <h1>Grife <span class="accent">/</span> <span class="player-title">{{.Name}}</span></h1>
+  <nav class="back"><a class="btn ghost" href="/">← Library</a></nav>
+</header>
+
+<main class="shell player">
+  <div id="output" class="output" role="log" aria-live="polite"></div>
+
+  <form id="cmdform" class="prompt-row" autocomplete="off">
+    <span class="prompt" aria-hidden="true">&gt;</span>
+    <input id="cmd" class="cmd" type="text" autocomplete="off" autocapitalize="off"
+           spellcheck="false" placeholder="Type a command…" aria-label="game command">
+  </form>
+  <p class="muted hint">Enter to send · ↑/↓ recall commands · ←/→ Home/End move the cursor</p>
+</main>
+
+<script src="/player.js"></script>
+</body>
+</html>
