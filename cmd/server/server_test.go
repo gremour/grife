@@ -2,13 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gremour/grife/executor"
+	"github.com/gremour/grife/internal/grifetest"
 	"github.com/gremour/grife/model"
+	"github.com/gremour/grife/parser"
 	"github.com/gremour/grife/serializer"
 )
 
@@ -232,4 +236,170 @@ func TestManifestOverlay(t *testing.T) {
 	if games[0].Version != "v1.0.0" || games[0].Tags[0] != "puzzle" {
 		t.Fatalf("state fallback version/tags = %q/%v", games[0].Version, games[0].Tags)
 	}
+}
+
+// doRequest is a tiny helper: it runs req through mux and returns the recorder.
+func doRequest(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSessionCreateAndTurn(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", []string{"puzzle"}))
+	mux, _ := newApp(dir)
+
+	// Player page is served.
+	rec := doRequest(mux, "GET", "/play/alpha", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "data-game=\"alpha\"") {
+		t.Fatalf("GET /play/alpha = %d, bad page", rec.Code)
+	}
+
+	// Create a session: returns an opaque id plus a (startup) turn bundle.
+	rec = doRequest(mux, "POST", "/api/games/alpha/session", "")
+	if rec.Code != 200 {
+		t.Fatalf("POST session = %d: %s", rec.Code, rec.Body.String())
+	}
+	var start struct {
+		Session string
+		Turn    turnBundle
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &start); err != nil {
+		t.Fatalf("decode session response: %v (%s)", err, rec.Body.String())
+	}
+	if start.Session == "" {
+		t.Fatal("session id must be non-empty")
+	}
+
+	// Unknown game -> 404.
+	if rec := doRequest(mux, "POST", "/api/games/nope/session", ""); rec.Code != 404 {
+		t.Fatalf("POST session for unknown game = %d, want 404", rec.Code)
+	}
+
+	// Unknown session id -> 404.
+	if rec := doRequest(mux, "POST", "/api/sessions/deadbeef/turn", `{"command":"x"}`); rec.Code != 404 {
+		t.Fatalf("POST turn unknown session = %d, want 404", rec.Code)
+	}
+
+	// A turn with an unknown verb yields a rendered error bundle (the minimal
+	// game has no verbs), and does not print result text.
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"watsisname"}`)
+	if rec.Code != 200 {
+		t.Fatalf("POST turn = %d: %s", rec.Code, rec.Body.String())
+	}
+	var turn turnBundle
+	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
+		t.Fatalf("decode turn: %v", err)
+	}
+	if turn.Err == "" {
+		t.Fatalf("unknown verb should produce an error, got bundle %+v", turn)
+	}
+	if turn.Exit {
+		t.Fatalf("unknown verb must not exit the game")
+	}
+
+	// Deleting the session then querying it reports unknown.
+	if rec := doRequest(mux, "DELETE", "/api/sessions/"+start.Session, ""); rec.Code != 204 {
+		t.Fatalf("DELETE session = %d, want 204", rec.Code)
+	}
+	if rec := doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"x"}`); rec.Code != 404 {
+		t.Fatalf("turn after delete = %d, want 404", rec.Code)
+	}
+}
+
+// TestTurnCommentAndBlank checks the edge turns: a reviewer comment ("> ...") is
+// never sent to the executor and yields an empty bundle; a blank line is a turn
+// with an empty result (no error), not a crash.
+func TestTurnCommentAndBlank(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "alpha", makeGame(t, "Alpha Quest", "Alice", nil))
+	mux, _ := newApp(dir)
+
+	rec := doRequest(mux, "POST", "/api/games/alpha/session", "")
+	var start struct {
+		Session string
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &start)
+
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"> a reviewer note"}`)
+	var turn turnBundle
+	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
+		t.Fatalf("decode comment turn: %v", err)
+	}
+	if turn.Text != "" || turn.Err != "" {
+		t.Fatalf("comment turn should be empty, got %+v", turn)
+	}
+
+	// A blank command must not error (executor treats it as a no-op turn).
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"  "}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &turn)
+	if turn.Err != "" {
+		t.Fatalf("blank turn produced an error: %+v", turn)
+	}
+}
+
+// TestTurnExitIsTerminal checks that once a turn reports Exit (the `exit`
+// builtin), the session becomes terminal: a later turn is a no-op (empty bundle,
+// no text, no error), mirroring the console player's loop which returns at the
+// first Exit. It uses a game whose only verb calls `exit`.
+func TestTurnExitIsTerminal(t *testing.T) {
+	dir := t.TempDir()
+	writeGame(t, dir, "exitgame", makeExitGame(t))
+	mux, _ := newApp(dir)
+
+	rec := doRequest(mux, "POST", "/api/games/exitgame/session", "")
+	var start struct {
+		Session string
+		Turn    turnBundle
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &start)
+
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"выход"}`)
+	var turn turnBundle
+	if err := json.Unmarshal(rec.Body.Bytes(), &turn); err != nil {
+		t.Fatalf("decode exit turn: %v", err)
+	}
+	if !turn.Exit {
+		t.Fatalf("verb calling exit should set Exit=true, got %+v", turn)
+	}
+
+	// A subsequent turn must not execute anything further.
+	rec = doRequest(mux, "POST", "/api/sessions/"+start.Session+"/turn", `{"command":"осмотреться"}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &turn)
+	if turn.Text != "" || turn.Err != "" || turn.Exit {
+		t.Fatalf("turn after exit should be an empty no-op, got %+v", turn)
+	}
+}
+
+// makeExitGame builds a playable game with the real stdlib. Its player starts at
+// a room, so the stdlib's own `exit` verb ("выход") is available and terminates
+// the session when invoked — mirroring the console player's behaviour.
+func makeExitGame(t *testing.T) []byte {
+	t.Helper()
+	p := parser.New()
+	grifetest.AddFiles(t, p, "../../stdlib/stdru")
+	if err := p.AddFile("game", []byte(`
+startroom: room
+player: *player
+.location: @startroom
+`)); err != nil {
+		t.Fatalf("AddFile exit game: %v", err)
+	}
+	st, err := p.Finalize()
+	if err != nil {
+		t.Fatalf("finalize exit game: %v", err)
+	}
+	if _, _, err := executor.OnCompile(st); err != nil {
+		t.Fatalf("OnCompile exit game: %v", err)
+	}
+	b, err := serializer.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal exit game: %v", err)
+	}
+	return b
 }
