@@ -280,9 +280,6 @@ func (m *roleTokenizer) matchPhraseAt(idx int, of string) (*model.Object, int) {
 	var best *model.Object
 	bestLen := 0
 	for _, o := range m.st.Objects() {
-		if strings.HasPrefix(o.ID, "*") {
-			continue
-		}
 		if m.noname[o.ID] {
 			continue
 		}
@@ -360,15 +357,6 @@ func (m *roleTokenizer) phraseParts(o *model.Object) []*model.Object {
 // Objects referenced by some `.name_format`/`.template` are likewise not
 // addressable by their own name (the descriptor word is only a lexeme; the head
 // noun's self-reference keeps the owner addressable).
-//
-// Singleton bases (ids with a leading `*`, e.g. `*player`) are never resolved by
-// name: they are non-addressable scaffolding that carries the shared name / case
-// forms (`name_*`) and behaviour (`describe`, ...) for their single inheritor.
-// A command like "осмотреть себя" must resolve to the inheritor (`player`),
-// whose author overrides (`.desc`, `.describe`, ...) then take effect — not to
-// the base `*player`, whose own `.desc` is undefined. Skipping the base is safe
-// because the inheritor inherits every name field, so it matches whenever the
-// base would.
 func (m *roleTokenizer) resolveObject(word string) *model.Object {
 	return resolveObjectByWord(m.st, word, m.noname)
 }
@@ -380,17 +368,11 @@ func (m *roleTokenizer) resolveObject(word string) *model.Object {
 // `unknown_noun`). noname carries the helper-object ids (nonAddressableIDs).
 func resolveObjectByWord(st *model.State, word string, noname map[string]bool) *model.Object {
 	for _, o := range st.Objects() {
-		if strings.HasPrefix(o.ID, "*") {
-			continue
-		}
 		if synMatches(st, o, word) {
 			return o
 		}
 	}
 	for _, o := range st.Objects() {
-		if strings.HasPrefix(o.ID, "*") {
-			continue
-		}
 		// Helper words referenced by some object's `.name_format`/`.template`
 		// are not addressable by their own name — only the object owning the
 		// reference chain is.
@@ -595,7 +577,7 @@ func verbHandlesNotVisible(st *model.State, verb *model.Object) bool {
 // (or a leaf role that does) are exempt: such a verb (e.g. `look`) may address
 // an object the player cannot reach. The gate is active only when the game has
 // populated a non-empty `.reachables` (built alongside `visibles` by
-// `*game.build_reachables`); an empty or absent list disables it. See
+// `game.build_reachables`); an empty or absent list disables it. See
 // architecture-stdlib.md §8.10.
 func notReachableArg(st *model.State, verb *model.Object, args []*model.Value) *model.Value {
 	game := GameObject(st)

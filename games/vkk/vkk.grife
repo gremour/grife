@@ -2,7 +2,7 @@
 # загадкой: как перевезти их на другой берег реки, если волк съест козу,
 # а коза -- капусту, если крестьянин оставит их наедине.
 
-game: *game
+!game:
 .title: Волк, коза и капуста
 .version: v0.0.1
 .author: Gremour
@@ -30,7 +30,7 @@ game: *game
     }
 }
 
-player: *player
+!player:
 .location: @west_side
 .desc: Обычный крестьянин, немного подуставший от бесконечной работы в полях.
 .inv_limit: 1
@@ -173,7 +173,8 @@ rip_off: verb
 
 !sky.desc: Голубое безоблачное небо.
 
-!put.do: what, onto => {
+!put:
+.do: what, onto => {
     if not what { return "Что ты хочешь положить?" }
     if onto != maw {
         super()

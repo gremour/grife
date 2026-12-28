@@ -10,7 +10,7 @@ deliberate:
   the interpreter, the built-in namespace, the executor, serialization. What the
   engine itself knows and does.
 - `architecture-stdlib.md` — the **standard library**: the base game objects
-  (`*game`, `verb`, `room`), the verb/command model, and grammatical
+  (`game`, `verb`, `room`), the verb/command model, and grammatical
   morphology (cases). What is expressed **in grife**, as data and `=>`
   functions, on top of the interpreter.
 
@@ -40,18 +40,17 @@ This keeps the game's own stdlib version separate from the library, so the
 library can be upgraded and the game's overrides still apply — there is no need
 to copy `stdlib/stdru` into the game.
 
-An id with a leading `*` (`*game`, `*player`) name a **singleton base** — a
-service object a game inherits exactly once, the inheritor named after the base
-without its `*` (e.g. `game: *game`, `player: *player`). The compiler enforces
-exactly one *direct* inheritor with the expected name. Because `*` is not a valid
-identifier character in the code layer, a singleton base is **not addressable
-from code** — it exists solely for inheritance; the code always references the
-inheritor (`player.location`). Other service objects (the `verb` base, the
-roles) are ordinary, non-reserved names.
+`game` and `player` are ordinary **base objects** declared by the stdlib (not
+`*`-singleton bases — that syntax is gone). A game customises them **in place**
+by overriding with `!game:` / `!player:`, which merges the author's changes on
+top of the stdlib defaults (or `!!game:` / `!!player:` for a full replace).
+Because `*` is not a valid identifier character in the code layer, no object id
+or parent may start with `*`; a leading `*` is a parse error. Other service
+objects (the `verb` base, the roles) are ordinary, non-reserved names.
 
 The stdlib provides:
 
-- `*game` — the gameplay object: metadata + lifecycle hooks (see §4).
+- `game` — the gameplay object: metadata + lifecycle hooks (see §4).
 - `verb` — the prototype (base object) every verb inherits (see §6).
 - `room` — the base room object.
 - Compass direction verbs built on `go` (see §6.3).
@@ -72,8 +71,8 @@ The minimal world contract the executor requires:
   `location` field points at the current room. The executor reads
   `player.location` when an action needs a room reference; it does **not**
   interpret `location` magically — it is an ordinary player↔room link.
-- **`*game` inheritor** — exactly one object inheriting `*game`; carries the
-  metadata and lifecycle hooks (§4).
+- **`game`** — the base gameplay object, carrying the metadata and lifecycle
+  hooks (§4), customised by the author via `!game:`.
 
 Conventions for moving between rooms:
 
@@ -99,28 +98,25 @@ Conventions for moving between rooms:
 
 ## 3. The `player` contract
 
-The script must declare the player **inheritor** (named `player`, inheriting the
-`*player` singleton base) and set `.location` to the starting room:
+The stdlib declares the `player` base object; the author customises it **in
+place** via `!player:` and sets `.location` to the starting room:
 
 ```grife
-*player:
-player: *player
+!player:
 .location: @kitchen
 ```
 
-The stdlib ships the `*player` singleton base; the author names its single
-inheritor `player` and fills in a real starting room. The executor's
-start/release validation (also run by the compiler) requires that
+The executor's start/release validation (also run by the compiler) requires that
 `player.location` name an existing room.
 
 ---
 
-## 4. Lifecycle hooks on `*game`
+## 4. Lifecycle hooks on `game`
 
-The engine recognizes a fixed set of **hook** fields on the `*game` inheritor.
+The engine recognizes a fixed set of **hook** fields on the `game` object.
 Each is evaluated like a verb's `do` (a `=>` function, or a plain string rendered
-to text). The stdlib declares defaults on the base `*game`; a game inherits it
-and overrides what it needs.
+to text). The stdlib declares defaults on the base `game`; a game overrides
+`!game:` and replaces what it needs.
 
 - `on_start` — runs once during startup, before the first turn. Single point of
   startup output composition.
@@ -136,13 +132,13 @@ and overrides what it needs.
   role's `.of` class in the command (the object exists, but no slot accepts it);
   receives the word as `name`. See §8.
 
-Hooks resolve fields against the **inheritor**, never the base `*game`, so an
-override takes effect and a relative read like `.title` returns the inheritor's
-value. This is what lets `after_turn`'s `.turn++` mutate the gameplay object, not
-the stdlib base:
+Hooks resolve fields against the **`game` object** — the stdlib base as
+customised by `!game:` overrides — so an override takes effect and a relative
+read like `.title` returns the overridden value. This is what lets
+`after_turn`'s `.turn++` mutate the gameplay object, not get lost:
 
 ```grife
-game: *game
+!game:
 .after_turn: verb => { debug("Конец хода {.turn}"); super() }
 ```
 
@@ -155,13 +151,13 @@ Signal example for a hook body (from `stdru.grife`):
 .unknown_noun: name => { "Не вижу здесь { name }." }
 ```
 
-A missing `*game`/inheritor or missing hook is a silent no-op; a hook that
-yields `none` produces no output text. Without a `*game`, the executor falls
+A missing `game` object or missing hook is a silent no-op; a hook that
+yields `none` produces no output text. Without a `game`, the executor falls
 back to a generic English error.
 
 ### 4.1 Game-over handling
 
-The `*game` base carries three cooperating fields that model a terminal game
+The `game` base carries three cooperating fields that model a terminal game
 state:
 
 ```grife
@@ -197,16 +193,16 @@ is not run through the verb system. Additionally, while the game has ended the
 `AfterTurn` in the executor short-circuit to a no-op), so no `.turn` increment
 or side effect runs once the game is over.
 
-An absent `*game`/`.ended`, or a non-`true` `.ended`, disables the guard
+An absent `game`/`.ended`, or a non-`true` `.ended`, disables the guard
 entirely. A verb with neither `game_end` nor `past_end` (or with the fields set
 to falsy values) is blocked once the game has ended.
 
-### 4.2 Release metadata and versioning on `*game`
+### 4.2 Release metadata and versioning on `game`
 
-The `*game` inheritor carries the release metadata that the compiler stamps into
+The `game` object carries the release metadata that the compiler stamps into
 the shipped game and its manifest (`grifec`), and that a game library shows in
 its index (see `architecture-web.md` §4.1). These are ordinary plain fields,
-resolved against the inheritor like the hooks above:
+resolved against `game` like the hooks above:
 
 ```grife
 .title: Неизвестная игра
@@ -223,10 +219,10 @@ resolved against the inheritor like the hooks above:
   compile time and rejects an invalid value**, so a badly-versioned game never
   ships.
 - `.compiled` — the **compiler stamp**: `grifec` sets `.compiled` to its own
-  build version (`main.version`, "dev" for ad-hoc builds) on the inheritor before
-  serialization. It is not author-set; it records which compiler produced the
-  release. It stays plain data, so it reads back from the state and the manifest
-  like any other field.
+  build version (`main.version`, "dev" for ad-hoc builds) on the `game` object
+  before serialization. It is not author-set; it records which compiler produced
+  the release. It stays plain data, so it reads back from the state and the
+  manifest like any other field.
 - The engine does not interpret `.version`/`.compiled`; they are data consumed by
   the compiler (validation/stamping) and by library/UI layers. `.title`/
   `.author`/`.extra`/`.desc`/`.lang`/`.tags` likewise carry no engine behavior
@@ -492,7 +488,7 @@ Signature `obj.rn(case)`. It:
 4. joins the kept tokens with a single space.
 
 `rn` never declines a word itself. The `name_*` fields were filled by the
-`*game.on_compile` hook (§7.6), or written by hand to override an exception.
+`game.on_compile` hook (§7.6), or written by hand to override an exception.
 
 Examples, case `rod`:
 
@@ -544,7 +540,7 @@ The grife script chooses which case to render depending on the sentence.
   time.** `rn` (§7.5) and any manual script only *read* the ready `name_*` fields
   — they never call `decline_ru`.
 - A **post-parse pass** fills in the missing forms: after all objects are parsed,
-  grifec runs the `*game.on_compile` hook, which walks every declinable word
+  grifec runs the `game.on_compile` hook, which walks every declinable word
   (items and `word` objects whose `fixed_case` is falsy) and populates the missing
   `name_rod … name_pr` case fields — only where the author did not define them
   explicitly — using `decline_ru(word, case, word.gender, word.anima)`. `fixed_case: true`
@@ -967,7 +963,7 @@ engine stays ignorant of rooms/inventories, §Visibility):
   `player_holds(what)` helper; it was deliberately not adopted and removed.)*
 - **Visible through `game.visibles`.** Each turn the game recomputes
   `game.visibles`, the set of objects the player can currently see and — as a
-  first line — act on. `*game.build_visibles` builds it as a **transitive
+  first line — act on. `game.build_visibles` builds it as a **transitive
   closure**, seeded in order with:
   1. **Location-filtered omnipresent items** — everything inheriting
      `omnipresent` (`find_by_ancestor(omnipresent)`). An omnipresent item is
@@ -990,7 +986,7 @@ engine stays ignorant of rooms/inventories, §Visibility):
 **Executor role gate.** Once `game.visibles` is non-empty, the executor treats it
 as the *addressability whitelist* for role arguments: parsing a command resolves
 each role's noun to an object, and if that object is absent from `game.visibles`
-the verb is **not** run — the game's `*game.not_visible` hook answers instead.
+the verb is **not** run — the game's `game.not_visible` hook answers instead.
 
 ```grife
 .not_visible: what => { "Ты не видишь здесь {what.rn(VIN)}." }
@@ -1009,7 +1005,7 @@ Mechanics:
   and the very first turn before any `build_visibles` does not reject everything.
 
 **Reachable subset (`game.reachables`).** Alongside `visibles`,
-`*game.build_reachables` maintains `game.reachables` = `visibles` minus anything
+`game.build_reachables` maintains `game.reachables` = `visibles` minus anything
 inheriting `distant` (mountains on the horizon — seen, not touched) or `abstract`
 (topics for thought, and — since `world_dir: abstract` — the direction verbs too —
 addressed, not handled). It is the stdlib's statement of what the player can
@@ -1019,7 +1015,7 @@ addressed, not handled). It is the stdlib's statement of what the player can
 **Reachability gate.** Once `game.reachables` is non-empty, the executor layers a
 second gate on top of the visibility one: a role argument that *is* visible but
 absent from `game.reachables` (e.g. the distant sky, an abstract topic) is
-answered by the game's `*game.not_reachable` hook instead of running the verb.
+answered by the game's `game.not_reachable` hook instead of running the verb.
 
 ```grife
 .not_reachable: what => { "До {what.rn(ROD)} не дотянуться." }
@@ -1191,7 +1187,7 @@ or `none` when there is nothing to describe (**`predescribed`** objects, such as
 table or a boat, are already described in the room's own `.desc` and are excluded).
 The callers own the "empty" wording and print it based on the returned value:
 `room.describe` renders "Здесь пусто" (a marker of an empty room) instead of the
-items, else "Здесь есть {list}"; `*player.describe` renders "У тебя есть {list}"
+items, else "Здесь есть {list}"; `player.describe` renders "У тебя есть {list}"
 and prints nothing extra when the list is `none`; the `container`/`surface`
 "В …" / "На …" lines fall back to "пусто". The engine has no knowledge of any of
 this — it is all ordinary grife code, so an author may restyle it freely.

@@ -20,7 +20,7 @@ func makeExitGame(t *testing.T) []byte {
 	grifetest.AddFiles(t, p, "../../stdlib/stdru")
 	if err := p.AddFile("game", []byte(`
 startroom: room
-player: *player
+!player:
 .location: @startroom
 `)); err != nil {
 		t.Fatalf("AddFile exit game: %v", err)

@@ -1135,15 +1135,13 @@ func TestEvalMutationsCoerceSingleValue(t *testing.T) {
 	// receiver's lvalue. A field declared as `.inv: @ref` is promoted to an
 	// array on the first mutation, persisting across calls.
 	grife := `room:
-player: *player
+player:
 .location: @room
 .inv: @finger
 finger:
 .name: палец
 goat:
 .name: коза
-*player:
-.inv: []
 `
 	got, _, err := evalState(t, grife, "player",
 		`player.inv.append(goat)
@@ -1433,7 +1431,7 @@ func TestEvalReadFieldOfNone(t *testing.T) {
 // mutate a base-object field with `++` / `--` and the compound assignments.
 // It verifies both the returned value and the post-mutation field value.
 func TestEvalIncDecAndCompound(t *testing.T) {
-	const game = "*game:\n.turn: 0\n.counter: 5\n"
+	const game = "game:\n.turn: 0\n.counter: 5\n"
 
 	p := parser.New()
 	if err := p.AddFile("game.grife", []byte(game)); err != nil {
@@ -1443,7 +1441,7 @@ func TestEvalIncDecAndCompound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Finalize: %v", err)
 	}
-	base := st.Get("*game")
+	base := st.Get("game")
 
 	// eval evaluates snippet against the shared state/base (mutable context).
 	eval := func(snippet string) string {
@@ -1484,7 +1482,7 @@ func TestEvalIncDecAndCompound(t *testing.T) {
 	expect(t, eval(`n = 2; n *= 5; n += 1; n`), "11")
 
 	// `++`/`--` require an int lvalue and a declared local.
-	st.Get("*game").Fields["label"] = model.NewString("x")
+	st.Get("game").Fields["label"] = model.NewString("x")
 	expectErr(`.label++ `)     // string field: not int
 	expectErr(`.turn += "s" `) // mixed compound add
 	expectErr(`undeclared++ `) // unknown local
@@ -1522,7 +1520,7 @@ func evalMethod(t *testing.T, grife, obj, name string, args []*model.Value) (str
 // calls super() re-runs the same method name on the nearest ancestor defining
 // it, with the inheritor as the receiver so relative field reads resolve on it.
 func TestSuperDispatchesToParent(t *testing.T) {
-	const game = "*game:\n.greet: name => \"hi { name }!\"\ngame: *game\n.greet: name => super() + \" (extended)\"\n"
+	const game = "game:\n.greet: name => \"hi { name }!\"\n!game:\n.greet: name => super() + \" (extended)\"\n"
 	got, _, err := evalMethod(t, game, "game", "greet", []*model.Value{model.NewString("world")})
 	if err != nil {
 		t.Fatal(err)
@@ -1534,7 +1532,7 @@ func TestSuperDispatchesToParent(t *testing.T) {
 // reads (`.turn`) against the inheritor, not against the ancestor where the
 // body is declared.
 func TestSuperRunsOnReceiver(t *testing.T) {
-	const game = "*game:\n.turn: 1\n.step: () => .turn + 1\ngame: *game\n.turn: 10\n.step: () => super() + 1\n"
+	const game = "game:\n.turn: 1\n.step: () => .turn + 1\n!game:\n.turn: 10\n.step: () => super() + 1\n"
 	got, _, err := evalMethod(t, game, "game", "step", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1546,7 +1544,7 @@ func TestSuperRunsOnReceiver(t *testing.T) {
 // shadow: super() in the overriding body re-dispatches to the object's previous
 // directly-declared value (captured at the `!`), not to the ancestor.
 func TestSuperShadowDispatchesToOverriddenOriginal(t *testing.T) {
-	const game = "*verb:\n.do: what => \"fallback:\" + what\ntake: *verb\n.do: what => \"orig:\" + what\n!take.do: what => \"new:\" + super()\n"
+	const game = "verb:\n.do: what => \"fallback:\" + what\ntake: verb\n.do: what => \"orig:\" + what\n!take.do: what => \"new:\" + super()\n"
 	got, _, err := evalMethod(t, game, "take", "do", []*model.Value{model.NewString("x")})
 	if err != nil {
 		t.Fatal(err)
@@ -1558,7 +1556,7 @@ func TestSuperShadowDispatchesToOverriddenOriginal(t *testing.T) {
 // directly declared captures no shadow, so super() falls through to the nearest
 // ancestor that defines it (the pre-override behaviour).
 func TestSuperShadowFallsThroughToAncestor(t *testing.T) {
-	const game = "*verb:\n.do: what => \"fallback:\" + what\nwalk: *verb\n!walk.do: what => \"new:\" + super()\n"
+	const game = "verb:\n.do: what => \"fallback:\" + what\nwalk: verb\n!walk.do: what => \"new:\" + super()\n"
 	got, _, err := evalMethod(t, game, "walk", "do", []*model.Value{model.NewString("x")})
 	if err != nil {
 		t.Fatal(err)
@@ -1568,11 +1566,11 @@ func TestSuperShadowFallsThroughToAncestor(t *testing.T) {
 
 // TestSuperForwardsOriginalArgs checks that a bare super() forwards the method's
 // original arguments to the ancestor; explicit arguments at the call site win.
-const superGame = "*game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: *game\n.fmt: a, b => \"[\" + super(b, a) + \"]\"\n"
+const superGame = "game:\n.fmt: a, b => \"{ a }|{ b }\"\n!game:\n.fmt: a, b => \"[\" + super(b, a) + \"]\"\n"
 
 func TestSuperForwardsOriginalArgs(t *testing.T) {
 	// Bare super(): original args forwarded.
-	game2 := "*game:\n.fmt: a, b => \"{ a }|{ b }\"\ngame: *game\n.fmt: a, b => \"[\" + super() + \"]\"\n"
+	game2 := "game:\n.fmt: a, b => \"{ a }|{ b }\"\n!game:\n.fmt: a, b => \"[\" + super() + \"]\"\n"
 	got, _, err := evalMethod(t, game2, "game", "fmt", []*model.Value{model.NewString("1"), model.NewString("2")})
 	if err != nil {
 		t.Fatal(err)
@@ -1602,7 +1600,7 @@ func TestSuperOutsideMethodErrors(t *testing.T) {
 
 func TestSuperNoAncestorErrors(t *testing.T) {
 	// An override whose parent chain has no definition of the method errors.
-	const game = "*game:\ngame: *game\n.greet: () => super()\n"
+	const game = "game:\n!game:\n.greet: () => super()\n"
 	_, _, err := evalMethod(t, game, "game", "greet", nil)
 	if err == nil {
 		t.Fatal("expected an error when no ancestor defines the method")

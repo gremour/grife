@@ -78,20 +78,19 @@ func equalStrings(a, b []string) bool {
 func gameState(t *testing.T) string {
 	t.Helper()
 	src := `
-*game:
+game:
 .title: "Базовое"
 .author: "база"
 .extra: "default"
 
-game: *game
+!game:
 .title: "Тестовая"
 .author: "Gremour"
 .extra: "e-mail: x@y.ru"
 
 room:
 kitchen: room
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -135,8 +134,7 @@ func TestWriteManifestMissingGame(t *testing.T) {
 	src := `
 room:
 kitchen: room
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -162,8 +160,8 @@ player: *player
 
 func contains(s, sub string) bool { return len(s) >= len(sub) && indexOf(s, sub) >= 0 }
 
-// checkSingletonsState parses src and returns Finalize's state.
-func checkSingletonsState(t *testing.T, src string) *model.State {
+// parseStateOf parses src and returns Finalize's state.
+func parseStateOf(t *testing.T, src string) *model.State {
 	t.Helper()
 	p := parser.New()
 	if err := p.AddFile("t", []byte(src)); err != nil {
@@ -174,60 +172,6 @@ func checkSingletonsState(t *testing.T, src string) *model.State {
 		t.Fatalf("Finalize: %v", err)
 	}
 	return st
-}
-
-// TestCheckSingletons checks that grifec accepts a game with exactly one direct
-// inheritor of every singleton base (`*game`, `*player`), named after the base,
-// and rejects zero or multiple inheritors as well as a wrongly-named one.
-func TestCheckSingletons(t *testing.T) {
-	cases := []struct {
-		name string
-		src  string
-		want bool // true => checkSingletons should return nil
-	}{
-		{
-			"valid game",
-			"*game:\n.turn: 0\ngame: *game\n*player:\nplayer: *player\n.location: @kitchen\nroom:\nkitchen: room",
-			true,
-		},
-		{
-			"no game inheritor",
-			"*game:\n.turn: 0\nroom:\nkitchen: room",
-			false,
-		},
-		{
-			"no player inheritor",
-			"*game:\n.turn: 0\ngame: *game\n*player:\nroom:\nkitchen: room",
-			false,
-		},
-		{
-			"two game inheritors",
-			"*game:\n.turn: 0\ngame: *game\ngame2: *game\n*player:\nplayer: *player\n.location: @kitchen\nroom:\nkitchen: room",
-			false,
-		},
-		{
-			"wrongly-named player inheritor",
-			"*game:\n.turn: 0\ngame: *game\n*player:\nhero: *player\n.location: @kitchen\nroom:\nkitchen: room",
-			false,
-		},
-		{
-			"no singleton bases at all",
-			"room:\nkitchen: room",
-			true,
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			st := checkSingletonsState(t, c.src)
-			err := checkSingletons(st)
-			if c.want && err != nil {
-				t.Fatalf("checkSingletons errored: %v", err)
-			}
-			if !c.want && err == nil {
-				t.Fatalf("checkSingletons accepted a state it should reject: %s", c.name)
-			}
-		})
-	}
 }
 
 func indexOf(s, sub string) int {
@@ -244,7 +188,7 @@ func indexOf(s, sub string) int {
 // serialized: an object missing its case forms gets them filled.
 func TestOnCompileFillsCaseForms(t *testing.T) {
 	src := `
-*game:
+game:
 .on_compile: => {
     all = get_all_objects()
     for obj in all {
@@ -252,16 +196,15 @@ func TestOnCompileFillsCaseForms(t *testing.T) {
         if not obj.name_rod { obj.name_rod = decline_ru(obj.name, "rod") }
     }
 }
-game: *game
+!game:
 verb:
 room:
 kitchen: room
 .name: кухня
-*player:
-player: *player
+player:
 .location: @kitchen
 `
-	st := checkSingletonsState(t, src)
+	st := parseStateOf(t, src)
 
 	kitchen := st.Get("kitchen")
 	if kitchen == nil {
@@ -289,8 +232,8 @@ player: *player
 // state and the parsed game object.
 func versionState(t *testing.T, ver string) (*model.State, *model.Object) {
 	t.Helper()
-	src := "*game:\n.version: v0.0.1\ngame: *game\n.version: " + ver + "\n*player:\nplayer: *player\n.location: @kitchen\nroom:\nkitchen: room"
-	st := checkSingletonsState(t, src)
+	src := "game:\n.version: " + ver + "\nplayer:\n.location: @kitchen\nroom:\nkitchen: room"
+	st := parseStateOf(t, src)
 	return st, st.Get("game")
 }
 
@@ -330,10 +273,10 @@ func TestStampCompiled(t *testing.T) {
 
 func TestReadManifestFields(t *testing.T) {
 	src := `
-*game:
+game:
 .title: "Базовое"
 .supra: "unsupported"
-game: *game
+!game:
 .title: "Тестовая"
 .author: "Gremour"
 .desc: "Описание игры"
@@ -343,11 +286,10 @@ game: *game
 .compiled: dev
 room:
 kitchen: room
-*player:
-player: *player
+player:
 .location: @kitchen
 `
-	st := checkSingletonsState(t, src)
+	st := parseStateOf(t, src)
 	m, err := readManifest(st)
 	if err != nil {
 		t.Fatalf("readManifest: %v", err)

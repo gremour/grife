@@ -55,11 +55,11 @@ so they read as compile-time values (§8.4).
 There is no fixed convention for purely local variable names inside a
 snippet/function body, but **spelled-out identifiers that appear in the data
 layer or the built-in namespace** always use `snake_case`. The language does not reserve single leading/trailing underscores, and reserves
-no plain identifier. The only reserved shape is a **singleton base**: an id with
-a leading `*` (`*game`, `*player`) declares a service object meant only for
-inheritance — exactly one direct inheritor, named after the base without its
-`*` (e.g. `game: *game`), checked by the compiler, and not addressable from code
-(see §11.5).
+no plain identifier and no leading `*` shape: a `*` is not an identifier
+character, so it cannot start an object id or a parent name. The old `*`
+**singleton base** syntax (`*game`, `*player`) is gone; the stdlib `game`/`player`
+objects are ordinary base objects, customised in place by the author via
+`!game:` / `!player:` overrides (see §11.5).
 
 This is a **naming convention, not enforced syntax**: grife will parse a
 `camelCase` id such as `typeOf` or `lookAt`, but the repository and the standard
@@ -298,29 +298,41 @@ A game ships as the standard library plus the author's objects, all parsed into
 one shared name space. To change or extend stdlib behaviour without editing the
 library (which lets the game keep its own stdlib version and upgrade it
 independently), a declaration beginning with `!` redefines something that has
-already been declared.
+already been declared. There are three forms:
 
-- `!room:` — **rewrites** an existing object `room`: its parent list and own
-  fields are reset, and the following `.field:` lines rebuild its body. A parent
-  list may follow (`!room: *game`); a bare `!room:` leaves the object parentless.
-- `!take.do: ...` — **replaces a single field** of an existing object
-  (the dotted path may descend through nested dictionaries: `!obj.a.b: ...`).
+- `!room:` — **merges into** an existing object `room`: its parents and any
+  fields not listed below are kept, and the following `.field:` lines replace
+  the listed fields (capturing each previous directly-declared value as a
+  shadow for `super()`, see below). Because the merge keeps parents, a parent
+  list is not allowed here; a bare `!room:` block is the main form.
+- `!!room:` — **replaces** an existing object `room` wholesale (the old meaning
+  of `!room:`): its parents and own fields are reset, and the following
+  `.field:` lines rebuild its body. A parent list may follow (`!!room: game`);
+  a bare `!!room:` leaves the object parentless. Only this form changes the
+  object's parents.
+- `!take.do: ...` — **replaces a single field** of an existing object (the
+  dotted path may descend through nested dictionaries: `!obj.a.b: ...`). This is
+  sugar for a one-field `!obj:` block.
+
 - **Overriding an object or field that has not been declared is an error**, so a
   `!` must follow the declaration it overrides (stdlib is parsed before the game
-  in `grifec`).
+  in `grifec`). Merging into an undeclared object is therefore rejected — the
+  object must exist first.
 - **A target may be overridden only once.** Because the order in which files are
   parsed is otherwise not declared, a repeated `!` on the same object
   (`!room:` twice) or the same field (`!take.do:` twice) is an error.
 
 ### Overriding and `super()`
 
-When a single field is overridden (`!take.do:`) and the object already had that
-field of its own, the previous directly-declared value is captured as a **shadow**
-on the object. A `super()` call in the overriding body re-dispatches to this
-shadow — the original behaviour — instead of recursing; the receiver and the
-original arguments are preserved. If the object had no field of that name of its
-own (the field was inherited, or is brand new), no shadow is captured and
-`super()` falls through to the nearest ancestor that defines it, as usual. See
+When an object's field is overridden — by `!obj.field:`, or by re-declaring a
+field that the object already owned inside a `!obj:` merge block — and the
+object had that field of its own, the previous directly-declared value is
+captured as a **shadow** on the object. A `super()` call in the overriding body
+re-dispatches to this shadow — the original behaviour — instead of recursing;
+the receiver and the original arguments are preserved. If the object had no
+field of that name of its own (the field was inherited, or is brand new), no
+shadow is captured and `super()` falls through to the nearest ancestor that
+defines it, as usual. A `!!obj:` full replace clears any captured shadows. See
 "Method dispatch and `super()`" (§7) for the dispatch details.
 
 ---
@@ -585,9 +597,9 @@ it is absent and mutates it if it already exists.
   inheritor's override can call `super()` to run the ancestor's body instead of
   copying its code.
   ```grife
-  *game:
+  game:
   .after_turn: verb => { debug("base"); "base" }
-  game: *game
+  !game:
   .after_turn: verb => { super(); "extended" }
   ```
 - The ancestor body runs with the **inheritor as the receiver** (`base`), so a
@@ -615,7 +627,7 @@ it is absent and mutates it if it already exists.
   shadow is a single captured leaf, never a second dispatch point). When the
   field was inherited or is brand new — no direct value to capture — `super()`
   proceeds to the ancestor walk exactly as before.
-- The executor runs verb `do`s, the `*game` hooks, and any field function
+- The executor runs verb `do`s, the `game` hooks, and any field function
   through this method context, so all of them may use `super()`.
 
 ---
@@ -898,10 +910,11 @@ The engine is split into distinct components along a pipeline:
    (`game.grifegm` → `game.json`), so a game can be listed and described without
    loading the whole state. It is the release-time gate between the author's
    sources and a shipped game. grifec additionally enforces a **game contract**:
-   the state must define exactly **one** object inheriting `*game` — the
-   gameplay object. The manifest is read from that inheritor (not the stdlib
-   base), so overridden metadata lands in it; the executor itself is lenient and
-   falls back to the base `*game` when a raw state has no inheritor.
+   the state must define a `game` object — the gameplay object (see
+   `executor.GameObject`). The manifest is read from that object (the stdlib's
+   `game`, customised via `!game:`), so overridden metadata lands in it; the
+   executor itself is lenient and returns nil when a raw state has no `game`
+   object at all.
 
 ### State API
 
@@ -1243,7 +1256,7 @@ lookAround:          # helper object, NOT a verb
   the scheme and, say, support another language on top of the same mechanism.
 - **A post-parse hook fills in missing forms.** The `decline_ru` built-in is used
   by a **post-parse pass over the sources**: after all objects are parsed, grifec
-  runs the `*game.on_compile` grife hook, which walks every declinable word
+  runs the `game.on_compile` grife hook, which walks every declinable word
   (items and `word` objects whose `fixed_case` is falsy) and populates the missing
   `name_rod…name_pr` case fields — only where the author did not define them
   explicitly — using `decline_ru(word, case, word.gender)`; `fixed_case: true`
@@ -1258,7 +1271,7 @@ lookAround:          # helper object, NOT a verb
   carry **plural** case fields with a `_pl` suffix: `name_pl` (nominative plural;
   `name` stays the nominative **singular**, so the plural is always explicit),
   `name_rod_pl, name_dat_pl, name_vin_pl, name_tv_pl, name_pr_pl`. An author may
-  hand-write any of them; the `*game.on_compile` pass fills the missing ones.
+  hand-write any of them; the `game.on_compile` pass fills the missing ones.
 - **Plural forms are generated by code, exactly like `decline_ru`** — the same
   ending-driven inflector gains a plural mode, exposed as a built-in parallel to
   `decline_ru` (e.g. `decline_pl_ru(word, case, gender)`). Yes — plural can be
@@ -1336,15 +1349,13 @@ lookAround:          # helper object, NOT a verb
 
 ### Visibility, reachability, and turn hooks
 
-- **Singleton bases carry a leading `*`** (`*game`, `*player`, ...). A `*` name
-  is a service object meant *only* for inheritance: the compiler requires exactly
-  one **direct** inheritor, named after the base without its `*` (`game: *game`,
-  `player: *player`), and rejects zero, multiple, or wrongly-named inheritors.
-  Because `*` is not an identifier character in the code layer, a singleton base
-  is **not addressable from code** — the code always names the inheritor
-  (`player.location`, or a relative `.title` on `game`). The executor resolves the
-  game root through the `*game` inheritor (`GameObject`) and the player through
-  the `player` inheritor (`Validate`). This is enforced, not merely conventional.
+- **The game root is the stdlib's `game` object, customised in place via
+  `!game:`.** There are no `*` singleton bases anymore; `game` and `player` are
+  ordinary base objects declared by the library and overridden by the author
+  with `!game:` / `!player:`. Because `*` is not an identifier character, no
+  object id may start with `*` (a `*`-id or `*`-parent is a parse error). The
+  executor resolves the game root directly as the `game` object (`GameObject`)
+  and the player as the `player` object (`Validate`).
 
 - **Visibility and reachability are distinct concepts.** An object may be visible
   but unreachable (e.g. the sky) or reachable but invisible (e.g. inside an opaque
@@ -1362,28 +1373,27 @@ lookAround:          # helper object, NOT a verb
   §8.9). The executor's subject resolution (`resolveObject`) deliberately does
   **not** filter by location — it finds an object by `name_*` anywhere, and grife
   decides whether it is in fact here to act on.)*
-- **Lifecycle hooks live on the game's `*game` inheritor.** The engine recognizes
+- **Lifecycle hooks live on the `game` object.** The engine recognizes
   three optional hooks, each evaluated like a verb's `do` (a `=>` function
   (or a plain string) rendered to text) by the executor:
   - `on_start` — runs once during startup, before the very first turn. It is the
     single point through which a game composes its startup output; the executor
     hard-codes no startup verbs (the author typically uses the `intro` field on
-    the inheritor for the welcome and returns `look.do()` for the starting
+    the `game` object for the welcome and returns `look.do()` for the starting
     location);
   - `before_turn` — runs before each real (non-blank) turn, once the line's verb
     is known;
   - `after_turn` — runs after each real (non-blank) turn;
   - `unknown_verb` — called when a command's first word matches no `verb`;
   - `unknown_noun` — called when a command's subject names no object.
-  The stdlib declares the hooks on the base `*game` object with default bodies;
-  a game **inherits `*game`** (e.g. `game: *game`) and overrides the hooks,
-  the metadata (`title`/`author`/`extra`) and `intro` as it likes. The executor
-  resolves these against the **inheritor** (see §Game object), never the base, so
-  overrides take effect and a relative field read such as `.title` inside a hook
-  returns the inheritor's value. With no inheritor (a raw state), the base
-  `*game` is used. `runHook`'s base object is thus the gameplay object, and a
-  mutation like `.turn++` in `after_turn` is written to the inheritor, not the
-  stdlib base.
+  The stdlib declares the hooks on the `game` base object with default bodies; a
+  game **merges into `!game:`** and overrides the hooks, the metadata
+  (`title`/`author`/`extra`) and `intro` as it likes. The executor resolves
+  these against the `game` object (see §Game object), so overrides take effect
+  and a relative field read such as `.title` inside a hook returns the
+  overridden value. With no `game` object (a raw state), hooks are simply
+  absent. `runHook`'s base object is thus the gameplay object, and a mutation
+  like `.turn++` in `after_turn` is written to `game`, not lost.
   `before_turn` and `after_turn` receive a single `verb` argument: a reference to
   the resolved verb object for the current command (or `none` when the command
   has no matching verb). The executor resolves it with the same verb lookup as
@@ -1392,7 +1402,7 @@ lookAround:          # helper object, NOT a verb
   ```grife
   .after_turn: verb => { if not verb.fast { .turn++ } }
   ```
-  A missing `*game` object/inheritor or a missing hook is a silent no-op. A hook
+  A missing `game` object or a missing hook is a silent no-op. A hook
   whose function returns `none` (e.g. one that only calls `debug(...)`) produces
   no output text. So the game's root object is ordinary state described in
   grife, and the executor merely invokes the hooks at the appropriate points of a
@@ -1405,7 +1415,7 @@ lookAround:          # helper object, NOT a verb
   ```
   They are the game's own phrasing of a command it cannot parse: the executor no
   longer hard-codes "unknown verb" / missing-subject messages. When a state has no
-  `*game` (or no hook / the hook yields no text), the executor falls back to a
+  `game` (or no hook / the hook yields no text), the executor falls back to a
   generic English error so a bad command is still reported rather than silently
   swallowed.
 
@@ -1482,7 +1492,7 @@ lookAround:          # helper object, NOT a verb
 | Errors | parse (static, `file:line:col + source line + cause`, Rust-style caret with `file:line:column` in the margin) and runtime (dynamic, with snippet path trace; optional source excerpt via the state's debug info) |
 | State access | public `Lookup(path)`/`Describe(obj)` API, shared by debugging and the executor |
 | Debugging | `debug()` built-in (abstract sink, default stdout); cross-cutting diagnostics and readable state dump; optional state debug info (source files + snippet positions) enabling caret-style runtime errors; removable for release builds |
-| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops when a verb calls the `exit` builtin; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input()` built-in; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding inheritors); visibility vs reachability computed by a grife fn into `visible`/`reachable`; lifecycle hooks on `*game.on_start/before_turn/after_turn` (plus `unknown_verb`/`unknown_noun` for unparseable commands), invoked by the executor/player around startup and each turn; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; singleton bases (`*game`, `*player`) carry a leading `*` and are inherited exactly once by a direct inheritor named after the base (compiler-checked, and not addressable from code — the code names the inheritor `game`/`player`); morphology via `name_*` and `word` (`.name_format` list, `.fixed_case`) rendered by `rn` (reads ready forms; engine `decline_ru` fills them at compile time; scheme in stdlib); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
+| Command loop | the player (cmd/congrife) owns the loop: reads a line, hands it verbatim to the executor, routes its per-command result (text→stdout, debug→stdout with `-v`, error→stderr), stops when a verb calls the `exit` builtin; the executor is a stateless per-command step that returns `(text, debug, error)`; `action` (`do`) is the single point grife is reached; no `input()` built-in; verbs carry `do` + name fields; `room`/`item`/`verb` are ordinary grife objects (`verb` magic only for finding verbs); visibility vs reachability computed by a grife fn into `visible`/`reachable`; lifecycle hooks on `game.on_start/before_turn/after_turn` (plus `unknown_verb`/`unknown_noun` for unparseable commands), invoked by the executor/player around startup and each turn; `location` is a plain player↔room link (no magic); the `go` verb is written by the author, the executor maps a bare compass word to it; `game`/`player` are ordinary stdlib base objects customised in place via `!game:`/`!player:` overrides (no `*` singleton bases); morphology via `name_*` and `word` (`.name_format` list, `.fixed_case`) rendered by `rn` (reads ready forms; engine `decline_ru` fills them at compile time; scheme in stdlib); state serialized via the serializer (Go GOB ↔ `[]byte`); storage decided by the player |
 | Output | `print()` built-in and unassigned-string sugar emit text into a printed-output `[]string`, collected separately from `debug()` and prepended to the command's result text by the executor; any non-final statement that evaluates to a string and does not assign it (literal, call result, `if`/block branch whose value is a bare string) is sugar for `print(...)`; a value produced by an assignment never prints, even surfaced through `if`/block |
-| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game plus a `.json` manifest of the `*game` metadata (`title`/`author`/`extra`) beside it; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
+| Build & release | `grifec` (cmd/grifec) parses the sources, runs the executor's game validation, and writes a release `.grifegm` game plus a `.json` manifest of the `game` metadata (`title`/`author`/`extra`) beside it; `congrife` (cmd/congrife) loads that `.grifegm`, validates it again at start, and plays it; `player.location` must name an existing room (release/start contract, checked in the executor, not the parser) |
 | Structure | parser → state → interpreter → executor → player (`cmd/`); game mechanics written in grife on the interpreter; builtin package for built-ins; serializer for GOB↔state conversion; `cmd/grifec` for release builds, `cmd/congrife` for playing |

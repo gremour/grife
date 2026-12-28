@@ -18,13 +18,15 @@ import (
 )
 
 // makeGame builds the gob bytes of a minimal *valid* game, for exercising the
-// HTTP transport layer. The library/session semantics themselves are tested in
-// internal/web; here we only verify routing and JSON payloads.
+// HTTP transport layer. The `game` object is a plain, parentless declaration
+// carrying the title/author/extra/desc/tags metadata (no singleton base or
+// parent chain under the override model). The library/session semantics
+// themselves are tested in internal/web; here we only verify routing and JSON
+// payloads.
 func makeGame(t *testing.T, title, author string, tags []string) []byte {
 	t.Helper()
 	st := model.NewState()
-	st.ObjectMap["*game"] = model.NewObject("*game", nil)
-	game := model.NewObject("game", []string{"*game"})
+	game := model.NewObject("game", nil)
 	game.Fields["title"] = &model.Value{Kind: model.KindString, Str: title}
 	game.Fields["author"] = &model.Value{Kind: model.KindString, Str: author}
 	game.Fields["extra"] = &model.Value{Kind: model.KindString, Str: title + " extra"}
@@ -313,7 +315,7 @@ func makeExitGame(t *testing.T) []byte {
 	grifetest.AddFiles(t, p, "../../stdlib/stdru")
 	if err := p.AddFile("game", []byte(`
 startroom: room
-player: *player
+!player:
 .location: @startroom
 `)); err != nil {
 		t.Fatalf("AddFile exit game: %v", err)

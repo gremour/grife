@@ -10,13 +10,14 @@ import (
 )
 
 // makeGame builds the gob bytes of a minimal *valid* game: a `game` object
-// inheriting `*game` carrying the title/author/extra/desc/tags metadata, plus a
-// player at a starting room so it passes executor.Validate.
+// carrying the title/author/extra/desc/tags metadata, plus a player at a
+// starting room so it passes executor.Validate. Under the override model the
+// `game` object is a plain, self-contained declaration (no singleton base or
+// parent chain), so it is built parentless.
 func makeGame(t *testing.T, title, author string, tags []string) []byte {
 	t.Helper()
 	st := model.NewState()
-	st.ObjectMap["*game"] = model.NewObject("*game", nil)
-	game := model.NewObject("game", []string{"*game"})
+	game := model.NewObject("game", nil)
 	game.Fields["title"] = &model.Value{Kind: model.KindString, Str: title}
 	game.Fields["author"] = &model.Value{Kind: model.KindString, Str: author}
 	game.Fields["extra"] = &model.Value{Kind: model.KindString, Str: title + " extra"}

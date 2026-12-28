@@ -125,8 +125,8 @@ line (`string`) into a result, its debug output, and an error. It is stateless
 and does **not** own the game loop — that is the player's job.
 
 - `Validate(state) error` — release/start-time check that the state is playable
-  (a `player` object — the inheritor of the `*player` singleton base — with a
-  `.location` pointing at an existing room). Called by
+  (a `player` object — the stdlib `player` base, customised via `!player:` — with
+  a `.location` pointing at an existing room). Called by
   `congrife` on startup and by `grifec` at build time.
 - `Step(state, cmd string) *Result` — runs one command; `Result{Text, Debug, Err,
   Exit}`.
@@ -135,13 +135,13 @@ and does **not** own the game loop — that is the player's job.
     `debug()` built-in). Kept apart from `Text` so the caller can route it
     wherever it wants; the console player prints it to stdout under `-v`.
   - `Err` — a command that could not be executed (no working `do`, a runtime
-    error, or a missing `*game`/unknown_verb/unknown_noun hook so an unresolved
+    error, or a missing `game`/unknown_verb/unknown_noun hook so an unresolved
     verb/subject fell back to an error, ...). Printed to stdout, prefixed
     `[ERROR]` (the player routes no errors to stderr).
   - `Exit` — set when the executed verb's code called the `exit` builtin (the
     game asked to end after this turn); the player stops the loop.
   When a command's verb or subject is not found, the executor calls the game's
-  `*game.unknown_verb`/`*game.unknown_noun` hook (on the inheritor) so the game
+  `game.unknown_verb`/`game.unknown_noun` hook (on the `game` object) so the game
   phrases its own "I don't understand" message, falling back to a default `Err`
   only when no hook exists.
 

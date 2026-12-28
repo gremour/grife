@@ -36,6 +36,15 @@ type Parser struct {
 	state   *model.State
 	current *model.Object // object being filled by .field declarations.
 	fns     map[string]*model.Value
+	// mergeObj, when non-nil, is the object currently being *merged* by a
+	// `!obj:` override block (the merge keeps its parents and unchanged fields).
+	// mergeOrig holds the field names directly declared on the object before the
+	// block, so a re-declared field can capture its previous value as a shadow;
+	// mergeSeen tracks the fields already set within the block (a duplicate is
+	// an error). Both become non-nil only while a merge block is open.
+	mergeObj  *model.Object
+	mergeOrig map[string]bool
+	mergeSeen map[string]bool
 	// pos maps an object ID to the source position where it was declared, and
 	// doubling as the duplicate-declaration registry (a present key = declared).
 	pos map[string]Pos
@@ -453,13 +462,15 @@ func (p *Parser) parseObject(pos Pos, line string) error {
 	if id == "" {
 		return parseErrorf(pos, "object name is empty")
 	}
-	// A leading '*' declares a singleton base (`*game`, `*player`), a
-	// library object meant only for inheritance. Its body must still be a
-	// plain identifier; the '*' is stored as part of the object's id.
-	body := strings.TrimPrefix(id, "*")
-	if !isIdentifier(body) {
+	if strings.HasPrefix(id, "*") {
+		return parseErrorf(pos, "'*' singleton bases are no longer supported; declare a plain '%s' object and override it with '!%s:'", strings.TrimPrefix(id, "*"), strings.TrimPrefix(id, "*"))
+	}
+	if !isIdentifier(id) {
 		return parseErrorf(pos, "invalid object name %q", id)
 	}
+	// A brand-new object declaration ends any open `!obj:` merge block: its
+	// body no longer applies to the just-merged object.
+	p.mergeObj, p.mergeOrig, p.mergeSeen = nil, nil, nil
 	if _, exists := p.pos[id]; exists {
 		return parseErrorf(pos, "duplicate object %q (already declared in %s)", id, p.pos[id].File)
 	}
@@ -567,6 +578,27 @@ func (p *Parser) parseField(pos Pos, line string) error {
 	if err != nil {
 		return err
 	}
+
+	// In a `!obj:` merge block an already-declared field is replaced (kept fields
+	// stay put) and its previous directly-declared value is captured as a shadow
+	// for super(); re-declaring the *same* field twice within one merge block is
+	// still an error. Fields that were not on the object before are simply added.
+	if p.current == p.mergeObj {
+		if p.mergeSeen[name] {
+			return parseErrorf(pos, "duplicate field .%s on object %q (in override)", name, p.current.ID)
+		}
+		p.mergeSeen[name] = true
+		if p.mergeOrig[name] {
+			if p.current.Shadow == nil {
+				p.current.Shadow = make(map[string]*model.Value)
+			}
+			p.current.Shadow[name] = p.current.Fields[name]
+		}
+		stampBase(val, p.current)
+		p.current.Fields[name] = val
+		return nil
+	}
+
 	if _, exists := p.current.Fields[name]; exists {
 		return parseErrorf(pos, "duplicate field .%s on object %q", name, p.current.ID)
 	}
@@ -578,9 +610,8 @@ func (p *Parser) parseField(pos Pos, line string) error {
 // parseParentList splits an object's parent list into parent object IDs.
 // Parents are single identifiers, so the list may be separated by commas and/or
 // whitespace: `a, b` and `a b` are equivalent (this lets an inheritance list be
-// written without commas, as `thing: predescribed named`). A leading '@' in
-// a parent is accepted and ignored; a leading '*' names a singleton base and is
-// kept as part of the parent id.
+// written without commas, as `thing: predescribed named`). A leading '@' in a
+// parent is accepted and ignored.
 func (p *Parser) parseParentList(pos Pos, id, parentPart string) ([]string, error) {
 	var parents []string
 	if parentPart == "" {
@@ -592,18 +623,14 @@ func (p *Parser) parseParentList(pos Pos, id, parentPart string) ([]string, erro
 		name := strings.TrimSpace(raw)
 		// A leading '@' in a parent list is accepted and ignored.
 		name = strings.TrimPrefix(name, "@")
-		// A leading '*' names a singleton base (e.g. `player: *player`)
-		// and is kept as part of the parent id.
-		singleton := strings.HasPrefix(name, "*")
-		name = strings.TrimPrefix(name, "*")
 		if name == "" {
 			return nil, parseErrorf(pos, "empty parent name in object %q", id)
 		}
+		if strings.HasPrefix(name, "*") {
+			return nil, parseErrorf(pos, "'*' singleton parents are no longer supported; override '%s' with '!%s:' instead", id, strings.TrimPrefix(name, "*"))
+		}
 		if !isIdentifier(name) {
 			return nil, parseErrorf(pos, "invalid parent name %q in object %q", name, id)
-		}
-		if singleton {
-			name = "*" + name
 		}
 		parents = append(parents, name)
 	}
@@ -611,44 +638,89 @@ func (p *Parser) parseParentList(pos Pos, id, parentPart string) ([]string, erro
 }
 
 // parseOverride handles an override declaration — a line beginning with `!`.
-// It redefines something already declared (by the standard library, or by a
-// file added earlier): either a whole object (`!obj: parent1, parent2`, which
-// resets its parents and fields and then rebuilds its body from the following
-// `.field:` lines) or a single field / nested dict path (`!obj.field: value`).
+// There are three forms:
+//
+//	!obj:            block that *merges* into an existing object: its parents
+//	                 and unchanged fields are kept, and the `.field:` lines that
+//	                 follow replace the listed fields (capturing the previous
+//	                 value as a shadow for super() when the field was already
+//	                 directly declared on the object).
+//	!!obj: [parents] block that *replaces* an existing object wholesale: its
+//	                 parents and fields are reset (optionally to a new parent
+//	                 list) and its body rebuilt, exactly as `!obj:` used to.
+//	!obj.field: value
+//	                 a single-field sugar (also `!obj.a.b: value` for a nested
+//	                 dict path) that replaces one value and captures a shadow,
+//	                 kept for convenience.
+//
 // Overriding an object or field that does not yet exist is an error, and a
 // target may be overridden at most once (the order in which files are parsed is
 // not otherwise declared — see the `overrides` registry).
 func (p *Parser) parseOverride(pos Pos, line string) error {
+	replace := strings.HasPrefix(line, "!!")
 	body := strings.TrimSpace(strings.TrimPrefix(line, "!"))
+	if replace {
+		body = strings.TrimSpace(strings.TrimPrefix(body, "!"))
+	}
 	pathPart, valuePart, found := cutOnColon(body)
 	if !found {
-		return parseErrorf(pos, "expected `!object:` or `!object.field: value`, got %q", line)
+		return parseErrorf(pos, "expected `!object:`, `!!object:` or `!object.field: value`, got %q", line)
 	}
 	path := strings.TrimSpace(pathPart)
 	if path == "" {
 		return parseErrorf(pos, "override target is empty")
 	}
 	segs := strings.Split(path, ".")
-	// Every segment is a valid identifier; a leading '*' marks a singleton-base
-	// object id (e.g. `!*game.desc:`) and is kept.
 	for _, s := range segs {
-		if !isIdentifier(strings.TrimPrefix(s, "*")) {
+		if !isIdentifier(s) {
 			return parseErrorf(pos, "invalid override target %q", path)
 		}
 	}
 	if len(segs) == 1 {
-		return p.parseOverrideObject(pos, segs[0], valuePart)
+		if replace {
+			return p.parseOverrideReplace(pos, segs[0], valuePart)
+		}
+		return p.parseOverrideMerge(pos, segs[0], valuePart)
 	}
 	return p.parseOverrideField(pos, segs, valuePart)
 }
 
-// parseOverrideObject handles `!obj:` — a full rewrite of an existing object.
-// The object must already be declared; its parents and own fields (and any
-// captured override shadows) are reset, and the object becomes the current one
-// so the following `.field:` lines rebuild its body. A parent list after the
-// colon (e.g. `!obj: *game`) supplies new parents; a bare `!obj:` leaves the
-// object parentless.
-func (p *Parser) parseOverrideObject(pos Pos, id, parentPart string) error {
+// parseOverrideMerge handles `!obj:` — an in-place *merge* into an existing
+// object. The object must already be declared; its parents and any fields not
+// listed in the following `.field:` lines are kept, and the object becomes the
+// current one so the block's body fills it in. A field that the block re-declares
+// captures its previous directly-declared value as a shadow (see parseField), so
+// a super() call in the new body re-dispatches to the original. Because the
+// merge keeps parents, it takes no parent list — that belongs to `!!obj:`.
+func (p *Parser) parseOverrideMerge(pos Pos, id, valuePart string) error {
+	if _, dup := p.overrides[id]; dup {
+		return parseErrorf(pos, "object %q already overridden (in %s)", id, p.overrides[id].File)
+	}
+	obj := p.state.Get(id)
+	if obj == nil {
+		return parseErrorf(pos, "cannot override undeclared object %q", id)
+	}
+	if parentPart := strings.TrimSpace(stripComment(valuePart)); parentPart != "" {
+		return parseErrorf(pos, "'!%s:' keeps the object's parents; to replace the whole object (and set parents) use '!!%s:'", id, id)
+	}
+	p.mergeObj = obj
+	p.mergeSeen = make(map[string]bool)
+	p.mergeOrig = make(map[string]bool)
+	for name := range obj.Fields {
+		p.mergeOrig[name] = true
+	}
+	p.current = obj
+	p.overrides[id] = pos
+	return nil
+}
+
+// parseOverrideReplace handles `!!obj:` — a wholesale rewrite of an existing
+// object (equivalent to the old `!obj:`). The object must already be declared;
+// its parents and own fields (and any captured override shadows) are reset, and
+// the object becomes the current one so the following `.field:` lines rebuild
+// its body. A parent list after the colon (e.g. `!!obj: room`) supplies new
+// parents; a bare `!!obj:` leaves the object parentless.
+func (p *Parser) parseOverrideReplace(pos Pos, id, parentPart string) error {
 	if _, dup := p.overrides[id]; dup {
 		return parseErrorf(pos, "object %q already overridden (in %s)", id, p.overrides[id].File)
 	}
@@ -662,6 +734,8 @@ func (p *Parser) parseOverrideObject(pos Pos, id, parentPart string) error {
 	if err != nil {
 		return err
 	}
+	// A wholesale replace ends any open merge block and rebuilds the object.
+	p.mergeObj, p.mergeOrig, p.mergeSeen = nil, nil, nil
 	obj.Parents = parents
 	obj.Fields = make(map[string]*model.Value)
 	obj.Shadow = make(map[string]*model.Value)

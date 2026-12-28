@@ -302,20 +302,19 @@ wild:
 }
 
 // An inheritance list may omit commas: `thing: predescribed named` is the
-// same as `thing: predescribed, named`. Singleton bases (`*player`) and
-// `@`-prefixed names still work.
+// same as `thing: predescribed, named`. `@`-prefixed names are accepted and
+// ignored.
 func TestCommaLessParents(t *testing.T) {
 	s := mustParse(t, `
 named:
 predescribed:
-*player:
 thing: predescribed named
-player: *player
 alias: @named
 `)
 	thing := s.Get("thing")
+	require.NotNil(t, thing)
 	require.Equal(t, []string{"predescribed", "named"}, thing.Parents)
-	assert.Equal(t, []string{"*player"}, s.Get("player").Parents)
+	require.NotNil(t, s.Get("alias"))
 	assert.Equal(t, []string{"named"}, s.Get("alias").Parents)
 }
 
@@ -382,35 +381,10 @@ room:
 	assert.Equal(t, []string{"room"}, attic.Parents)
 }
 
-// TestSingletonBase checks the `*`-singleton syntax: a leading `*` on the
-// declaration id declares a singleton base (kept as part of the object id), and
-// a normal object may inherit it by naming that base as a parent.
-func TestSingletonBase(t *testing.T) {
-	s := mustParse(t, `
-*game:
-.title: x
-game: *game
-player: *player
-*player:
-`)
-	base := s.Get("*game")
-	require.NotNil(t, base, "singleton base *game must exist under its starred id")
-	if _, ok := s.Lookup(base, "title"); !ok {
-		t.Fatal("*game has no .title")
-	}
-	game := s.Get("game")
-	require.NotNil(t, game)
-	assert.Equal(t, []string{"*game"}, game.Parents)
-	player := s.Get("player")
-	require.NotNil(t, player)
-	assert.Equal(t, []string{"*player"}, player.Parents)
-}
-
-// TestSingletonBaseInvalidName checks that a `*` is only a valid prefix of an
-// identifier (its body must still be a plain identifier), so `*` alone, a
-// midway `*`, or a doubled `*` is rejected.
-func TestSingletonBaseInvalidName(t *testing.T) {
-	for _, src := range []string{"*:\n", "a*b:\n", "**game:\n"} {
+// A leading '*' is no longer the singleton-base syntax: it is rejected as an
+// invalid object name (both on declaration ids and in parent lists).
+func TestStarPrefixObjectNameRejected(t *testing.T) {
+	for _, src := range []string{"*game:\n", "*:\n", "**game:\n"} {
 		p := New()
 		err := p.AddFile("t", []byte(src+"room:\n"))
 		require.Error(t, err, "src %q should fail", src)
@@ -733,14 +707,14 @@ func TestDetachedQualifiedFieldForbidden(t *testing.T) {
 	assert.Contains(t, err.Error(), "must be declared with a leading dot beneath its object, or overridden with `!`")
 }
 
-// TestOverrideObjectRewrite resets an existing object's parents and fields and
-// rebuilds its body from the following `.field:` lines.
-func TestOverrideObjectRewrite(t *testing.T) {
+// TestOverrideReplaceRewrites: `!!obj:` resets an existing object's parents and
+// fields and rebuilds its body from the following `.field:` lines.
+func TestOverrideReplaceRewrites(t *testing.T) {
 	st := mustParse(t, `
 room:
 .name: Old
 .level: 1
-!room:
+!!room:
 .name: New
 .visited: true
 `)
@@ -752,28 +726,69 @@ room:
 	v, ok := room.Fields["visited"]
 	require.True(t, ok)
 	require.True(t, v.Bool)
-	// Rewriting an object clears any captured shadows.
+	// Replacing an object clears any captured shadows.
 	require.Empty(t, room.Shadow)
 }
 
-// TestOverrideObjectRewriteParents supplies a new parent list on `!obj:`.
-func TestOverrideObjectRewriteParents(t *testing.T) {
+// TestOverrideReplaceParents supplies a new parent list on `!!obj:`.
+func TestOverrideReplaceParents(t *testing.T) {
 	st := mustParse(t, `
-*base:
+base:
 .foo: from-base
-room: *base
+room: base
 .name: Old
-!room: *base
+!!room: base
 .name: New
 `)
 	room := st.Get("room")
 	require.NotNil(t, room)
-	require.Equal(t, []string{"*base"}, room.Parents)
+	require.Equal(t, []string{"base"}, room.Parents)
 	require.Equal(t, "New", room.Fields["name"].Str)
-	// The (re)set parent is honoured: .foo is read from *base.
+	// The (re)set parent is honoured: .foo is read from base.
 	foo, ok := st.Lookup(room, "foo")
 	require.True(t, ok)
 	require.Equal(t, "from-base", foo.Str)
+}
+
+// TestOverrideMergeKeepsParentsAndFields: `!obj:` merges into an existing
+// object — its parents and any untouched fields are preserved, and a field the
+// block re-declares captures its previous value as a shadow for super().
+func TestOverrideMergeKeepsParentsAndFields(t *testing.T) {
+	st := mustParse(t, `
+base:
+.shared: base-shared
+room: base
+.name: Old
+.level: 1
+!room:
+.name: New
+.visited: true
+`)
+	room := st.Get("room")
+	require.NotNil(t, room)
+	require.Equal(t, []string{"base"}, room.Parents)
+	// Untouched directly-declared and inherited fields are preserved.
+	require.Equal(t, int64(1), room.Fields["level"].Int)
+	require.Equal(t, "New", room.Fields["name"].Str)
+	require.True(t, room.Fields["visited"].Bool)
+	shared, ok := st.Lookup(room, "shared")
+	require.True(t, ok)
+	require.Equal(t, "base-shared", shared.Str)
+	// The re-declared field captured its previous value as a shadow.
+	require.NotNil(t, room.Shadow)
+	require.Equal(t, "Old", room.Shadow["name"].Str)
+	// Fields not touched by the merge captured no shadow.
+	_, shadowed := room.Shadow["visited"]
+	assert.False(t, shadowed)
+}
+
+// TestOverrideMergeRejectsParents: `!obj:` keeps the object's parents, so a
+// parent list is rejected (parents change only via `!!obj:`).
+func TestOverrideMergeRejectsParents(t *testing.T) {
+	p := New()
+	err := p.AddFile("a.grife", []byte("room:\n!room: base\n"))
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "use '!!room:'")
 }
 
 // TestOverrideUndeclaredObjectError: `!` on an object that has never been
@@ -798,9 +813,9 @@ func TestOverrideObjectTwiceError(t *testing.T) {
 // field and captures the previous value as a shadow for super().
 func TestOverrideFieldCapturesShadow(t *testing.T) {
 	st := mustParse(t, `
-*verb:
+verb:
 .do: what => "fallback"
-take: *verb
+take: verb
 .do: what => "orig"
 !take.do: what => "new"
 `)
@@ -818,9 +833,9 @@ take: *verb
 // not directly declare (it inherits it, or it is brand new) captures no shadow.
 func TestOverrideFieldNoShadowForInheritedOrNew(t *testing.T) {
 	st := mustParse(t, `
-*verb:
+verb:
 .do: what => "fallback"
-walk: *verb
+walk: verb
 !walk.do: what => "new"
 !walk.brandNew: 42
 `)

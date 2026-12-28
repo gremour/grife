@@ -543,7 +543,7 @@ func (rt *runtime) isDescendantOf(o *model.Object, protoID string) bool {
 // builtinGetAllObjects returns an array of references to every object in the
 // state, in insertion order. It is the "everything" mirror of
 // find_by_ancestor(proto): the caller (e.g. the `on_compile` hook) filters for
-// what it needs. Service objects (`*game`, `verb`, `*player`, ...) are
+// what it needs. Service objects (`game`, `verb`, `player`, ...) are
 // included; hooks typically skip them by requiring a `.name`.
 func (rt *runtime) builtinGetAllObjects() (*model.Value, error) {
 	objs := rt.st.Objects()

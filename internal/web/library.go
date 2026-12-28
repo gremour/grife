@@ -16,7 +16,7 @@ import (
 )
 
 // Game is one entry of the library table. Metadata is taken from the game's own
-// `*game` inheritor (title/author/extra/desc/lang/tags) and then any fields
+// `game` object (title/author/extra/desc/lang/tags) and then any fields
 // present in the optional sibling `<name>.json` manifest are overlaid on top —
 // the manifest is the release artifact the compiler writes next to the
 // `.grifegm` (see grifec), so it can carry more or newer info without loading
@@ -24,14 +24,14 @@ import (
 type Game struct {
 	Name     string   `json:"name"`     // file stem, used as the game's route id
 	File     string   `json:"file"`     // file name in the library folder
-	Title    string   `json:"title"`    // *game.title
-	Author   string   `json:"author"`   // *game.author
-	Extra    string   `json:"extra"`    // *game.extra (free-form blurb, e.g. a tagline)
-	Desc     string   `json:"desc"`     // *game.desc (short description)
-	Lang     string   `json:"lang"`     // *game.lang (language code)
-	Tags     []string `json:"tags"`     // *game.tags
-	Version  string   `json:"version"`  // *game.version (SemVer)
-	Compiled string   `json:"compiled"` // *game.compiled (compiler version, stamped at build)
+	Title    string   `json:"title"`    // game.title
+	Author   string   `json:"author"`   // game.author
+	Extra    string   `json:"extra"`    // game.extra (free-form blurb, e.g. a tagline)
+	Desc     string   `json:"desc"`     // game.desc (short description)
+	Lang     string   `json:"lang"`     // game.lang (language code)
+	Tags     []string `json:"tags"`     // game.tags
+	Version  string   `json:"version"`  // game.version (SemVer)
+	Compiled string   `json:"compiled"` // game.compiled (compiler version, stamped at build)
 	Size     int64    `json:"size"`     // .grifegm size in bytes
 }
 
