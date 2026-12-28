@@ -25,6 +25,8 @@ In progress:
 - Tweaking existing features;
 - Developing standard library `stdru/*.grife`
 
+TODO list (roadmap): [here](TODO.md)
+
 # Disclaimer
 
 TL;DR:
