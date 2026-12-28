@@ -25,15 +25,15 @@ import (
 const undoDepth = 5
 
 // Validate checks that st is a playable game state. It verifies that the state
-// defines the player object (the author's inheritor of the stdlib `*player`
-// base, named `player`) and that its `location` is not `none` but a
-// reference to an existing object (the starting room). This is the executor's
+// defines the player object (the stdlib `player` base object, customised by
+// the author in place via `!player:`) and that its `location` is not `none` but
+// a reference to an existing object (the starting room). This is the executor's
 // contract on the state — the parser itself stays game-agnostic. The player
 // calls it once on startup (for a released GOB) before entering the loop.
 func Validate(st *model.State) error {
 	obj := st.Get("player")
 	if obj == nil {
-		return fmt.Errorf("game state has no player object; declare 'player: *player' with a '.location' pointing at the starting room")
+		return fmt.Errorf("game state has no player object; override the stdlib 'player' with '!player:' and set a '.location' pointing at the starting room")
 	}
 	v, ok := st.Lookup(obj, "location")
 	if !ok || v == nil {
@@ -65,12 +65,12 @@ type Result struct {
 }
 
 // Start reports what a game should show when it begins: the value of the
-// game's `*game.on_start` hook. The hook is written in grife and is the single
+// game's `game.on_start` hook. The hook is written in grife and is the single
 // point through which a game composes its startup output — e.g. it calls the
 // `intro` field for the welcome (the resulting string is printed automatically)
 // and returns `look.do()` for the starting location's description. The executor hard-codes no
 // startup verbs, so a game is free to welcome the player however it likes. A
-// missing `*game` object or `on_start` field is a silent no-op. It is called by
+// missing `game` object or `on_start` field is a silent no-op. It is called by
 // the player once, before the command loop.
 func Start(st *model.State) *Result {
 	if err := Validate(st); err != nil {
@@ -133,12 +133,12 @@ func undoState(st *model.State) (bool, error) {
 }
 
 // Step parses and executes one command line against st. It resolves the verb
-// (calling the `*game.unknown_verb` hook when none matches, so a game phrases
+// (calling the `game.unknown_verb` hook when none matches, so a game phrases
 // its own message), resolves each subject object by name (calling
-// `*game.unknown_noun` when one is missing, or `*game.bad_noun_role` when the
+// `game.unknown_noun` when one is missing, or `game.bad_noun_role` when the
 // named object exists but fits no role's class), then calls the verb's `do`
 // function with those objects and renders its result. The hooks fall back to
-// the executor's default errors when a game has no `*game`/hook.
+// the executor's default errors when a game has no `game`/hook.
 //
 // Resolution and run-time problems are reported through Result.Err (which the
 // player prints to stderr) rather than a Go-level fatal error, so the player's
@@ -276,7 +276,7 @@ func Step(st *model.State, line string) *Result {
 }
 
 // notVisibleResult answers a command whose role argument is not in the game's
-// `.visibles`: it runs the `*game.not_visible` hook with a reference to the
+// `.visibles`: it runs the `game.not_visible` hook with a reference to the
 // hidden object so the game phrases the message (e.g. "Ты не видишь здесь X.").
 // A missing hook or empty text falls back to an executor-level error.
 func notVisibleResult(st *model.State, what *model.Value) *Result {
@@ -291,7 +291,7 @@ func notVisibleResult(st *model.State, what *model.Value) *Result {
 }
 
 // notReachableResult answers a command whose role argument is visible but outside
-// the game's `.reachables`: it runs the `*game.not_reachable` hook with a
+// the game's `.reachables`: it runs the `game.not_reachable` hook with a
 // reference to the object so the game phrases the message (e.g. "До X не
 // дотянуться."). A missing hook or empty text falls back to an executor-level
 // error.
@@ -350,12 +350,12 @@ func prependText(text string, prt []string) string {
 }
 
 // runHook evaluates the optional lifecycle hook `field` on the game's root
-// object (e.g. on_start, before_turn, after_turn). The root is the author's
-// inheritor of the stdlib `*game` (see GameObject), so overrides take effect
-// and relative field reads such as `.title` resolve against it. Hooks are
-// optional: a missing root object or a missing field is a silent no-op (empty
-// text, no error); a present field is evaluated like a verb's `do`, with args
-// (if any) bound to the hook function's parameters.
+// object (e.g. on_start, before_turn, after_turn). The root is the `game` base
+// object (see GameObject), customised by the author via `!game:`, so overrides
+// take effect and relative field reads such as `.title` resolve against it.
+// Hooks are optional: a missing root object or a missing field is a silent
+// no-op (empty text, no error); a present field is evaluated like a verb's `do`,
+// with args (if any) bound to the hook function's parameters.
 func runHook(st *model.State, field string, args ...*model.Value) (string, []string, error) {
 	game := GameObject(st)
 	if game == nil {
@@ -368,7 +368,7 @@ func runHook(st *model.State, field string, args ...*model.Value) (string, []str
 	return evalField(st, game, field, v, args)
 }
 
-// fallbackHook runs an optional `*game` fallback hook (unknown_verb for an
+// fallbackHook runs an optional `game` fallback hook (unknown_verb for an
 // unresolved verb, unknown_noun for an unresolved subject) with the unresolved
 // word bound to the hook's parameter, so a game phrases its own "I don't
 // understand" message instead of the executor's. When the hook is missing on
@@ -385,7 +385,7 @@ func fallbackHook(st *model.State, field, word string, def error) *Result {
 	return normalizeResult(text, dbg)
 }
 
-// OnCompile runs the game's compile-time `*game.on_compile` hook, if any. It is
+// OnCompile runs the game's compile-time `game.on_compile` hook, if any. It is
 // invoked by grifec after a successful parse so it can fill in derived data
 // (e.g. missing Russian case forms of object names via decline_ru). The hook may
 // mutate the state; because it runs before the state is serialized, those writes
@@ -395,7 +395,7 @@ func OnCompile(st *model.State) (string, []string, error) {
 	return runHook(st, "on_compile")
 }
 
-// BeforeTurn runs the game's optional `*game.before_turn` hook, if any. It is
+// BeforeTurn runs the game's optional `game.before_turn` hook, if any. It is
 // called by the player once before each real (non-blank) turn. The resolved
 // verb object (or nil when the command has no matching verb) is passed to the
 // hook as its `verb` parameter. Once the game has ended it is a no-op: the
@@ -411,7 +411,7 @@ func BeforeTurn(st *model.State, verb *model.Object) *Result {
 	return normalizeResult(text, dbg)
 }
 
-// AfterTurn runs the game's optional `*game.after_turn` hook, if any. It is
+// AfterTurn runs the game's optional `game.after_turn` hook, if any. It is
 // called by the player after each real (non-blank) turn. The resolved verb
 // object (or nil when the command has no matching verb) is passed to the hook
 // as its `verb` parameter. Once the game has ended it is a no-op: the hook is
@@ -547,29 +547,12 @@ func isDescendant(st *model.State, o *model.Object, ancestorID string) bool {
 	return false
 }
 
-// GameObjects returns the objects that inherit (transitively) from the stdlib's
-// `*game` root — the candidate game objects. A released game has exactly one;
-// grifec enforces that. The base `*game` object itself is not included.
-func GameObjects(st *model.State) []*model.Object {
-	var out []*model.Object
-	for _, o := range st.Objects() {
-		if isDescendant(st, o, "*game") {
-			out = append(out, o)
-		}
-	}
-	return out
-}
-
-// GameObject returns the game's root object — the author's inheritor of the
-// stdlib `*game` that carries the overrides for the manifest metadata
-// (title/author/extra) and the lifecycle hooks. Hooks and relative field
-// references (e.g. `.title`) must be resolved against this object rather than
-// the base `*game` for the overrides to take effect. It falls back to the base
-// `*game` when the state has no inheritor (raw states and tests), and to nil
-// when there is no `*game` object at all.
+// GameObject returns the game's root object — the `game` base object declared by
+// the standard library, customised in place by the author via `!game:`. It
+// carries the manifest metadata (title/author/extra) and the lifecycle hooks;
+// hooks and relative field references (e.g. `.title`) must resolve against it.
+// It returns nil when the state has no `game` object at all (raw states and
+// narrow tests).
 func GameObject(st *model.State) *model.Object {
-	if objs := GameObjects(st); len(objs) > 0 {
-		return objs[0]
-	}
-	return st.Get("*game")
+	return st.Get("game")
 }

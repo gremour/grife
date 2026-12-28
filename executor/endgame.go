@@ -15,7 +15,7 @@ import (
 
 // gameEnded reports whether the game's root object carries `.ended` set to
 // true. It is a plain field the author flips (typically by calling the stdlib
-// `*game.end` hook) when the game reaches a terminal state; an absent field or
+// `game.end` hook) when the game reaches a terminal state; an absent field or
 // a missing root object reads as "not ended".
 func gameEnded(st *model.State) bool {
 	game := GameObject(st)

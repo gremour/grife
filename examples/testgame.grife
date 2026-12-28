@@ -1,11 +1,11 @@
-game: *game
+!game:
 .title: Тестовая игра
 .author: Gremour
 .lang: ru
 .tags: example
 .extra: e-mail: gremour@mail.ru
 
-player: *player
+!player:
 .desc: "Повар. Просто повар."
 .location: @kitchen
 

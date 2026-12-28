@@ -61,7 +61,7 @@ func TestStepSuccess(t *testing.T) {
 }
 
 // TestStepUnknownVerb checks that a command matching no verb is answered by the
-// game's `*game.unknown_verb` hook (from the stdlib) instead of a hard-coded
+// game's `game.unknown_verb` hook (from the stdlib) instead of a hard-coded
 // error, and that it does not stop the loop.
 func TestStepUnknownVerb(t *testing.T) {
 	st := loadGame(t)
@@ -252,13 +252,13 @@ bump: verb
 	}
 }
 
-// TestStepUnknownVerbFallback checks a state with no *game (hence no
+// TestStepUnknownVerbFallback checks a state with no game (hence no
 // unknown_verb hook) still reports an unknown verb rather than going silent.
 func TestStepUnknownVerbFallback(t *testing.T) {
 	st := buildState(t, "room:\nplayer:\n.location: @room")
 	res := Step(st, "полететь")
 	if res.Err == nil {
-		t.Fatalf("expected an Err without a *game hook, got %+v", res)
+		t.Fatalf("expected an Err without a game hook, got %+v", res)
 	}
 	if !strings.Contains(res.Err.Error(), "unknown verb") {
 		t.Fatalf("Err = %q, want it to mention 'unknown verb'", res.Err)
@@ -266,7 +266,7 @@ func TestStepUnknownVerbFallback(t *testing.T) {
 }
 
 // TestStepUnknownSubject checks that a command whose verb exists but whose
-// subject names no object is answered by the `*game.unknown_noun` hook.
+// subject names no object is answered by the `game.unknown_noun` hook.
 func TestStepUnknownSubject(t *testing.T) {
 	st := loadGame(t)
 	res := Step(st, "идти подвал")
@@ -281,13 +281,13 @@ func TestStepUnknownSubject(t *testing.T) {
 	}
 }
 
-// TestStepUnknownNounFallback checks a state with no *game hook still reports
+// TestStepUnknownNounFallback checks a state with no game hook still reports
 // a missing subject: a verb with a role whose argument names no object.
 func TestStepUnknownNounFallback(t *testing.T) {
 	st := buildState(t, "verb:\nfoo: verb\n.name: фы\n.template: @what\nwhat:\n.do: what => { \"ок\" }\nroom:\nplayer:\n.location: @room")
 	res := Step(st, "фы подвал")
 	if res.Err == nil {
-		t.Fatalf("expected an Err without a *game hook, got %+v", res)
+		t.Fatalf("expected an Err without a game hook, got %+v", res)
 	}
 	if !strings.Contains(res.Err.Error(), "no подвал here") {
 		t.Fatalf("Err = %q, want it to mention the missing subject", res.Err)
@@ -319,7 +319,7 @@ func TestStepUnknownNounNotMarker(t *testing.T) {
 	// `what` resolves "предмет"; "в" is an onto-marker; "коробка" is unknown.
 	res := Step(st, "фы предмет в коробка")
 	if res.Err == nil {
-		t.Fatalf("expected an Err (no *game hook), got %+v", res)
+		t.Fatalf("expected an Err (no game hook), got %+v", res)
 	}
 	if !strings.Contains(res.Err.Error(), "no коробка here") {
 		t.Fatalf("Err = %q, want it to name 'коробка', not the marker 'в'", res.Err)
@@ -366,9 +366,9 @@ func TestStepEndedGameRejectsCommands(t *testing.T) {
 	p := parser.New()
 	grifetest.AddFiles(t, p, "../stdlib/stdru")
 	if err := p.AddFile("game", []byte(`
-game: *game
+!game:
 .end_error: Поздно.
-player:
+!player:
 .location: @room
 `)); err != nil {
 		t.Fatalf("AddFile: %v", err)
@@ -449,7 +449,7 @@ func TestUndoAfterGameEnd(t *testing.T) {
 	}
 
 	// The game ends on the following turn (a verb's `do` calls the stdlib
-	// `*game.end` hook).
+	// `game.end` hook).
 	if err := SnapshotTurn(st); err != nil {
 		t.Fatalf("SnapshotTurn (end): %v", err)
 	}
@@ -512,7 +512,7 @@ func TestStepRnDeclinesBareNoun(t *testing.T) {
 	if err := p.AddFile("game", []byte(`
 boat: surface named
 .name: лодка
-player:
+!player:
 .location: @room
 `)); err != nil {
 		t.Fatalf("AddFile: %v", err)
@@ -661,8 +661,7 @@ take: verb
 .do: what => { "смотрит на " + what.name }
 what:
 
-*player:
-player: *player
+player:
 .location: @room
 
 tree:
@@ -765,8 +764,7 @@ ping: verb
     none
 }
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -788,7 +786,7 @@ player: *player
 	}
 }
 
-// hookGameState builds a small game with a `*game` object carrying all three
+// hookGameState builds a small game with a `game` object carrying all three
 // lifecycle hooks, so Start/BeforeTurn/AfterTurn can be exercised in isolation.
 func hookGameState(t *testing.T) *model.State {
 	t.Helper()
@@ -796,14 +794,13 @@ func hookGameState(t *testing.T) *model.State {
 room:
 kitchen: room
 
-*game:
+game:
 .title: "Тест"
 .on_start: => { "СТАРТ" }
 .before_turn: verb => { debug("BEFORE") ; "ПРЕД" }
 .after_turn: verb => { debug("AFTER") ; "ПОСЛЕ" }
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -817,7 +814,7 @@ player: *player
 	return st
 }
 
-// TestLifecycleHooks checks that *game.on_start runs as part of startup (via
+// TestLifecycleHooks checks that game.on_start runs as part of startup (via
 // Start) and that before_turn/after_turn run around each turn. Their text and
 // debug output are surfaced like any other result.
 func TestLifecycleHooks(t *testing.T) {
@@ -867,14 +864,13 @@ kitchen: room
 
 verb:
 
-*game:
+game:
 .turn: 0
 .ended: false
 .after_turn: verb => { .turn++ ; "AFTER " + str(.turn) }
 .before_turn: verb => { "BEFORE " + str(.turn) }
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -924,13 +920,12 @@ kitchen: room
 
 verb:
 
-*game:
+game:
 .turn: 0
 .before_turn: verb => { "before " + verb.name }
 .after_turn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
 
-*player:
-player: *player
+player:
 .location: @kitchen
 
 wait: verb
@@ -951,7 +946,7 @@ go: verb
 		t.Fatalf("Finalize: %v", err)
 	}
 	turn := func() string {
-		v, _ := st.Lookup(st.Get("*game"), "turn")
+		v, _ := st.Lookup(st.Get("game"), "turn")
 		return fmt.Sprintf("%d", v.Int)
 	}
 
@@ -993,12 +988,11 @@ kitchen: room
 
 verb:
 
-*game:
+game:
 .turn: 0
 .after_turn: verb => { if not verb.fast { .turn++ } ; "state " + str(.turn) }
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -1096,8 +1090,7 @@ collect:
 grab:
 .name: хватай
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -1137,8 +1130,7 @@ player: *player
 func TestSynRefOwnerWinsForNoun(t *testing.T) {
 	src := `
 room:
-*player:
-player: *player
+player:
 .location: @kitchen
 
 verb:
@@ -1196,8 +1188,7 @@ room:
 house: room
 .inv: [@wolf]
 
-*player:
-player: *player
+player:
 .location: @room
 
 verb:
@@ -1240,7 +1231,7 @@ gray:
 
 	// The descriptor word `gray` (helping wolf) is not addressable by name, so
 	// "осмотреть серый" resolves to nothing and mentions the unmatched word
-	// (with no *game hook this surfaces as an error).
+	// (with no game hook this surfaces as an error).
 	res := Step(st, "осмотреть серый")
 	if res.Err == nil || !strings.Contains(res.Err.Error(), "серый") {
 		t.Errorf("осмотреть серый = %q (err=%v), want an unmatched-word error", res.Text, res.Err)
@@ -1255,8 +1246,7 @@ func TestTemplateRoleNotAddressableByItsOwnName(t *testing.T) {
 room:
 house: room
 
-*player:
-player: *player
+player:
 .location: @room
 
 verb:
@@ -1293,8 +1283,7 @@ room:
 house: room
 .inv: [@wolf]
 
-*player:
-player: *player
+player:
 .location: @room
 
 verb:
@@ -1345,11 +1334,10 @@ intro: verb
 look: verb
 .do: "DESC"
 
-*game:
+game:
 .on_start: => { "ONSTART" }
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -1370,7 +1358,7 @@ player: *player
 }
 
 // TestHooksRunOnInheritor checks that the lifecycle hooks resolve against the
-// author's inheritor of `*game` rather than the stdlib base: on_start and
+// author's inheritor of `game` rather than the stdlib base: on_start and
 // before_turn called on `game` pick up `game`'s overrides, and a relative field
 // read (`.title`) inside a hook returns the inheritor's value.
 func TestHooksRunOnInheritor(t *testing.T) {
@@ -1378,19 +1366,18 @@ func TestHooksRunOnInheritor(t *testing.T) {
 room:
 kitchen: room
 
-*game:
+game:
 .title: "Баз"
 .on_start: => { "BASE" }
 .before_turn: verb => { "BASE BEFORE " + .title }
 
-game: *game
+!game:
 .title: "Игра"
 .on_start: => { "СТАРТ " + .title }
 .before_turn: verb => { "ПРЕД " + .title }
 .turn: 0
 
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()

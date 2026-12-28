@@ -95,19 +95,18 @@ func TestRoundTripEmpty(t *testing.T) {
 // reads `.title` relative to its owner, so the restored Base is observable.
 func TestRoundTripTemplateBase(t *testing.T) {
 	src := `
-*game:
+game:
 .title: "база"
 .intro: {
     "<b>{.title}</b>\nАвтор"
 }
 
-game: *game
+!game:
 .title: "Игра"
 
 room:
 kitchen: room
-*player:
-player: *player
+player:
 .location: @kitchen
 `
 	p := parser.New()
@@ -153,9 +152,9 @@ player: *player
 // function value must round-trip like a live field.
 func TestRoundTripOverrideShadow(t *testing.T) {
 	src := `
-*verb:
+verb:
 .do: what => "fallback:" + what
-take: *verb
+take: verb
 .do: what => "orig:" + what
 !take.do: what => "new:" + super()
 `

@@ -38,8 +38,7 @@ where:
 .names: на
 .of: surface
 
-*player:
-player: *player
+player:
 .location: @room
 `
 }
@@ -79,7 +78,7 @@ func TestMarkedRoleInferredEcho(t *testing.T) {
 
 // TestMarkedRoleWrongClass checks that a token resolving to an object of the
 // wrong class (not inheriting the role's `.of`) is reported as an unknown noun
-// rather than silently bound. (With no *game hook this surfaces as an error.)
+// rather than silently bound. (With no game hook this surfaces as an error.)
 func TestMarkedRoleWrongClass(t *testing.T) {
 	st := buildState(t, markedGame(t))
 	// "ящик" is a container, not a surface, so it cannot fill the `на`/`surface`
@@ -103,8 +102,7 @@ verb:
 ping: verb
 .name: пинг
 .do: "понг"
-*player:
-player: *player
+player:
 .location: @room
 `
 }
@@ -133,8 +131,7 @@ need: verb
 .template: @what
 .do: x => { if not x { "пусто" } else { "есть" } }
 what:
-*player:
-player: *player
+player:
 .location: @room
 `
 }
@@ -197,7 +194,7 @@ func TestStdlibRoleScenarios(t *testing.T) {
 	}
 }
 
-// describeInvaGame builds a `*game`-less scene with the stdlib room `.describe`
+// describeInvaGame builds a `game`-less scene with the stdlib room `.describe`
 // so we can exercise the "Здесь есть ..." line: a room whose `.inv` holds only
 // predescribed items must NOT emit the line at all (it would otherwise read
 // "Здесь есть пусто", and it would lack its own trailing period).
@@ -221,7 +218,7 @@ osmotr: verb
 .name: осмотреть
 .do: => { player.location.describe }
 
-player: *player
+!player:
 .location: @troom
 `
 	if err := p.AddFile("g", []byte(src)); err != nil {
@@ -305,8 +302,7 @@ where:
 .names: в
 .of: container
 
-*player:
-player: *player
+player:
 .location: @room
 .inv: [@finger]
 `
@@ -396,8 +392,7 @@ put: verb
 .template: @what @onto
 .do: what, onto => { if not onto { "никуда" } else { "положил в " + onto.name } }
 
-*player:
-player: *player
+player:
 .location: @room
 `
 }
@@ -443,7 +438,7 @@ func TestVisibilityGate(t *testing.T) {
 	p := parser.New()
 	grifetest.AddFiles(t, p, "../stdlib/stdru")
 	src := `
-game: *game
+!game:
 .visibles: [@stol, @box, @finger]
 
 kitchen: room
@@ -451,7 +446,7 @@ kitchen: room
 .desc: Кухня.
 .inv: [@stol, @wolf]
 
-player: *player
+!player:
 .location: @kitchen
 .parts: @finger
 
@@ -540,11 +535,11 @@ func TestReachabilityGate(t *testing.T) {
 	p := parser.New()
 	grifetest.AddFiles(t, p, "../stdlib/stdru")
 	src := `
-game: *game
+!game:
 .visibles: [@stol, @box, @moon]
 .reachables: [@stol, @box]
 
-player: *player
+!player:
 .location: @yard
 
 yard: room
@@ -620,10 +615,10 @@ func TestBadNounRole(t *testing.T) {
 	p := parser.New()
 	grifetest.AddFiles(t, p, "../stdlib/stdru")
 	src := `
-game: *game
+!game:
 .visibles: [@finger, @sun]
 
-player: *player
+!player:
 .location: @yard
 .parts: @finger
 

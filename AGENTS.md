@@ -14,7 +14,7 @@ does **not** carry the semantics. Read, in this order:
    functions, built-in namespace, cross-layer visibility, parser/AST approach,
    error model, and debugging.
 3. `architecture-stdlib.md` — the standard-library semantics on top of the
-   engine: base objects (`*game`, `verb`, `room`), the verb/command model
+   engine: base objects (`game`, `verb`, `room`), the verb/command model
    (roles), grammatical morphology (`name`/`name_*`, `word`, `rn`,
    `decline_ru`, `.anima`), and the named constants `IM`, `ROD`, `DAT`, `VIN`,
    `TV`, `PR`.
@@ -64,7 +64,7 @@ The language is called **Grife** (after the `.grife` file extension).
   error model, and debugging.
 - `architecture-stdlib.md` — the recorded decisions for the **standard library**
   (`stdlib/`), the grife-defined game mechanics on top of the engine: the base
-  objects (`*game`, `verb`, `room`), the verb/command model (roles), and
+  objects (`game`, `verb`, `room`), the verb/command model (roles), and
   grammatical morphology (cases: `name`/`name_*`, `word`, `rn`,
   `decline_ru`). Complements `architecture.md`.
 - `architecture-web.md` — the recorded decisions for the **hosting layer**: the

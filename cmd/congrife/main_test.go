@@ -80,8 +80,7 @@ func TestPlayVerbose(t *testing.T) {
 
 room0:
 
-*player:
-player: *player
+player:
 .location: @room0
 
 foo: verb
@@ -150,8 +149,7 @@ func TestPlayErrorColoring(t *testing.T) {
 .do: cmd => "unimplemented"
 room0:
 
-*player:
-player: *player
+player:
 .location: @room0
 
 boom: verb

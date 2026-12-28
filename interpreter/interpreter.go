@@ -51,7 +51,7 @@ func EvaluateRun(st *model.State, base *model.Object, prog *model.Program, param
 // inside the body re-dispatches the same method name on the receiver's
 // ancestors. recv is the object `.` resolves against and on whose parent chain
 // `super()` searches; name is the method's field name. The executor invokes
-// `*game` hooks and verbs through this entry so their overrides can call
+// the `game` hooks and verbs through this entry so their overrides can call
 // `super()` instead of copying the base code.
 func EvaluateMethod(st *model.State, recv *model.Object, prog *model.Program, params string, args []*model.Value, lazy bool, name string) (*model.Value, []string, []string, bool, bool, error) {
 	return evaluate(st, recv, prog, params, args, lazy, []superFrame{{
@@ -179,14 +179,14 @@ type runtime struct {
 
 // superFrame records one method call currently being executed, so that a
 // `super()` inside its body can re-dispatch the same method name one step up
-// the inheritance chain. recv is the object `.` resolves against (the
-// inheritor); where is the object whose ancestor chain `super()` should search
-// next (the object that actually carries the currently-running override);
-// args are the arguments the method was originally called with, which a
-// bare `super()` forwards to the base. noShadow marks a frame created to run a
-// captured override shadow (see runSuper): its body's own `super()` must not
-// re-dispatch the same shadow, or it would recurse — it falls through to the
-// ancestor walk instead.
+// the inheritance chain. recv is the object `.` resolves against (the receiver
+// of the method call); where is the object whose ancestor chain `super()`
+// should search next (the object that actually carries the currently-running
+// override); args are the arguments the method was originally called with,
+// which a bare `super()` forwards to the base. noShadow marks a frame created
+// to run a captured override shadow (see runSuper): its body's own `super()`
+// must not re-dispatch the same shadow, or it would recurse — it falls through
+// to the ancestor walk instead.
 type superFrame struct {
 	name     string
 	recv     *model.Object

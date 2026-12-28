@@ -46,12 +46,12 @@ uses, which the web/desktop hosts can reuse verbatim:
   `model.State`; a state can be (re)built from the same bytes and snapshotted
   (gob) for undo and (later) persistence.
 - `executor.Validate`, `executor.OnCompile` — startup contract + derived data.
-- `executor.Start` — runs `*game.on_start`, returns the welcome screen.
+- `executor.Start` — runs `game.on_start`, returns the welcome screen.
 - `executor.ResolveVerb`, `executor.SnapshotTurn`, `executor.BeforeTurn`,
   `executor.Step`, `executor.AfterTurn` — the turn sequence.
 - `executor.Result{Text, Debug, Err, Exit}` — the per-turn outcome; exactly the
   three streams the web player wants to split into frames.
-- Metadata **inside the game itself**: `*game` carries `.title`, `.author`,
+- Metadata **inside the game itself**: `game` carries `.title`, `.author`,
   `.tags` (see `stdlib/stdru/base.grife`), readable post-Unmarshal without a
   separate manifest.
 - Output markup is already web-shaped: `cmd/congrife/markup.go` renders `<b>…</b>`
@@ -106,10 +106,10 @@ keeps it per session for free.
   `.grifegm`) still lists, since those fields are also read from the state.
 - At startup (and on a lightweight rescan or per-request) the server builds the
   library index. For each game the effective metadata = manifest fields **merged
-  over a baseline read from the state** (`*game`), so the manifest may add or
+  over a baseline read from the state** (`game`), so the manifest may add or
   override (a missing/invalid one is skipped, state values kept). The merge
   overlays only non-empty manifest fields.
-- **Versioning.** `*game` carries an author-set `.version` (SemVer, validated at
+- **Versioning.** `game` carries an author-set `.version` (SemVer, validated at
   compile time, e.g. `v2.15.0`) and a compiler-stamped `.compiled` (the `grifec`
   version that built the release). Both are written to the manifest and shown in
   the library table alongside the other columns.
