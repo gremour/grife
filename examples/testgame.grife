@@ -9,18 +9,19 @@
 .desc: "Повар. Просто повар."
 .location: @kitchen
 
-kitchen: room
+kitchen: indoors
 .title: "Кухня"
-.desc: "Уютная кухня, отделанная деревом. У стены разведённый камин, а посередине кухни — дубовый стол."
-.e: @cellar
-.inv: [@table]
+.desc: m"Уютная кухня, отделанная деревом. У северной стены разведённый камин, 
+а посередине кухни — дубовый стол. У восточной стены — деревянный люк."
+.d: @cellar
+.inv: @table @trapdoor
 
 oaken:
 .name: дубовый
 
 table: surface, predescribed
 .name: стол
-.name_format: @oaken, @table
+.name_format: @oaken .
 .desc: Видавший древние времена дубовый стол. В царапинах и пятнах, но прочный.
 .inv: [@wooden_box]
 
@@ -29,20 +30,35 @@ ornate:
 
 ornate_key: portable
 .name: ключ
-.name_format: @ornate, @ornate_key
+.name_format: @ornate .
 .desc: Ключ покрыт искусной резьбой.
 
 wooden_f:
 .name: деревянная
 .gender: f
 
+wooden:
+.name: деревянный
+.gender: m
+
 wooden_box: container, portable
 .name: шкатулка
-.name_format: @wooden_f, @wooden_box
+.name_format: @wooden_f .
 .desc: Лакированная шкатулка из орехового дерева.
 .inv: [@ornate_key]
 
-cellar: room
+trapdoor: predescribed enterable
+.name: люк
+.name_format: @wooden .
+.desc: Деревянный люк ведёт куда-то вниз.
+.dir: @down
+
+cellar: indoors
 .title: "Погреб кухни"
 .desc: "Здесь сыро и прохладно."
-.w: @kitchen
+.n: @hideout
+
+hideout: indoors
+.title: Хованка
+.desc: Тесновато тут. И выходов нет.
+.one_way: true

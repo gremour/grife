@@ -82,8 +82,13 @@ role_board_on_surface:
 .names: на
 .of: surface
 
+role_enter:
+.case: vin
+.names: в
+.of: enterable
+
 role_board:
-.roles: @role_board_in_surface @role_board_on_surface
+.roles: @role_board_in_surface @role_board_on_surface @role_enter
 
 role_unboard_from1:
 .case: rod

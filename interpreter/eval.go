@@ -415,7 +415,11 @@ func (rt *runtime) readLValue(t model.Expr, env *env) (*model.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		return rt.indexGet(base, idx)
+		v, err := rt.indexGet(base, idx)
+		if err != nil {
+			return nil, rt.errorf(x.Pos, "%s", err.Error())
+		}
+		return v, nil
 	default:
 		return nil, rt.errorf(x.PosOf(), "cannot read %T as an lvalue", t)
 	}

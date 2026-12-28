@@ -60,6 +60,18 @@ southeast: verb world_dir
 .do: => { go.do(.) }
 .field: se
 
+up: verb world_dir
+.name: вверх
+.syn: вв
+.do: => { go.do(.) }
+.field: u
+
+down: verb world_dir
+.name: вниз
+.syn: вн
+.do: => { go.do(.) }
+.field: d
+
 ######################################################################
 # Глаголы
 ######################################################################
@@ -127,9 +139,13 @@ go: verb
 .do: dir => {
     if not dir { return "Куда ты хочешь пойти?" }
     if not dir.field { return "Нет такого направления." }
+    move_player_dir(dir.field)
+}
+
+move_player_dir: dir_field => {
     cur_loc = player.location
     if not cur_loc { return "Твоё местоположение неизвестно." }
-    target = cur_loc[dir.field]
+    target = cur_loc[dir_field]
     if not target {
         if cur_loc.noexit {
             return cur_loc.noexit
@@ -232,6 +248,9 @@ get_in: verb
 .syn: залезь, залезай, зайти, зайди, сесть, садись, войти, входи
 .template: @role_board
 .do: where => {
+    if where and where.inherits(enterable) and where.dir {
+        return move_player_dir(where.dir.field)
+    }
     if player.sublocation == where {
         "Ты уже там."
         return

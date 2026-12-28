@@ -23,17 +23,27 @@ game:
         if not obj.name_pr  { obj.name_pr  = decline_ru(obj.name, PR, obj.gender) }
     }
 }
-.on_start: => { .build_visibles(); .build_reachables(); .intro; look.do() }
+.on_start: => {
+    .autoconnect_rooms()
+    .build_visibles()
+    .build_reachables()
+    .intro
+    look.do()
+}
 .intro: {
     "<b>{.title}</b>"
     "{.version}"
     "Автор: {.author}"
-    "{.extra? .extra: ""}"
-    "{.desc}"
-    '\nЕсли нужна помощь по игре, набери команду "помощь" (без кавычек).\n'
+    if .extra { .extra }
+    .desc
+    '\nЕсли нужна помощь по игре, набери команду "помощь" (без кавычек).'
 }
 .before_turn: verb => { }
-.after_turn: verb => { .build_visibles(); .build_reachables(); if not verb.fast{ .turn++ } }
+.after_turn: verb => {
+    .build_visibles()
+    .build_reachables()
+    if not verb.fast{ .turn++ }
+}
 .turn: 0
 .unknown_verb: name => { "Не понимаю глагол '{ name }', попробуйте переформулировать." }
 .unknown_noun: name => { "Не знаю предмета '{ name }'." }
@@ -88,6 +98,29 @@ game:
 }
 .visibles: []
 .reachables: []
+.autoconnect_rooms: => {
+    rooms = find_by_ancestor(room)
+    for r in rooms {
+        connect_dir(r, north, south)
+        connect_dir(r, northwest, southeast)
+        connect_dir(r, northeast, southwest)
+        connect_dir(r, south, north)
+        connect_dir(r, southwest, northeast)
+        connect_dir(r, southeast, northwest)
+        connect_dir(r, west, east)
+        connect_dir(r, east, west)
+        connect_dir(r, up, down)
+        connect_dir(r, down, up)
+    }
+}
+
+connect_dir: this_room, dir, anti_dir => {
+    target_room = this_room[dir.field]
+    if not target_room or not target_room.inherits(room) { return }
+    if target_room.one_way { return }
+    debug("Connecting {this_room.title} exit {dir.field} to {target_room.title} exit {anti_dir.field}")
+    target_room[anti_dir.field] = this_room
+}
 
 get_visibles: from => {
     res = []
@@ -114,12 +147,15 @@ room:
     if .ne { exits.append("северо-восток") }
     if .sw { exits.append("юго-запад") }
     if .se { exits.append("юго-восток") }
-    base = "<b>{ .title }</b>\n{ .desc }"
+    if .u { exits.append("вверх") }
+    if .d { exits.append("вниз") }
+    "<b>{ .title }</b>"
+    .desc
     inv = describe_inv(.inv)
-    if inv { base = "{base}\nЗдесь есть {inv}" }
-    else { base = "{base}\nЗдесь пусто" }
-    if len(exits) == 0 { "{base}\n<i>Выходов нет</i>" }
-    else { "{ base }\n<i>Выходы: { exits.join(", ") }</i>" }
+    if inv { "Здесь есть {inv}" }
+    else { "Здесь пусто" }
+    if len(exits) == 0 { "<i>Выходов нет</i>" }
+    else { "<i>Выходы: { exits.join(", ") }</i>" }
 }
 
 # Игрок — камера в мир. `player.location` указывает на текущую комнату.

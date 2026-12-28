@@ -357,7 +357,14 @@ func (rt *runtime) evalIndex(n *model.Index, env *env) (*model.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rt.indexGet(base, idx)
+	v, err := rt.indexGet(base, idx)
+	if err != nil {
+		// Attach the index expression's position so the runtime error renders
+		// Rust-style (source line + caret), not as a bare message. Mirrors the
+		// write path in writeLValue.
+		return nil, rt.errorf(n.Pos, "%s", err.Error())
+	}
+	return v, nil
 }
 
 func (rt *runtime) indexInt(n *model.Index, env *env) (int, error) {
@@ -400,7 +407,7 @@ func (rt *runtime) indexGet(base, idx *model.Value) (*model.Value, error) {
 		return rt.resolveTemplate(v, nil)
 	case model.KindRef:
 		if idx.Kind != model.KindString {
-			return nil, &rtError{msg: "object lookup key must be a string"}
+			return nil, &rtError{msg: "object lookup key must be a string, have '" + idx.Kind.String() + "'"}
 		}
 		obj := rt.st.Get(base.Ref)
 		if obj == nil {
@@ -450,7 +457,7 @@ func (rt *runtime) indexSet(base, idx, val *model.Value) error {
 			return &rtError{msg: err.Error()}
 		}
 		if idx.Kind != model.KindString {
-			return &rtError{msg: "object lookup key must be a string"}
+			return &rtError{msg: "object lookup key must be a string, have '" + idx.Kind.String() + "'"}
 		}
 		obj := rt.st.Get(base.Ref)
 		if obj == nil {
