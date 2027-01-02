@@ -34,11 +34,6 @@ reading English but finds switching languages uncomfortable, so replies to the
 user are given in Russian even though the repo's documentation stays in English.
 Reasoning about the design may happen in any language.
 
-The user sometimes types typos: keys drift or drop (`т`/`н` / `n`/`y`), and
-occasionally a wrong letter creeps in. These rarely obscure
-meaning, but pay attention when a typo could change a significant word (e.g.
-`none`, `name`, `int`).
-
 ## About the project
 
 A specialized declarative programming language in Go for an Interactive Fiction
@@ -174,3 +169,21 @@ Before reporting a finished milestone, remind the user to update
 `README.md`'s list of completed project parts. The user updates it by hand and
 keeps forgetting to do so before committing. Do **not** edit `README.md`
 yourself; just bring the reminder up when a milestone is completed.
+
+## Agent behavior rules
+
+- **Never commit changes yourself** — let the user make commits. Check `git status --short`
+  before any write operation, and wait for explicit instruction to commit.
+- **Always update index files when architecture documents change**:
+  - When editing `architecture.md`, `architecture-stdlib.md`, or `architecture-web.md`,
+    you MUST also update the corresponding index file in `index/`.
+  - This keeps navigation quick-ref docs in sync with source docs.
+  - Add new index entries if a new architecture document is created.
+
+## Index maintenance rule
+
+- Files in `index/` are read-only references that must be kept in sync:
+  - `architecture-index.md` — mirrors `architecture.md`
+  - `stdlib-index.md` — mirrors `architecture-stdlib.md`  
+  - `web-index.md` — mirrors `architecture-web.md`
+- Before committing any change to an architecture document, ensure its index file is updated.
